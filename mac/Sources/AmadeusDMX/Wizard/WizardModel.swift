@@ -60,6 +60,7 @@ final class WizardModel {
     var multicast = true
     var usb: [USBInterface] = []
     var usbPort = "auto"
+    var usbType = "enttec_pro"
     var searchingUSB = false
     var nodes: [ArtNetNode] = []
     /// The nodes the set plays on, in the order its universes go to them (several: one after the other).
@@ -181,14 +182,14 @@ final class WizardModel {
         searchingUSB = true
         defer { searchingUSB = false }
         usb = (try? await api.usbInterfaces()) ?? []
-        if let pro = usb.first(where: \.isPro) { usbPort = pro.port }
+        if usbType == "enttec_pro", let pro = usb.first(where: \.isPro) { usbPort = pro.port }
     }
 
     /// The set's "output" block (nil: Art-Net to `artnetIP`, as sets always did).
     var outputSpec: [String: Any]? {
         switch output {
         case .visualiser: return nil
-        case .usb: return ["type": "enttec_pro", "port": usbPort, "universe": 1]
+        case .usb: return ["type": usbType, "port": usbPort, "universe": 1]
         case .node, .manual:
             guard sacn else { return nil }
             var s: [String: Any] = ["type": "sacn", "priority": 100]
@@ -200,7 +201,7 @@ final class WizardModel {
     var outputText: String {
         switch output {
         case .visualiser: "Visualiser only"
-        case .usb: "USB ENTTEC Pro → \(usbPort == "auto" ? "first one found" : (usbPort as NSString).lastPathComponent)"
+        case .usb: "\(usbType == "enttec_open" ? "USB Open DMX" : "USB ENTTEC Pro") → \(usbPort == "auto" ? "first one found" : (usbPort as NSString).lastPathComponent)"
         case .node where chosenNodes.count > 1:
             "\(sacn ? "sACN" : "Art-Net") → \(chosenNodes.count) nodes (\(chosenNodes.map(\.ip).joined(separator: ", ")))"
         case .node, .manual: sacn ? "sACN → \(multicast ? "multicast" : artnetIP)" : "Art-Net → \(artnetIP)"
@@ -308,9 +309,9 @@ final class WizardModel {
         case .visualiser:
             return nil
         case .usb:
-            var d = DMXDevice(id: "usb", name: usb.first { $0.port == usbPort }?.description ?? "USB DMX interface", type: "enttec_pro")
+            var d = DMXDevice(id: "usb", name: usb.first { $0.port == usbPort }?.description ?? "USB DMX interface", type: usbType)
             d.port = usbPort; d.serial = usb.first { $0.port == usbPort }?.widgetSerial
-            let u = use(d) { $0.type == "enttec_pro" && ($0.port == usbPort || ($0.serial != nil && $0.serial == d.serial)) }
+            let u = use(d) { $0.type == usbType && ($0.port == usbPort || ($0.serial != nil && $0.serial == d.serial)) }
             slots = [(u.id, 1)]
         case .node where sacn && multicast, .manual where sacn && multicast:  // one sender: every sACN node listens
             var d = DMXDevice(id: "sacn", name: "sACN multicast", type: "sacn")

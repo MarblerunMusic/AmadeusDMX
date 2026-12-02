@@ -183,9 +183,15 @@ same rules.
 
 **DMX output.** A set says where its universes go with `"dmx"`: per universe a device from `config/devices.json`
 and which of its outputs (`{"1": {"device": "pocket", "output": 1}}`); the devices themselves (`type` artnet,
-sacn or enttec_pro, `ip`, `udp_port`, `first_universe`, `outputs`, `priority`, USB `port`/`serial`) are kept apart
+sacn, enttec_pro or enttec_open, `ip`, `udp_port`, `first_universe`, `outputs`, `priority`, USB `port`/`serial`) are kept apart
 from the sets, see `amadeus/dmx/devices.py`. Without `"dmx"` a set uses its own `"output"`/`"artnet"` blocks
 (`amadeus/dmx/outputs.py`; an Art-Net output may have a `universe_offset`).
+
+Choose the USB type to match the interface: `enttec_pro` for DMX USB Pro-compatible devices, `enttec_open` for
+Open DMX. Older configurations with an explicit `"protocol": "pro"` or `"open"` retain that selection.
+An older `enttec_pro` configuration without an explicit protocol now uses Pro; change it to `enttec_open` if
+it was previously auto-detected as Open DMX. Open DMX requires the FTDI D2XX driver and library; `port: "auto"`
+opens the first FTDI device, so select the specific port when multiple FTDI devices are connected.
 
 `"artnet": {"lead_ms": 50}`: how far ahead of the music the lights are rendered (default 50 ms), for the time
 your lights take to show what they are sent and the DJ software's audio buffer. The beat grid is where the music

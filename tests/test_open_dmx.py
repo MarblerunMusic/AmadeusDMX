@@ -1,7 +1,8 @@
-"""ENTTEC Open DMX USB (an FTDI chip without a processor): the engine makes the DMX signal itself, and a USB
-interface that doesn't answer the Pro protocol plays as one."""
+"""ENTTEC Open DMX USB streams and manual USB protocol selection."""
 
+import json
 import sys
+import threading
 import time
 import types
 
@@ -16,45 +17,101 @@ class FakeSerial:
     def __init__(self, port, baud, **kw):
         self.port, self.baud, self.kw = port, baud, kw
         self.events: list = []
-        self._break = False
         FakeSerial.opened.append(self)
-
-    @property
-    def break_condition(self):
-        return self._break
-
-    @break_condition.setter
-    def break_condition(self, on):
-        self._break = on
-        self.events.append(("break", on))
 
     def write(self, data):
         self.events.append(("data", bytes(data)))
 
-    def flush(self):
-        pass
+    def close(self):
+        self.events.append(("closed",))
+
+
+class FakeFtdi:
+    opened: list = []
+
+    def __init__(self, identity):
+        self.identity = identity
+        self.events: list = []
+        FakeFtdi.opened.append(self)
+
+    def resetDevice(self):
+        self.events.append(("reset",))
+
+    def setBaudRate(self, baud):
+        self.events.append(("baud", baud))
+
+    def setDataCharacteristics(self, bits, stop, parity):
+        self.events.append(("format", bits, stop, parity))
+
+    def setFlowControl(self, flow):
+        self.events.append(("flow", flow))
+
+    def clrRts(self):
+        self.events.append(("clr_rts",))
+
+    def purge(self):
+        self.events.append(("purge",))
+
+    def setTimeouts(self, read, write):
+        self.events.append(("timeouts", read, write))
+
+    def getComPortNumber(self):
+        return {b"SERIAL3": 3, b"SERIAL4": 4, b"SERIAL5": 5}.get(self.identity, -1)
+
+    def setBreakOn(self):
+        self.events.append(("break", True))
+
+    def setBreakOff(self):
+        self.events.append(("break", False))
+
+    def write(self, data):
+        self.events.append(("data", bytes(data)))
+        return len(data)
 
     def close(self):
         self.events.append(("closed",))
 
 
 @pytest.fixture
-def fake_serial(monkeypatch):
+def fake_ftdi(monkeypatch):
+    FakeFtdi.opened = []
+    ftdi = types.SimpleNamespace(
+        DeviceError=type("DeviceError", (Exception,), {}),
+        open=lambda index: FakeFtdi(index),
+        openEx=lambda serial: FakeFtdi(serial),
+        listDevices=lambda: [b"SERIAL3", b"SERIAL4", b"SERIAL5"],
+    )
+    list_ports = types.ModuleType("serial.tools.list_ports")
+    list_ports.comports = lambda: [
+        types.SimpleNamespace(device=f"COM{i}", serial_number=f"SERIAL{i}") for i in (3, 4, 5)
+    ]
+    monkeypatch.setitem(sys.modules, "serial.tools", types.ModuleType("serial.tools"))
+    monkeypatch.setitem(sys.modules, "serial.tools.list_ports", list_ports)
+    monkeypatch.setitem(sys.modules, "ftd2xx", ftdi)
+    return ftdi
+
+
+@pytest.fixture
+def fake_serial(monkeypatch, fake_ftdi):
     FakeSerial.opened = []
     monkeypatch.setitem(sys.modules, "serial", types.SimpleNamespace(Serial=FakeSerial))
     return FakeSerial
 
 
-def _ports(monkeypatch, ports, answers=None):
-    monkeypatch.setattr(outputs, "usb_ports", lambda: ports)
-    monkeypatch.setattr(outputs, "probe", lambda port, timeout=0.4: (answers or {}).get(port, {}))
-
-
 def test_open_dmx_streams_break_then_frames(fake_serial):
     out = outputs.EnttecOpenOutput("COM3", universe=2, owner=True)
     try:
-        s = fake_serial.opened[0]
-        assert (s.baud, s.kw["stopbits"], s.kw["bytesize"], s.kw["parity"]) == (250000, 2, 8, "N")
+        s = FakeFtdi.opened[0]
+        assert s.identity == b"SERIAL3"
+        assert s.events[:7] == [
+            ("reset",),
+            ("baud", 250000),
+            ("format", 8, 2, 0),
+            ("flow", 0),
+            ("clr_rts",),
+            ("purge",),
+            ("timeouts", 0, 200),
+        ]
         out.send({2: bytes([255, 128]) + bytes(510), 1: bytes([7] * 512)})
         time.sleep(0.15)
         frames = [e[1] for e in s.events if e[0] == "data"]
@@ -64,7 +121,6 @@ def test_open_dmx_streams_break_then_frames(fake_serial):
         first = s.events.index(("data", frames[0]))
         assert s.events[first - 2 : first] == [("break", True), ("break", False)]
         out.blackout([2])
-        time.sleep(0.08)
         assert [e[1] for e in s.events if e[0] == "data"][-1] == bytes(513)
     finally:
         out.close()
@@ -72,29 +128,68 @@ def test_open_dmx_streams_break_then_frames(fake_serial):
     assert not out._thread.is_alive()
 
 
-def test_ftdi_that_does_not_answer_plays_as_open_dmx(monkeypatch, fake_serial):
-    _ports(monkeypatch, [{"port": "COM3", "vid": 0x0403, "pro": False}])
-    out = outputs.open_output({"output": {"type": "enttec_pro", "port": "COM3"}}, owner=True)
+def test_ftdi_break_mark_and_frame_timing(monkeypatch):
+    clock = [0.0]
+    events = []
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    class Stop:
+        def __init__(self):
+            self.count = 0
+
+        def is_set(self):
+            return self.count >= 2
+
+        def wait(self, seconds):
+            sleep(seconds)
+            self.count += 1
+            return False
+
+    device = types.SimpleNamespace(
+        setBreakOn=lambda: events.append(("on", clock[0])),
+        setBreakOff=lambda: events.append(("off", clock[0])),
+        write=lambda frame: events.append(("write", clock[0])) or len(frame),
+    )
+    out = object.__new__(outputs.EnttecOpenOutput)
+    out.device, out.port, out._stop = device, "test", Stop()
+    out._frame, out._frame_version, out._sent_version = bytes(513), 0, -1
+    out._sent = threading.Condition()
+    monkeypatch.setattr(outputs, "time", types.SimpleNamespace(perf_counter=lambda: clock[0], sleep=sleep))
+    out._run()
+    assert [event for event, _ in events] == ["on", "off", "write", "on", "off", "write"]
+    assert [t for _, t in events] == pytest.approx([0, 0.001, 0.0012, 0.04, 0.041, 0.0412])
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [("enttec_pro", outputs.EnttecProOutput), ("enttec_open", outputs.EnttecOpenOutput)],
+)
+def test_selected_type_is_used_without_probing_port(monkeypatch, fake_serial, kind, expected):
+    monkeypatch.setattr(outputs, "usb_ports", lambda: pytest.fail("explicit port must not be probed"))
+    out = outputs.open_output({"output": {"type": kind, "port": "COM3"}}, owner=True)
     try:
-        assert isinstance(out, outputs.EnttecOpenOutput)
+        assert isinstance(out, expected)
     finally:
         out.close()
 
 
-def test_widget_that_answers_plays_as_pro(monkeypatch, fake_serial):
-    _ports(monkeypatch, [{"port": "COM4", "vid": 0x0403, "pro": True}])
-    out = outputs.open_output({"output": {"type": "enttec_pro", "port": "auto"}}, owner=True)
-    assert isinstance(out, outputs.EnttecProOutput) and out.port == "COM4"
-
-
-def test_a_busy_widget_answering_the_second_time_is_a_pro(monkeypatch, fake_serial):
-    _ports(monkeypatch, [{"port": "COM3", "vid": 0x0403, "pro": False}], answers={"COM3": {"pro": True}})
-    assert outputs.usb_protocol("COM3") == ("COM3", "pro")
-
-
-def test_non_ftdi_usb_port_stays_pro(monkeypatch, fake_serial):
-    _ports(monkeypatch, [{"port": "/dev/cu.usbmodem1", "vid": 0x16C0, "pro": False}])
-    assert outputs.usb_protocol("/dev/cu.usbmodem1") == ("/dev/cu.usbmodem1", "pro")
+@pytest.mark.parametrize(
+    ("kind", "pro", "expected"),
+    [("enttec_pro", False, outputs.EnttecProOutput), ("enttec_open", True, outputs.EnttecOpenOutput)],
+)
+def test_auto_port_detection_does_not_change_selected_type(monkeypatch, fake_serial, kind, pro, expected):
+    monkeypatch.setattr(outputs, "usb_ports", lambda: [{"port": "COM4", "vid": 0x0403, "pro": pro}])
+    out = outputs.open_output({"output": {"type": kind, "port": "auto"}}, owner=True)
+    try:
+        assert isinstance(out, expected)
+        if kind == "enttec_open":
+            assert out.port == "auto" and FakeFtdi.opened[0].identity == 0
+        else:
+            assert out.port == "COM4"
+    finally:
+        out.close()
 
 
 def test_device_protocol_and_type_skip_the_asking(monkeypatch, fake_serial):
@@ -111,6 +206,148 @@ def test_device_protocol_and_type_skip_the_asking(monkeypatch, fake_serial):
     try:
         assert all(isinstance(o, outputs.EnttecOpenOutput) for o in outs)
         assert [o.universe for o in outs] == [1, 2]
+        assert [o.device.identity for o in outs] == [b"SERIAL3", b"SERIAL5"]
     finally:
         for o in outs:
             o.close()
+
+
+def test_legacy_device_protocol_loads_as_selected_type(monkeypatch, tmp_path, fake_serial):
+    path = tmp_path / "devices.json"
+    path.write_text(
+        json.dumps(
+            {
+                "devices": [
+                    {"id": "usb", "name": "Open", "type": "enttec_pro", "port": "COM3", "protocol": "open"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(devices, "path", lambda: path)
+    loaded = devices.load()
+    assert loaded[0]["type"] == "enttec_open"
+    assert "protocol" not in loaded[0]
+    assert devices.resolve({"dmx": {"1": {"device": "usb"}}}, loaded)[0]["type"] == "enttec_open"
+    out = outputs.open_output({"dmx": {"1": {"device": "usb"}}}, owner=True)
+    try:
+        assert isinstance(out, outputs.EnttecOpenOutput)
+    finally:
+        out.close()
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        ("enttec_pro", outputs.EnttecProOutput),
+        ("enttec_open", outputs.EnttecOpenOutput),
+    ],
+)
+def test_legacy_auto_protocol_uses_selected_type(fake_serial, kind, expected):
+    out = outputs.usb_output({"type": kind, "port": "COM3", "protocol": "auto"}, owner=True)
+    try:
+        assert isinstance(out, expected)
+    finally:
+        out.close()
+
+
+def test_unknown_usb_protocol_fails_explicitly():
+    with pytest.raises(SystemExit, match="Unknown USB protocol"):
+        outputs.usb_output({"type": "enttec_pro", "protocol": "invalid"})
+
+
+def test_explicit_port_must_match_one_ftdi_device(fake_serial, fake_ftdi):
+    fake_ftdi.listDevices = lambda: [b"SERIAL3", b"SERIAL3"]
+    with pytest.raises(SystemExit, match="Cannot uniquely match port COM3"):
+        outputs.EnttecOpenOutput("COM3")
+    assert not FakeFtdi.opened
+
+
+@pytest.mark.parametrize("suffix", ["A", "B"])
+def test_windows_com_port_channel_suffix_is_confirmed(fake_serial, fake_ftdi, monkeypatch, suffix):
+    monkeypatch.setattr(outputs, "sys", types.SimpleNamespace(platform="win32", stderr=sys.stderr))
+    monkeypatch.setattr(
+        sys.modules["serial.tools.list_ports"],
+        "comports",
+        lambda: [types.SimpleNamespace(device="COM3", serial_number="SERIAL3" + suffix)],
+    )
+    out = outputs.EnttecOpenOutput("COM3")
+    try:
+        assert out.device.identity == b"SERIAL3"
+        assert out.device.getComPortNumber() == 3
+    finally:
+        out.close()
+
+
+def test_windows_suffix_does_not_open_an_unconfirmed_port(fake_serial, fake_ftdi, monkeypatch):
+    monkeypatch.setattr(outputs, "sys", types.SimpleNamespace(platform="win32", stderr=sys.stderr))
+    monkeypatch.setattr(
+        sys.modules["serial.tools.list_ports"],
+        "comports",
+        lambda: [types.SimpleNamespace(device="COM3", serial_number="SERIAL4A")],
+    )
+    with pytest.raises(SystemExit, match="did not confirm the selected port COM3"):
+        outputs.EnttecOpenOutput("COM3")
+    assert FakeFtdi.opened[0].events == [("closed",)]
+
+
+def test_windows_suffix_closes_device_if_port_query_fails(fake_serial, fake_ftdi, monkeypatch):
+    monkeypatch.setattr(outputs, "sys", types.SimpleNamespace(platform="win32", stderr=sys.stderr))
+    monkeypatch.setattr(
+        sys.modules["serial.tools.list_ports"],
+        "comports",
+        lambda: [types.SimpleNamespace(device="COM3", serial_number="SERIAL3A")],
+    )
+
+    def fail(_self):
+        raise fake_ftdi.DeviceError("port query failed")
+
+    monkeypatch.setattr(FakeFtdi, "getComPortNumber", fail)
+    with pytest.raises(SystemExit, match="port query failed"):
+        outputs.EnttecOpenOutput("COM3")
+    assert FakeFtdi.opened[0].events == [("closed",)]
+
+
+def test_windows_ambiguous_suffix_is_not_guessed(fake_serial, fake_ftdi, monkeypatch):
+    monkeypatch.setattr(outputs, "sys", types.SimpleNamespace(platform="win32", stderr=sys.stderr))
+    monkeypatch.setattr(
+        sys.modules["serial.tools.list_ports"],
+        "comports",
+        lambda: [types.SimpleNamespace(device="COM3", serial_number="SERIAL3A")],
+    )
+    fake_ftdi.listDevices = lambda: [b"SERIAL3", b"SERIAL3A"]
+    with pytest.raises(SystemExit, match="Cannot uniquely match port COM3"):
+        outputs.EnttecOpenOutput("COM3")
+    assert not FakeFtdi.opened
+
+
+def test_suffix_is_not_stripped_on_other_platforms(fake_serial, fake_ftdi, monkeypatch):
+    monkeypatch.setattr(outputs, "sys", types.SimpleNamespace(platform="darwin", stderr=sys.stderr))
+    monkeypatch.setattr(
+        sys.modules["serial.tools.list_ports"],
+        "comports",
+        lambda: [types.SimpleNamespace(device="/dev/cu.usbserial", serial_number="SERIAL3A")],
+    )
+    with pytest.raises(SystemExit, match="Cannot uniquely match"):
+        outputs.EnttecOpenOutput("/dev/cu.usbserial")
+    assert not FakeFtdi.opened
+
+
+def test_ftdi_setup_failure_closes_device(fake_serial, monkeypatch):
+    def fail(_self, _baud):
+        raise OSError("setup failed")
+
+    monkeypatch.setattr(FakeFtdi, "setBaudRate", fail)
+    with pytest.raises(OSError, match="setup failed"):
+        outputs.EnttecOpenOutput("COM3")
+    assert FakeFtdi.opened[0].events[-1] == ("closed",)
+
+
+def test_ftdi_write_failures_are_reported(fake_serial, monkeypatch, capsys):
+    monkeypatch.setattr(FakeFtdi, "write", lambda _self, _data: 12)
+    out = outputs.EnttecOpenOutput("COM3")
+    try:
+        time.sleep(0.05)
+        assert "wrote 12 of 513 bytes" in capsys.readouterr().err
+    finally:
+        out.close()

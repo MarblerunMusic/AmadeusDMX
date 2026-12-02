@@ -65,11 +65,26 @@
 
   <section>
     <h2>DMX output</h2>
+    <div id="mappedOutput" style="display:none">
+      <p class="note">This set uses mapped DMX devices. Select a mapped USB interface and its kind; manage device
+        ports and universe routing on the desktop DMX Output page.</p>
+      <label>Frames/s <input id="mappedFps" type="number" min="10" max="44"></label>
+      <div class="row" id="mappedUsbRow">
+        <label>USB device <select id="mappedUsb"></select></label>
+        <label>Kind <select id="mappedUsbType">
+          <option value="enttec_pro">DMX USB Pro-compatible</option>
+          <option value="enttec_open">Open DMX</option>
+        </select></label>
+      </div>
+      <p class="note" id="mappedUsbNote"></p>
+    </div>
+    <div id="legacyOutput">
     <div class="row">
       <label>Protocol <select id="outType">
         <option value="artnet">Art-Net (network node)</option>
         <option value="sacn">sACN / E1.31 (network node)</option>
-        <option value="enttec_pro">USB: ENTTEC DMX USB Pro-compatible or Open DMX</option>
+        <option value="enttec_pro">USB: DMX USB Pro-compatible</option>
+        <option value="enttec_open">USB: Open DMX</option>
       </select></label>
     </div>
     <div class="row" id="netRow">
@@ -86,6 +101,7 @@
     </div>
     <div class="nodes" id="nodes"></div>
     <div class="note" id="outNote"></div>
+    </div>
   </section>
 
   <section>

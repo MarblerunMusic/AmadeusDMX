@@ -42,6 +42,9 @@ written to). `$env:FFMPEG_EXE` adds that ffmpeg as `engine\bin\ffmpeg.exe`. The 
 analysis, streamed tracks) are not inside: as on the Mac they go into an environment of their own in your data
 folder.
 
+Open DMX USB also needs the FTDI D2XX driver and DLL installed on the computer; the Python wrapper is included
+in a release. Close other software using the adapter. Select its COM port when multiple FTDI devices are connected.
+
 **Instrument analysis and the graphics card.** PyTorch from PyPI runs on the processor on Windows: Demucs takes
 one to a few minutes a track (a 3:25 track: 3.5 minutes on 4 emulated x64 cores), beside the show. With an NVIDIA
 card (seen with `nvidia-smi`, which comes with the driver) the pack installs PyTorch's CUDA build from

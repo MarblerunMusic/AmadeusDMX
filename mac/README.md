@@ -50,6 +50,9 @@ in the app, about 110 MB as a disk image. Not inside, as optional packs (Setting
 tracks (yt-dlp). The app's Python is never written to: packs go into an environment of their own on top of it
 (`python/` in your data folder), which the app then runs the engine with.
 
+Open DMX USB also needs FTDI's macOS D2XX driver and native library installed separately. Close other software
+using the adapter and select its port when multiple FTDI devices are connected.
+
 Your data stays out of the app, in `~/Library/Application Support/Amadeus DMX` (sets, rigs, settings, `.env`,
 fixtures you added or calibrated, the cache), so replacing the app never touches it. The engine finds both
 through `AMADEUS_ROOT` and `AMADEUS_DATA` (`amadeus/paths.py`).

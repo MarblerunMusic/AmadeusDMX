@@ -182,6 +182,23 @@ public class DMXModelTests
     }
 
     [Fact]
+    public void OpenDmxIsAOneOutputUsbDevice()
+    {
+        var m = new DMXModel();
+        var d = new DMXDevice("open", "Open DMX", "enttec_open") { Port = "COM4", Outputs = 8 };
+        m.Add(d);
+        m.SetRoute(1, new DMXModel.Route("open", 1));
+        Assert.Equal(1, d.OutputCount);
+        Assert.Equal("USB Open DMX", d.KindText);
+        Assert.Equal("COM4", d.AddressText);
+        Assert.Equal("USB output", m.Target(1));
+        Assert.Equal("enttec_open", d.Json["type"].String);
+        var legacy = DMXDevice.From(J.ParseElement(System.Text.Encoding.UTF8.GetBytes(
+            """{"id":"usb","name":"Open","type":"enttec_pro","protocol":"open","port":"COM3"}""")));
+        Assert.Equal("enttec_open", legacy.Type);
+    }
+
+    [Fact]
     public void FoundDevicesAreThoseYouDontHaveYet()
     {
         var m = new DMXModel();
@@ -301,6 +318,9 @@ public class WizardModelTests
         w.UsbPort = "COM4";
         Assert.Equal("COM4", w.OutputSpec!["port"].String);
         Assert.Equal("USB ENTTEC Pro → COM4", w.OutputText);
+        w.UsbType = "enttec_open";
+        Assert.Equal("enttec_open", w.OutputSpec!["type"].String);
+        Assert.Equal("USB Open DMX → COM4", w.OutputText);
 
         var layout = new Dictionary<string, JSONValue> { ["output"] = "old", ["stage"] = JSONValue.Of(new Dictionary<string, JSONValue>()) };
         w.OutputKind = WizardModel.Output.Node;

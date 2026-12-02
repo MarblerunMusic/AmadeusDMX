@@ -1,0 +1,85 @@
+{
+  "kind": "par",
+  "manufacturer": "Generic",
+  "model": "Generic RGB",
+  "modes": {
+    "BGR": [
+      {
+        "attr": "blue"
+      },
+      {
+        "attr": "green"
+      },
+      {
+        "attr": "red"
+      }
+    ],
+    "DimmerRGB": [
+      {
+        "attr": "dimmer"
+      },
+      {
+        "attr": "red"
+      },
+      {
+        "attr": "green"
+      },
+      {
+        "attr": "blue"
+      }
+    ],
+    "GRB": [
+      {
+        "attr": "green"
+      },
+      {
+        "attr": "red"
+      },
+      {
+        "attr": "blue"
+      }
+    ],
+    "RGB": [
+      {
+        "attr": "red"
+      },
+      {
+        "attr": "green"
+      },
+      {
+        "attr": "blue"
+      }
+    ],
+    "RGBDimmer": [
+      {
+        "attr": "red"
+      },
+      {
+        "attr": "green"
+      },
+      {
+        "attr": "blue"
+      },
+      {
+        "attr": "dimmer"
+      }
+    ]
+  },
+  "physical": {
+    "_lumens_note": "estimated from the power (20 lm/W)",
+    "beam_deg": 25.0,
+    "lumens": 600,
+    "size_mm": [
+      250,
+      250,
+      250
+    ],
+    "watts": 30
+  },
+  "qlc": {
+    "converter": 11,
+    "key": "Generic/Generic-Generic-RGB.qxf",
+    "type": "Color Changer"
+  },
+  "source": "QLC+ fixture library (Generic/Generic-Generic-RGB.qxf), converted automatically: check it once with `amadeus test`"
+}

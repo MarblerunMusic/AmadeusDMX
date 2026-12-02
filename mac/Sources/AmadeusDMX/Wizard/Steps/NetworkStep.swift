@@ -98,6 +98,10 @@ struct NetworkStep: View {
 
     @ViewBuilder
     private var usbList: some View {
+        Picker("Kind", selection: $w.usbType) {
+            Text("DMX USB Pro").tag("enttec_pro")
+            Text("Open DMX").tag("enttec_open")
+        }
         HStack {
             Button(w.searchingUSB ? "Looking…" : "Find USB Interfaces") { Task { await w.findUSB(model.api) } }
                 .disabled(w.searchingUSB)

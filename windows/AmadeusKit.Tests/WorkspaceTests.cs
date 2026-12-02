@@ -121,6 +121,7 @@ public class WorkspaceTests
             {"fixtures": [], "output": [{"type": "sacn"}, {"type": "enttec_pro", "port": "/dev/ttyUSB0"}]}
             """).OutputText);
         Assert.Equal("USB ENTTEC Pro → COM3", Set("""{"fixtures": [], "output": {"type": "enttec_pro", "port": "COM3"}}""").OutputText);
+        Assert.Equal("USB Open DMX → COM4", Set("""{"fixtures": [], "output": {"type": "enttec_open", "port": "COM4"}}""").OutputText);
         Assert.Equal("Art-Net → 10.0.0.5", Set("""{"fixtures": [], "artnet": {"ip": "10.0.0.5"}}""").OutputText);
         Assert.Equal("Visualiser only", Set("""{"fixtures": [], "dmx": {}}""").OutputText);
         Assert.False(Set("""{"fixtures": [], "screen": null}""").HasScreen);

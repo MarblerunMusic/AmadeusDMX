@@ -825,7 +825,7 @@ public struct LightTest: Decodable, Sendable {
 public struct DMXDevice: Codable, Sendable, Identifiable, Hashable {
     public var id: String
     public var name: String
-    public var type: String            // artnet | sacn | enttec_pro
+    public var type: String            // artnet | sacn | enttec_pro | enttec_open
     public var ip: String?             // Art-Net: the node; sACN: unicast to it (nil: multicast)
     public var udpPort: Int?           // Art-Net (default 6454)
     public var priority: Int?          // sACN
@@ -843,7 +843,8 @@ public struct DMXDevice: Codable, Sendable, Identifiable, Hashable {
     public var kindText: String {
         switch type {
         case "sacn": "sACN"
-        case "enttec_pro": "USB"
+        case "enttec_pro": "USB Pro"
+        case "enttec_open": "USB Open DMX"
         default: "Art-Net"
         }
     }
@@ -851,13 +852,13 @@ public struct DMXDevice: Codable, Sendable, Identifiable, Hashable {
     public var addressText: String {
         switch type {
         case "sacn": ip ?? "multicast"
-        case "enttec_pro": port.map { $0 == "auto" ? "first one found" : ($0 as NSString).lastPathComponent } ?? "auto"
+        case "enttec_pro", "enttec_open": port.map { $0 == "auto" ? "first one found" : ($0 as NSString).lastPathComponent } ?? "auto"
         default: ip ?? "–"
         }
     }
 
     /// How many outputs to offer (a USB interface has one).
-    public var outputCount: Int { type == "enttec_pro" ? 1 : max(1, outputs ?? 4) }
+    public var outputCount: Int { type == "enttec_pro" || type == "enttec_open" ? 1 : max(1, outputs ?? 4) }
 
     /// JSON for the setup API (nil fields left out).
     public var json: [String: Any] {

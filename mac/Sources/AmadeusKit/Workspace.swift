@@ -357,6 +357,7 @@ public struct RigFile: Codable, Sendable {
             switch s["type"]?.string ?? "artnet" {
             case "sacn": "sACN → \(s["ip"]?.string ?? "multicast")"
             case "enttec_pro": "USB ENTTEC Pro → \(s["port"]?.string.map { $0 == "auto" ? "auto" : ($0 as NSString).lastPathComponent } ?? "auto")"
+            case "enttec_open": "USB Open DMX → \(s["port"]?.string.map { $0 == "auto" ? "auto" : ($0 as NSString).lastPathComponent } ?? "auto")"
             default: "Art-Net → \(s["ip"]?.string ?? artnet?.ip ?? "127.0.0.1")"
             }
         }.joined(separator: " + ")

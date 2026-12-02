@@ -1,5 +1,6 @@
 const $ = id => document.getElementById(id);
 let rig = null, library = [], directors = [];
+let mappedDevices = [], mappedDevicesChanged = false;
 const lib = key => library.find(l => l.key === key);
 const footprint = f => (lib(f.fixture)?.modes || {})[f.mode] || 0;
 
@@ -17,12 +18,29 @@ async function load() {
   rig.stage ||= {}; rig.safety ||= {}; rig.artnet ||= {};
   $("addModel").innerHTML = library.map(l => `<option value="${l.key}">${l.manufacturer} ${l.model}</option>`).join("");
   $("ip").value = rig.artnet.ip || ""; $("port").value = rig.artnet.port || 6454; $("fps").value = rig.artnet.fps || 40;
+  $("mappedFps").value = rig.artnet.fps || 40;
   const out = Array.isArray(rig.output) ? rig.output[0] : rig.output;
-  $("outType").value = out?.type || "artnet";
+  const usbType = ["enttec_pro", "enttec_open"].includes(out?.type);
+  $("outType").value = usbType && ["pro", "open"].includes(out.protocol) ? `enttec_${out.protocol}` : (out?.type || "artnet");
   if (out?.type === "sacn") { $("ip").value = out.ip || ""; $("prio").value = out.priority ?? 100; }
-  if (out?.type === "enttec_pro") {
+  if (usbType) {
     if (out.port && out.port !== "auto") $("usbPort").add(new Option(out.port, out.port));
     $("usbPort").value = out.port || "auto"; $("usbUni").value = out.universe || 1;
+  }
+  const mapped = Object.hasOwn(rig, "dmx");
+  $("mappedOutput").style.display = mapped ? "" : "none";
+  $("legacyOutput").style.display = mapped ? "none" : "";
+  mappedDevices = []; mappedDevicesChanged = false;
+  if (mapped) {
+    const response = await fetch("/api/devices");
+    if (!response.ok) throw new Error("Cannot load DMX devices");
+    mappedDevices = (await response.json()).devices;
+    const ids = new Set(Object.values(rig.dmx || {}).map(route => route?.device));
+    const usb = mappedDevices.filter(d => ids.has(d.id) && ["enttec_pro", "enttec_open"].includes(d.type));
+    $("mappedUsb").replaceChildren(...usb.map(d => new Option(d.name, d.id)));
+    $("mappedUsbRow").style.display = usb.length ? "" : "none";
+    $("mappedUsbNote").textContent = usb.length ? "Changes apply to this device in every set that uses it." : "No USB devices are mapped to this set.";
+    showMappedUsb();
   }
   showOutput();
   $("width").value = rig.stage.width_m ?? 6; $("ceiling").value = rig.stage.ceiling_m ?? 4.5; $("depth").value = rig.stage.room_depth_m ?? 6;
@@ -32,7 +50,7 @@ async function load() {
   $("strobeFree").checked = !!rig.safety.strobe_free;
   render(); msg("");
   } catch (e) {
-    msg("Can't reach the show/setup server. Start it (amadeus live or amadeus setup) and reload this page.", "bad");
+    msg("Can't load setup: " + e.message + ". Check the show/setup server and reload this page.", "bad");
   }
 }
 
@@ -125,8 +143,9 @@ $("master").oninput = () => $("masterVal").textContent = Math.round($("master").
 // set the node's input protocol to match), the USB widget plugs into this Mac
 function showOutput() {
   const t = $("outType").value;
-  $("netRow").style.display = t === "enttec_pro" ? "none" : "";
-  $("usbRow").style.display = t === "enttec_pro" ? "" : "none";
+  const usb = ["enttec_pro", "enttec_open"].includes(t);
+  $("netRow").style.display = usb ? "none" : "";
+  $("usbRow").style.display = usb ? "" : "none";
   document.querySelectorAll(".artnetOnly").forEach(e => e.style.display = t === "artnet" ? "" : "none");
   document.querySelectorAll(".sacnOnly").forEach(e => e.style.display = t === "sacn" ? "" : "none");
   if (t === "sacn" && !$("prio").value) $("prio").value = 100;
@@ -134,10 +153,20 @@ function showOutput() {
   $("outNote").textContent = {
     artnet: "Art-Net: the node's IP (or a broadcast like 2.255.255.255). Universe 1 = the node's first port.",
     sacn: "sACN: leave the IP empty for multicast (most nodes), or give one node's IP. Set the node's input protocol to sACN (Showtec NET-2: in its menu or web page).",
-    enttec_pro: "USB: ENTTEC DMX USB Pro / Pro Mk2, DMXking ultraDMX, Eurolite USB-DMX512-PRO and other Pro-compatible interfaces, or an ENTTEC Open DMX USB. One universe per interface.",
+    enttec_pro: "USB: ENTTEC DMX USB Pro / Pro Mk2, DMXking ultraDMX, Eurolite USB-DMX512-PRO and other Pro-compatible interfaces. One universe per interface.",
+    enttec_open: "USB: ENTTEC Open DMX USB and compatible interfaces. One universe per interface.",
   }[t];
 }
 $("outType").onchange = showOutput;
+function showMappedUsb() {
+  const d = mappedDevices.find(d => d.id === $("mappedUsb").value);
+  if (d) $("mappedUsbType").value = d.type;
+}
+$("mappedUsb").onchange = showMappedUsb;
+$("mappedUsbType").onchange = () => {
+  const d = mappedDevices.find(d => d.id === $("mappedUsb").value);
+  if (d) { d.type = $("mappedUsbType").value; delete d.protocol; mappedDevicesChanged = true; }
+};
 $("findUsb").onclick = async () => {
   $("outNote").textContent = "Looking for USB interfaces …";
   const r = await fetch("/api/outputs").then(r => r.json());
@@ -152,7 +181,9 @@ $("findUsb").onclick = async () => {
 function collect() {
   rig.director = $("director").value;
   const t = $("outType").value;
-  if (t === "artnet") {
+  if (Object.hasOwn(rig, "dmx")) {
+    rig.artnet = { ...rig.artnet, fps: +$("mappedFps").value || 40 };
+  } else if (t === "artnet") {
     rig.artnet = { ...rig.artnet, ip: $("ip").value.trim(), port: +$("port").value || 6454, fps: +$("fps").value || 40 };
     delete rig.output;
   } else if (t === "sacn") {
@@ -160,7 +191,7 @@ function collect() {
     rig.output = { type: "sacn", priority: +$("prio").value || 100 };
     if ($("ip").value.trim()) rig.output.ip = $("ip").value.trim();
   } else {
-    rig.output = { type: "enttec_pro", port: $("usbPort").value, universe: +$("usbUni").value || 1 };
+    rig.output = { type: t, port: $("usbPort").value, universe: +$("usbUni").value || 1 };
   }
   rig.stage = { ...rig.stage, width_m: +$("width").value, ceiling_m: +$("ceiling").value, room_depth_m: +$("depth").value, outdoor: $("outdoor").checked };
   const { allow_fast_strobe, limit_flashes, ...safety } = rig.safety;  // (unticked: the apps' setting decides)
@@ -169,10 +200,22 @@ function collect() {
 }
 $("save").onclick = async () => {
   collect();
-  const r = await fetch("/api/rig", { method: "POST", body: JSON.stringify(rig) }).then(r => r.json());
-  if (r.error) msg(r.error, "bad");
-  else if (!r.saved) msg("Not saved: " + r.problems.join("; "), "bad");
-  else msg("Saved. A running show picks it up after a restart.", "good");
+  let devicesSaved = false;
+  try {
+    if (mappedDevicesChanged) {
+      const devices = await fetch("/api/devices", { method: "POST", body: JSON.stringify({ devices: mappedDevices }) }).then(r => r.json());
+      if (!devices.ok) { msg("DMX devices not saved: " + (devices.error || (devices.problems || []).join("; ") || "unknown error"), "bad"); return; }
+      mappedDevicesChanged = false;
+      devicesSaved = true;
+    }
+    const r = await fetch("/api/rig", { method: "POST", body: JSON.stringify(rig) }).then(r => r.json());
+    const prefix = devicesSaved ? "DMX devices saved, but rig not saved: " : "Not saved: ";
+    if (r.error) msg(prefix + r.error, "bad");
+    else if (!r.saved) msg(prefix + r.problems.join("; "), "bad");
+    else msg("Saved. A running show picks it up after a restart.", "good");
+  } catch (e) {
+    msg((devicesSaved ? "DMX devices saved, but rig not saved: " : "Not saved: ") + e.message, "bad");
+  }
 };
 $("reload").onclick = load;
 

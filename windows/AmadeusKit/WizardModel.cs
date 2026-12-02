@@ -98,6 +98,8 @@ public sealed class WizardModel : Observable
     public IReadOnlyList<USBInterface> Usb { get => _usb; private set { if (Set(ref _usb, value)) OutputChanged(); } }
     string _usbPort = "auto";
     public string UsbPort { get => _usbPort; set { if (Set(ref _usbPort, value)) OutputChanged(); } }
+    string _usbType = "enttec_pro";
+    public string UsbType { get => _usbType; set { if (Set(ref _usbType, value)) OutputChanged(); } }
     bool _searchingUSB;
     public bool SearchingUSB { get => _searchingUSB; private set => Set(ref _searchingUSB, value); }
     IReadOnlyList<ArtNetNode> _nodes = [];
@@ -282,7 +284,7 @@ public sealed class WizardModel : Observable
         {
             try { Usb = await api.UsbInterfaces(); }
             catch (Exception e) when (IsApiError(e)) { Usb = []; }
-            if (Usb.FirstOrDefault(u => u.IsPro) is { } pro) UsbPort = pro.Port;
+            if (UsbType == "enttec_pro" && Usb.FirstOrDefault(u => u.IsPro) is { } pro) UsbPort = pro.Port;
         }
         finally { SearchingUSB = false; }
     }
@@ -295,7 +297,7 @@ public sealed class WizardModel : Observable
             switch (OutputKind)
             {
                 case Output.Visualiser: return null;
-                case Output.Usb: return new() { ["type"] = "enttec_pro", ["port"] = UsbPort, ["universe"] = 1 };
+                case Output.Usb: return new() { ["type"] = UsbType, ["port"] = UsbPort, ["universe"] = 1 };
                 default:
                     if (!Sacn) return null;
                     var s = new Dictionary<string, JSONValue> { ["type"] = "sacn", ["priority"] = 100 };
@@ -308,6 +310,7 @@ public sealed class WizardModel : Observable
     public string OutputText => OutputKind switch
     {
         Output.Visualiser => L("Visualiser only"),
+        Output.Usb when UsbType == "enttec_open" => UsbPort == "auto" ? L("USB Open DMX → first one found") : $"USB Open DMX → {RigFile.LastPathComponent(UsbPort)}",
         Output.Usb => UsbPort == "auto" ? L("USB ENTTEC Pro → first one found") : $"USB ENTTEC Pro → {RigFile.LastPathComponent(UsbPort)}",
         Output.Node when ChosenNodes.Count > 1 =>
             L("{0} → {1} nodes ({2})", Sacn ? "sACN" : "Art-Net", ChosenNodes.Count, string.Join(", ", ChosenNodes.Select(n => n.Ip))),
@@ -424,8 +427,8 @@ public sealed class WizardModel : Observable
         if (OutputKind == Output.Usb)
         {
             var i = Usb.FirstOrDefault(x => x.Port == UsbPort);
-            var d = new DMXDevice("usb", i?.Description ?? "USB DMX interface", "enttec_pro") { Port = UsbPort, Serial = i?.WidgetSerial };
-            var u = Use(d, x => x.Type == "enttec_pro" && (x.Port == UsbPort || (x.Serial is not null && x.Serial == d.Serial)));
+            var d = new DMXDevice("usb", i?.Description ?? "USB DMX interface", UsbType) { Port = UsbPort, Serial = i?.WidgetSerial };
+            var u = Use(d, x => x.Type == UsbType && (x.Port == UsbPort || (x.Serial is not null && x.Serial == d.Serial)));
             slots = [(u.Id, 1)];
         }
         else if (Sacn && Multicast)  // a node or an address, sACN multicast: one sender, every sACN node listens

@@ -60,7 +60,10 @@ Measured on a MacBook Pro with an M3 Max (16 cores, 128 GB) on a 6:51 house trac
 - **Art-Net or sACN nodes**: any node on the same network as the computer. Wired Ethernet keeps the timing
   steady; Wi-Fi works for a living room. A network switch between the computer and the node is fine.
 - **USB DMX interfaces**: ENTTEC DMX USB Pro / Pro Mk2, DMXking ultraDMX, Eurolite USB-DMX512-PRO and other
-  Pro-compatible interfaces (one universe each).
+  Pro-compatible interfaces, and ENTTEC Open DMX USB and compatible interfaces (one universe each). Select
+  the matching USB type in setup. Open DMX requires the FTDI D2XX driver and native library installed; close
+  other applications using the interface. For a specific port, its FTDI serial number must be available and
+  unique. With multiple FTDI devices, select the intended port rather than "first one found".
 - **Fixtures**: any DMX fixture. About 3,000 are built in (the QLC+, Open Fixture and DMXControl DDF
   libraries), a maker's GDTF file can be imported, and the rest can be mapped by hand in the app.
 

@@ -434,6 +434,7 @@ public sealed record RigFile
             {
                 "sacn" => $"sACN → {s.GetValueOrDefault("ip")?.String ?? L("multicast")}",
                 "enttec_pro" => $"USB ENTTEC Pro → {(s.GetValueOrDefault("port")?.String is { } p ? (p == "auto" ? "auto" : LastPathComponent(p)) : "auto")}",
+                "enttec_open" => $"USB Open DMX → {(s.GetValueOrDefault("port")?.String is { } p ? (p == "auto" ? "auto" : LastPathComponent(p)) : "auto")}",
                 _ => $"Art-Net → {s.GetValueOrDefault("ip")?.String ?? Artnet?.Ip ?? "127.0.0.1"}",
             }));
         }

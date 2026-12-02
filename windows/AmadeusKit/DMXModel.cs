@@ -113,7 +113,7 @@ public sealed class DMXModel : Observable
         if (Device(r.Device) is not { } d) return null;
         return d.Type switch
         {
-            "enttec_pro" => L("USB output"),
+            "enttec_pro" or "enttec_open" => L("USB output"),
             "sacn" => L("sACN universe {0}", (d.FirstUniverse ?? 1) + r.Output - 1),
             _ => L("Art-Net universe {0}", (d.FirstUniverse ?? 0) + r.Output - 1),
         };

@@ -886,7 +886,7 @@ public sealed record DMXDevice
 {
     public string Id { get; set; }
     public string Name { get; set; }
-    public string Type { get; set; }            // artnet | sacn | enttec_pro
+    public string Type { get; set; }            // artnet | sacn | enttec_pro | enttec_open
     public string? Ip { get; set; }             // Art-Net: the node; sACN: unicast to it (nil: multicast)
     public int? UdpPort { get; set; }           // Art-Net (default 6454)
     public int? Priority { get; set; }          // sACN
@@ -897,24 +897,27 @@ public sealed record DMXDevice
 
     public DMXDevice(string id, string name, string type) { Id = id; Name = name; Type = type; }
 
-    public static DMXDevice From(JsonElement c) => new(J.Req(c, "id", J.String), J.Req(c, "name", J.String), J.Req(c, "type", J.String))
+    public static DMXDevice From(JsonElement c) => new(J.Req(c, "id", J.String), J.Req(c, "name", J.String),
+        J.Req(c, "type", J.String) is "enttec_pro" or "enttec_open"
+            ? J.Ref(c, "protocol", J.String) switch { "open" => "enttec_open", "pro" => "enttec_pro", _ => J.Req(c, "type", J.String) }
+            : J.Req(c, "type", J.String))
     {
         Ip = J.Ref(c, "ip", J.String), UdpPort = J.Val(c, "udp_port", J.Int), Priority = J.Val(c, "priority", J.Int),
         FirstUniverse = J.Val(c, "first_universe", J.Int), Outputs = J.Val(c, "outputs", J.Int), Port = J.Ref(c, "port", J.String),
         Serial = J.Ref(c, "serial", J.String),
     };
 
-    public string KindText => Type switch { "sacn" => "sACN", "enttec_pro" => "USB", _ => "Art-Net" };
+    public string KindText => Type switch { "sacn" => "sACN", "enttec_pro" => "USB Pro", "enttec_open" => "USB Open DMX", _ => "Art-Net" };
 
     public string AddressText => Type switch
     {
         "sacn" => Ip ?? L("multicast"),
-        "enttec_pro" => Port is { } p ? (p == "auto" ? L("first one found") : RigFile.LastPathComponent(p)) : "auto",
+        "enttec_pro" or "enttec_open" => Port is { } p ? (p == "auto" ? L("first one found") : RigFile.LastPathComponent(p)) : "auto",
         _ => Ip ?? "–",
     };
 
     /// How many outputs to offer (a USB interface has one).
-    public int OutputCount => Type == "enttec_pro" ? 1 : Math.Max(1, Outputs ?? 4);
+    public int OutputCount => Type is "enttec_pro" or "enttec_open" ? 1 : Math.Max(1, Outputs ?? 4);
 
     /// JSON for the setup API (nil fields left out).
     public Dictionary<string, JSONValue> Json

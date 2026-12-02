@@ -17,10 +17,9 @@ controllers, and only the mapping changes; the set and its patch stay as they ar
 
 An Art-Net node's UDP port is `udp_port` (default 6454); a USB interface's `port` is its device path or
 "auto". `first_universe`: the protocol universe of the device's first output (most Art-Net nodes count from 0, sACN from
-1); output n plays universe first_universe + n - 1. A USB interface has one output: it is asked for the DMX USB
-Pro protocol when the show opens it, and an FTDI interface that doesn't answer plays as an ENTTEC Open DMX USB
-(`"protocol": "pro"` / `"open"` skips asking). A set without "dmx" uses its own "output"/"artnet" blocks, as
-sets always did.
+1); output n plays universe first_universe + n - 1. A USB interface has one output; choose "enttec_pro" or
+"enttec_open" for its protocol. Legacy explicit "protocol": "pro" / "open" settings are still honoured.
+A set without "dmx" uses its own "output"/"artnet" blocks, as sets always did.
 """
 
 from __future__ import annotations
@@ -42,7 +41,11 @@ def load() -> list[dict]:
     p = path()
     if not p.exists():
         return []
-    return list(json.loads(p.read_text(encoding="utf-8")).get("devices", []))
+    devices = list(json.loads(p.read_text(encoding="utf-8")).get("devices", []))
+    for d in devices:
+        if d.get("type") in ("enttec_pro", "enttec_open") and d.get("protocol") in ("pro", "open"):
+            d["type"] = "enttec_" + d.pop("protocol")
+    return devices
 
 
 def save(devices: list[dict]) -> list[str]:

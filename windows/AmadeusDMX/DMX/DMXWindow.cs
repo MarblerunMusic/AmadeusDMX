@@ -217,7 +217,8 @@ public sealed class DeviceEditor(DMXDevice device, IReadOnlyList<USBInterface> u
     public FrameworkElement Build()
     {
         var name = UI.Field(L("Name"), device.Name, v => { device.Name = v; changed(); });
-        var kinds = new[] { ("artnet", L("Art-Net node")), ("sacn", "sACN (E1.31)"), ("enttec_pro", L("USB interface (DMX USB Pro or Open DMX)")) };
+        var kinds = new[] { ("artnet", L("Art-Net node")), ("sacn", "sACN (E1.31)"),
+            ("enttec_pro", L("USB interface (DMX USB Pro)")), ("enttec_open", L("USB interface (Open DMX)")) };
         var kind = UI.Picker(kinds, kinds.FirstOrDefault(k => k.Item1 == device.Type), k => k.Item2, k =>
         {
             device.Type = k.Item1;
@@ -241,6 +242,7 @@ public sealed class DeviceEditor(DMXDevice device, IReadOnlyList<USBInterface> u
         switch (device.Type)
         {
             case "enttec_pro":
+            case "enttec_open":
                 var ports = new List<string> { "auto" };
                 ports.AddRange(usb.Select(i => i.Port));
                 if (device.Port is { } p && !ports.Contains(p)) ports.Add(p);

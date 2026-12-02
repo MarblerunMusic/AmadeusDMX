@@ -5,10 +5,10 @@
     ENTTEC Pro   USB widgets speaking the DMX USB Pro protocol (ENTTEC Pro / Pro Mk2,
                  DMXking ultraDMX, Eurolite USB-DMX512-PRO, …)                           serial over USB
     Open DMX     ENTTEC Open DMX USB and its FTDI clones (no processor of their own:
-                 the engine makes the DMX signal itself)                                 serial over USB
+                 the engine makes the DMX signal itself)                                 FTDI D2XX
 
-A USB interface ("enttec_pro") is asked for the Pro protocol when the show opens it: an FTDI interface that
-doesn't answer is an Open DMX. `"protocol": "pro"` or `"open"` (or the type "enttec_open") skips the asking.
+Select "enttec_pro" or "enttec_open" for the interface's protocol. Legacy explicit "protocol" settings
+("pro" or "open") are still honoured. Automatic port discovery does not choose the protocol.
 
 A set chooses its output with an optional "output" block (without one it uses its "artnet" settings, as
 before):
@@ -18,6 +18,7 @@ before):
     "output": {"type": "sacn"}                                            multicast, universe = rig universe
     "output": {"type": "sacn", "ip": "2.0.0.10", "priority": 100}         unicast to one node
     "output": {"type": "enttec_pro", "port": "auto", "universe": 1}       first USB widget found
+    "output": {"type": "enttec_open", "port": "auto", "universe": 1}      Open DMX USB
     "output": [{"type": "sacn", "universes": [1, 2]},                     several outputs, each with
                {"type": "enttec_pro", "universes": [3]}]                  its own universes
 
@@ -213,94 +214,159 @@ class EnttecProOutput(Output):
         return f"ENTTEC Pro → {self.port} (universe {self.universe})"
 
 
+def _open_ftdi_port(port: str, ftd2xx):
+    from serial.tools import list_ports
+
+    port_key = port.casefold() if sys.platform == "win32" else port
+    ports = [
+        p for p in list_ports.comports() if (p.device.casefold() if sys.platform == "win32" else p.device) == port_key
+    ]
+    if len(ports) != 1 or not ports[0].serial_number:
+        raise SystemExit(
+            f"Cannot identify FTDI device for port {port}: its USB serial number is unavailable. "
+            "Check the port and driver, or use 'auto' if only one FTDI device is connected."
+        )
+    try:
+        serial_number = ports[0].serial_number.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise SystemExit(f"Invalid FTDI serial number for port {port}: {exc}") from exc
+    candidates = {serial_number}
+    # Windows can append an FTDI channel letter to the VCP serial number.
+    if sys.platform == "win32" and serial_number[-1:] in (b"A", b"B"):
+        candidates.add(serial_number[:-1])
+    matches = [serial for serial in ftd2xx.listDevices() or [] if serial in candidates]
+    if len(matches) != 1:
+        raise SystemExit(
+            f"Cannot uniquely match port {port} to an FTDI D2XX device. Check its driver and USB serial number."
+        )
+    device = ftd2xx.openEx(matches[0])
+    if matches[0] != serial_number:
+        confirmed = False
+        try:
+            confirmed = (
+                port_key.startswith("com") and port_key[3:].isdigit() and device.getComPortNumber() == int(port_key[3:])
+            )
+            if not confirmed:
+                raise SystemExit(f"FTDI device did not confirm the selected port {port}.")
+        finally:
+            if not confirmed:
+                device.close()
+    return device
+
+
 class EnttecOpenOutput(Output):
     """ENTTEC Open DMX USB and its clones: an FTDI chip without a processor, so the computer makes the DMX signal:
     a break, then the start code and 512 slots at 250 kbaud (8N2), over and over, from a thread of its own (the
     fixtures expect a steady stream, not a frame now and then). One universe per interface."""
 
-    FRAME_S = 513 * 11 / 250000  # a full frame on the wire: 22.6 ms
+    FRAME_S = 513 * 11 / 250000
+    PERIOD_S = 0.04
 
     def __init__(self, port: str = "auto", universe: int = 1, **kw):
         kw.setdefault("universes", [universe])
         super().__init__(**kw)
-        import serial  # pyserial: only needed for USB interfaces
+        try:
+            import ftd2xx
+        except (ImportError, OSError) as exc:
+            raise SystemExit(
+                f"Open DMX requires the ftd2xx Python package and FTDI D2XX driver/library: {exc}"
+            ) from exc
 
         self.universe = universe
-        self.port = find_enttec() if port in (None, "", "auto") else port
-        if not self.port:
-            raise SystemExit(
-                "No USB DMX interface found. Plug it in, or give its port "
-                + ("(COM3, …: Device Manager → Ports)." if sys.platform == "win32" else "(ls /dev/cu.usbserial-*).")
-            )
-        self.serial = serial.Serial(self.port, 250000, bytesize=8, parity="N", stopbits=2, timeout=0, write_timeout=0.2)
+        self.port = port if port not in (None, "", "auto") else "auto"
+        try:
+            if self.port == "auto":
+                self.device = ftd2xx.open(0)
+            else:
+                self.device = _open_ftdi_port(self.port, ftd2xx)
+        except ftd2xx.DeviceError as exc:
+            raise SystemExit(f"Could not open Open DMX interface {self.port}: {exc}") from exc
+
+        try:
+            self.device.resetDevice()
+            self.device.setBaudRate(250000)
+            self.device.setDataCharacteristics(8, 2, 0)
+            self.device.setFlowControl(0)
+            self.device.clrRts()
+            self.device.purge()
+            self.device.setTimeouts(0, 200)
+        except Exception:
+            self.device.close()
+            raise
         self._frame = bytes(513)
+        self._frame_version = 0
+        self._sent_version = -1
+        self._sent = threading.Condition()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="open-dmx", daemon=True)
         self._thread.start()
 
     def _run(self):
+        failed = False
         while not self._stop.is_set():
-            frame = self._frame
+            with self._sent:
+                frame, version = self._frame, self._frame_version
+            start = time.perf_counter()
             try:
-                self.serial.break_condition = True
-                time.sleep(0.0001)  # a break of at least 88 µs (the OS sleeps longer: fine, up to 1 s is allowed)
-                self.serial.break_condition = False
-                t0 = time.perf_counter()  # the mark after the break: the time the write takes to start
-                self.serial.write(frame)
-                self.serial.flush()
-            except Exception:  # noqa: BLE001 - unplugged or busy: wait, keep the show running
+                self.device.setBreakOn()
+                time.sleep(0.001)
+                self.device.setBreakOff()
+                time.sleep(0.0002)
+                written = self.device.write(frame)
+                if written != len(frame):
+                    raise OSError(f"wrote {written} of {len(frame)} bytes")
+                failed = False
+            except Exception as exc:  # noqa: BLE001 - report driver errors and keep the show running
+                if not failed:
+                    print(f"Open DMX {self.port}: {exc}", file=sys.stderr)
+                    failed = True
                 self._stop.wait(0.5)
                 continue
-            # the chip still sends what it was given: the next break only after the frame is out
-            rest = self.FRAME_S + 0.002 - (time.perf_counter() - t0)
-            if rest > 0:
-                time.sleep(rest)
+            end = time.perf_counter()
+            if self._stop.wait(max(start + self.PERIOD_S, end + self.FRAME_S) - end):
+                break
+            with self._sent:
+                self._sent_version = max(self._sent_version, version)
+                self._sent.notify_all()
 
     def _send(self, universes):
         data = universes.get(self.universe)
         if data is not None:
-            self._frame = b"\x00" + bytes(data[:512]).ljust(512, b"\x00")
+            with self._sent:
+                self._frame = b"\x00" + bytes(data[:512]).ljust(512, b"\x00")
+                self._frame_version += 1
+
+    def blackout(self, universes):
+        universes = list(universes)
+        super().blackout(universes)
+        if self.universe in universes and (self.universes is None or self.universe in self.universes):
+            with self._sent:
+                version = self._frame_version
+                if not self._sent.wait_for(lambda: self._sent_version >= version, timeout=1):
+                    print(f"Open DMX {self.port}: blackout frame was not sent", file=sys.stderr)
 
     def close(self):
         self._stop.set()
-        self._thread.join(timeout=0.5)
-        try:
-            self.serial.close()
-        except Exception:  # noqa: BLE001
-            pass
+        self._thread.join(timeout=1)
+        if self._thread.is_alive():
+            raise RuntimeError(f"Open DMX {self.port}: sender did not stop; device left open")
+        self.device.close()
 
     def describe(self):
         return f"Open DMX USB → {self.port} (universe {self.universe})"
 
 
 def usb_output(s: dict, **common) -> Output:
-    """A USB interface: the DMX USB Pro protocol when it answers it, an Open DMX when it is an FTDI chip that
-    doesn't (`protocol` "pro" / "open", or the type "enttec_open", says so without asking)."""
+    """Open the selected USB protocol (also honour explicit legacy protocol settings)."""
     port, universe = s.get("port", "auto"), int(s.get("universe", 1))
-    protocol = s.get("protocol") or ("open" if s.get("type") == "enttec_open" else "auto")
-    if protocol == "auto":
-        port, protocol = usb_protocol(port)
+    protocol = s.get("protocol")
+    if protocol not in (None, "", "auto", "pro", "open"):
+        raise SystemExit(f"Unknown USB protocol '{protocol}' (use pro or open)")
+    if protocol in (None, "", "auto"):
+        protocol = "open" if s.get("type") == "enttec_open" else "pro"
     if protocol == "open":
         return EnttecOpenOutput(port, universe, **common)
     return EnttecProOutput(port, universe, **common)
-
-
-def usb_protocol(port: str = "auto") -> tuple[str, str]:
-    """(port, "pro" | "open"): which protocol the interface on `port` (or the first one found) speaks."""
-    ports = usb_ports()
-    if port in (None, "", "auto"):
-        found = [p for p in ports if p.get("pro")] or [p for p in ports if p.get("vid") == 0x0403]
-        if not found:
-            return "auto", "pro"  # nothing plugged in: the Pro output says so
-        info = found[0]
-    else:
-        info = next((p for p in ports if p["port"] == port), None)
-        if info is None:
-            return port, "pro"
-    if info.get("pro") or info.get("vid") != 0x0403:
-        return info["port"], "pro"
-    # an FTDI chip that didn't answer: ask once more (a widget may have been busy), else it is an Open DMX
-    return info["port"], "pro" if probe(info["port"], timeout=0.8).get("pro") else "open"
 
 
 class MultiOutput(Output):

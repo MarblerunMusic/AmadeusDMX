@@ -73,7 +73,7 @@ final class DMXModel {
         let r = route(u)
         guard let d = device(r.device) else { return nil }
         switch d.type {
-        case "enttec_pro": return "USB output"
+        case "enttec_pro", "enttec_open": return "USB output"
         case "sacn": return "sACN universe \((d.firstUniverse ?? 1) + r.output - 1)"
         default: return "Art-Net universe \((d.firstUniverse ?? 0) + r.output - 1)"
         }
@@ -314,13 +314,17 @@ private struct DeviceEditor: View {
             Picker("Kind", selection: $device.type) {
                 Text("Art-Net node").tag("artnet")
                 Text("sACN (E1.31)").tag("sacn")
-                Text("USB interface (DMX USB Pro or Open DMX)").tag("enttec_pro")
+                Text("USB interface (DMX USB Pro)").tag("enttec_pro")
+                Text("USB interface (Open DMX)").tag("enttec_open")
             }
             switch device.type {
-            case "enttec_pro":
+            case "enttec_pro", "enttec_open":
                 Picker("Port", selection: Binding(get: { device.port ?? "auto" }, set: { device.port = $0 })) {
                     Text("The first one found").tag("auto")
                     ForEach(usb) { i in Text((i.port as NSString).lastPathComponent).tag(i.port) }
+                    if let port = device.port, port != "auto", !usb.contains(where: { $0.port == port }) {
+                        Text((port as NSString).lastPathComponent).tag(port)
+                    }
                 }
             case "sacn":
                 Toggle("Multicast (every sACN node listens)", isOn: Binding(get: { device.ip == nil },

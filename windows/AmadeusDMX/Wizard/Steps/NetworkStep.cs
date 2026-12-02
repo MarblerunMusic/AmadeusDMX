@@ -19,7 +19,7 @@ public sealed class NetworkStep(AppModel model, WizardModel w)
         });
         var body = UI.Live(w, Body, nameof(WizardModel.OutputKind), nameof(WizardModel.Sacn), nameof(WizardModel.Nodes),
                            nameof(WizardModel.ChosenNodes), nameof(WizardModel.Discovering), nameof(WizardModel.DiscoverError),
-                           nameof(WizardModel.Usb), nameof(WizardModel.UsbPort), nameof(WizardModel.SearchingUSB));
+                           nameof(WizardModel.Usb), nameof(WizardModel.UsbPort), nameof(WizardModel.UsbType), nameof(WizardModel.SearchingUSB));
         _ = Find();
         return UI.VStack(16,
             StepHeader.Build("cable.connector", L("DMX Output"),
@@ -88,6 +88,8 @@ public sealed class NetworkStep(AppModel model, WizardModel w)
     UIElement UsbList()
     {
         var s = UI.VStack(8,
+            Form.Row(L("Kind"), UI.Picker(new[] { "enttec_pro", "enttec_open" }, w.UsbType,
+                t => t == "enttec_pro" ? L("DMX USB Pro") : L("Open DMX"), t => w.UsbType = t)),
             UI.HStack(8,
                 UI.Button(w.SearchingUSB ? L("Looking…") : L("Find USB Interfaces"), () => _ = w.FindUSB(model.Api)).Disabled(w.SearchingUSB),
                 w.SearchingUSB ? UI.Spinner() : null),
