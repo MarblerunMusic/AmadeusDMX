@@ -241,7 +241,7 @@ struct SetView: View {
         let rig = model.selectedRig, set = model.editingSet  // (identify only needs the set's patch and output)
         Task {
             guard await model.ensureSetupService() else { error = "The engine's setup service did not start."; return }
-            for id in ids { try? await model.api.identify(fixture: id, rig: rig, set: set) }
+            try? await model.api.identify(fixtures: Array(ids), rig: rig, set: set)
             flash("Lit \(ids.count == 1 ? ids.first! : "\(ids.count) fixtures") for 2 s")
         }
     }

@@ -392,10 +392,15 @@ public struct SetupAPI: Sendable {
         if r.saved == false { throw SetupAPIError.server((r.problems ?? []).joined(separator: "\n")) }
     }
 
+    /// Lights the fixtures white one by one in address order (1 s each), then all together for 2 s.
+    public func identify(fixtures: [String], rig rigName: String? = nil, set: String? = nil) async throws {
+        let rig = try await rig(rig: rigName, set: set)
+        let _: [String: JSONValue] = try await post("api/identify", ["fixtures": fixtures, "rig": rig])
+    }
+
     /// Lights one fixture white for 2 s (on the real rig).
     public func identify(fixture: String, rig rigName: String? = nil, set: String? = nil) async throws {
-        let rig = try await rig(rig: rigName, set: set)
-        let _: [String: JSONValue] = try await post("api/identify", ["fixture": fixture, "rig": rig])
+        try await identify(fixtures: [fixture], rig: rigName, set: set)
     }
 
     /// Keeps one fixture lit on the real rig (the show pauses), or switches it off again: is it patched and

@@ -403,7 +403,26 @@ def open_output(rig: dict, ip: str | None = None, owner: bool = False) -> Output
     """The output a set asks for. `ip`: a node address given on the command line (`--artnet IP`), which
     replaces the network output's address."""
     specs = _specs(rig)
-    outs = [_one(s, rig, ip, owner) for s in specs]
+    usb = not owner and any(s.get("type") in ("enttec_pro", "enttec_open") for s in specs)
+    if usb:
+        from amadeus.dmx import usbshare
+
+        usbshare.claim()  # the setup server lets go of the interface for as long as this show runs
+    deadline = time.monotonic() + 4.0
+    while True:
+        outs: list[Output] = []
+        try:
+            for s in specs:
+                outs.append(_one(s, rig, ip, owner))
+            break
+        except (Exception, SystemExit):
+            for o in outs:
+                o.close()
+            if not usb or time.monotonic() > deadline:  # (the interface may take a moment to be let go of)
+                if usb:
+                    usbshare.unclaim()
+                raise
+            time.sleep(0.3)
     out = outs[0] if len(outs) == 1 else MultiOutput(outs)
     trace.describe(rig, out.describe())
     return out

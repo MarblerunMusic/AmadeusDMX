@@ -18,6 +18,17 @@ def get_rig(req):
     return req.show.load()
 
 
+def keep_output(rig: dict | None):
+    """The set's USB output (if it has one) is switched on and stays on (dmx/usbshare.py); never fails a save."""
+    from amadeus.dmx import usbshare
+    from amadeus.rig.loader import load_rig_dict
+
+    try:
+        usbshare.keep(load_rig_dict(rig) if rig else None)
+    except Exception as e:  # noqa: BLE001
+        event(f"USB DMX output: {e}")
+
+
 def save_rig(req):
     from amadeus.dmx import outputs
     from amadeus.rig import store
@@ -32,6 +43,7 @@ def save_rig(req):
             name = store.safe_name(req.query["set"])
             set_doc, _ = store.split(rig, name, {})
             store.sets.save(name, set_doc)
+            keep_output(rig)
         return {"saved": not problems, "problems": problems, "warnings": fxlib.overlaps(rig)}
     if req.query.get("structure") and req.query.get("rig"):  # the rig alone (no set placed on it)
         name = store.safe_name(req.query["rig"])
@@ -46,6 +58,7 @@ def save_rig(req):
     problems = fxlib.validate(rig) + outputs.validate(rig)
     if not problems:
         req.show.save(rig)
+        keep_output(rig)
     return {"saved": not problems, "problems": problems, "warnings": fxlib.overlaps(rig)}
 
 
@@ -125,6 +138,11 @@ def save_devices(req):
     from amadeus.dmx import devices
 
     problems = devices.save(list(req.body().get("devices", [])))
+    if not problems:
+        try:
+            keep_output(req.show.load())  # a changed or deleted device: the kept output follows
+        except Exception as e:  # noqa: BLE001
+            event(f"USB DMX output: {e}")
     return {"ok": not problems, "problems": problems}
 
 
@@ -374,33 +392,59 @@ def discover(req):
 
 
 def identify(req):
-    """{"fixture": id, "rig": {...}}: light that fixture white for 2 s."""
+    """{"fixtures": [id, …] (or "fixture": id), "rig": {...}}: the fixtures light white one by one in address
+    order, 1 s each, then all of them together for 2 s (a single fixture: just its 2 s)."""
+    from amadeus.dmx import usbshare
+    from amadeus.rig.loader import load_rig_dict
+
     body = req.body()
-    threading.Thread(target=_identify, args=(body["rig"], body["fixture"]), daemon=True).start()
+    ids = [str(i) for i in body.get("fixtures") or [body["fixture"]]]
+    rig = load_rig_dict(body["rig"])
+    if usbshare.uses_usb(rig):
+        try:
+            usbshare.lease(rig)  # the interface is there (and kept open), or say why not
+        except RuntimeError as e:
+            return {"error": str(e)}, 409
+    threading.Thread(target=_identify, args=(body["rig"], ids), daemon=True).start()
     return {"ok": True}
 
 
-def _identify(rig: dict, fixture_id: str, seconds: float = 2.0):
+def identify_steps(rig: dict, ids: list[str], each: float = 1.0, together: float = 2.0) -> list[tuple[set[str], float]]:
+    """(fixture ids lit, seconds) in order: each fixture by address (unpatched last), then all together."""
+    chosen = sorted(
+        (f for f in rig["fixtures"] if f["id"] in ids), key=lambda f: (f["universe"], f.get("address") or 513)
+    )
+    steps = [({f["id"]}, each) for f in chosen] if len(chosen) > 1 else []
+    return steps + [({f["id"] for f in chosen}, together)]
+
+
+def _identify(rig: dict, ids: list[str]):
+    from amadeus.dmx import usbshare
     from amadeus.dmx.artnet import hold
-    from amadeus.dmx.outputs import open_output
     from amadeus.engine.state import State
     from amadeus.rig.loader import load_rig_dict
 
     rig = load_rig_dict(rig)
-    sender = open_output(rig, owner=True)
-    hold(seconds + 0.5)
-    states = {e["id"]: State(pan=0.0, tilt=0.0) for e in rig["elements"]}  # the others stay where a blackout left them
-    for e in rig["elements"]:
-        if e["fixture"] == fixture_id:
-            states[e["id"]] = State(dimmer=0.6, r=1, g=1, b=1, pan=0.5, tilt=0.5)
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        unis: dict[int, bytearray] = {}
-        for f in rig["fixtures"]:
-            fxlib.patch(unis.setdefault(f["universe"], bytearray(512)), f, states)
-        sender.send(unis)
-        time.sleep(0.025)
-    sender.blackout(sorted({f["universe"] for f in rig["fixtures"]}))
+    steps = identify_steps(rig, ids)
+    sender = usbshare.lease(rig)
+    try:
+        hold(sum(s for _, s in steps) + 0.5)
+        for lit, seconds in steps:
+            # the others stay where a blackout left them
+            states = {e["id"]: State(pan=0.0, tilt=0.0) for e in rig["elements"]}
+            for e in rig["elements"]:
+                if e["fixture"] in lit:
+                    states[e["id"]] = State(dimmer=0.6, r=1, g=1, b=1, pan=0.5, tilt=0.5)
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                unis: dict[int, bytearray] = {}
+                for f in rig["fixtures"]:
+                    fxlib.patch(unis.setdefault(f["universe"], bytearray(512)), f, states)
+                sender.send(unis)
+                time.sleep(0.025)
+        sender.blackout(sorted({f["universe"] for f in rig["fixtures"]}))
+    finally:
+        sender.close()  # (the kept USB output stays open)
 
 
 # The light test: fixtures switched on one by one from the Set page stay lit (and the show paused) until
@@ -424,7 +468,7 @@ def test_light(req):
     is still looking at it: the calibration), and says whether it was still lit ("on").
     With "cells": true a bar's cells light red, green, blue, white along it as it is placed, and "order" says which
     end red should be at (the calibration: is the real one reversed?)."""
-    from amadeus.dmx import outputs
+    from amadeus.dmx import outputs, usbshare
     from amadeus.rig import geometry
     from amadeus.rig.loader import load_rig_dict
 
@@ -448,6 +492,11 @@ def test_light(req):
         return {"error": refusal}, 400
     if on and not fxlib.patched(fx):
         return {"error": f"{fixture_id} has no start address yet: give it one first"}, 400
+    if on and usbshare.uses_usb(rig):
+        try:
+            usbshare.lease(rig)
+        except RuntimeError as e:
+            return {"error": str(e)}, 409
     pointed = at = turned = None  # where a pointed head's beam goes, and where the head is
     side = ""
     with _test_lock:
@@ -531,8 +580,8 @@ def _aim_now(aim, now: float):
 
 
 def _test_loop():
+    from amadeus.dmx import usbshare
     from amadeus.dmx.artnet import hold, release
-    from amadeus.dmx.outputs import open_output
     from amadeus.engine.state import State
 
     rig, sender = None, None
@@ -548,7 +597,8 @@ def _test_loop():
                     if sender:
                         sender.blackout(sorted({f["universe"] for f in rig["fixtures"]}))
                         sender.close()
-                    rig, sender = _test["rig"], open_output(_test["rig"], owner=True)
+                    sender = None
+                    rig, sender = _test["rig"], usbshare.lease(_test["rig"])
                 if not lit:
                     _test["thread"] = None
                     break

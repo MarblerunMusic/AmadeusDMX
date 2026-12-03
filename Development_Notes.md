@@ -4,10 +4,11 @@
 - [ ] Check mac compatability
 
 ## In progress
-
+- [x] DMX adapter activation/deactivation
+- [ ]
 ## Bugs to fix
 - [ ] Fix DMX output from the web app
-- [ ] 
+- [ ] Fix DMX adapter activating and deactivating whenever something happens
 
 ## Ideas for the future
 - [ ] Have the ability to alter the song structure

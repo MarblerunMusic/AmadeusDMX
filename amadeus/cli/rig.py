@@ -90,6 +90,10 @@ def setup(args):
     from amadeus.web.server import serve
 
     serve(args.port, None if args.edit_any_set else args.show, "0.0.0.0" if args.lan else "127.0.0.1")
+    if not args.edit_any_set and args.show is not None:
+        from amadeus.web.rig import keep_output
+
+        keep_output(args.show.load())  # a USB interface in the set's output is switched on now, and stays on
     print(f"Fixture setup: http://localhost:{args.port}/setup.html   (Ctrl+C to stop)")
     if args.lan:
         print(f"On your phone (same Wi-Fi): http://{_lan_ip()}:{args.port}/m.html")

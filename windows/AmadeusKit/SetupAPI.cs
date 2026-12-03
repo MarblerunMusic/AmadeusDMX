@@ -339,10 +339,14 @@ public sealed class SetupAPI
         ThrowProblems(await Post("api/rig/add", new { key, mode, addresses, universe }, SaveResult.From, ct: ct));
 
     /// Lights one fixture white for 2 s (on the real rig).
-    public async Task Identify(string fixture, string? rig = null, string? set = null, CancellationToken ct = default)
+    public Task Identify(string fixture, string? rig = null, string? set = null, CancellationToken ct = default) =>
+        Identify([fixture], rig, set, ct);
+
+    /// Lights the fixtures white one by one in address order (1 s each), then all together for 2 s.
+    public async Task Identify(IReadOnlyCollection<string> fixtures, string? rig = null, string? set = null, CancellationToken ct = default)
     {
         var layout = await Rig(rig, set, ct);
-        await Post("api/identify", new { fixture, rig = layout }, AnyObject, ct: ct);
+        await Post("api/identify", new { fixtures, rig = layout }, AnyObject, ct: ct);
     }
 
     /// Keeps one fixture lit on the real rig (the show pauses), or switches it off again: is it patched and

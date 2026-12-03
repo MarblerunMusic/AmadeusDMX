@@ -412,12 +412,10 @@ public sealed class SetView(AppModel model, MainWindow window)
     {
         var (rig, set) = (model.SelectedRig, model.EditingSet);  // (identify only needs the set's patch and output)
         if (!await model.EnsureSetupService()) { await Dialogs.Alert(Root, L("Couldn’t Change the Set"), L("The engine's setup service did not start.")); return; }
-        foreach (var id in ids)
-        {
-            try { await model.Api.Identify(id, rig, set); }
-            catch (Exception e) when (IsApiError(e)) { }
-        }
-        Flash(ids.Count == 1 ? L("Lit {0} for 2 s", ids.First()) : L("Lit {0} fixtures for 2 s", ids.Count));
+        try { await model.Api.Identify(ids.ToList(), rig, set); }
+        catch (Exception e) when (IsApiError(e)) { }
+        var total = ids.Count == 1 ? 2 : ids.Count + 2;
+        Flash(ids.Count == 1 ? L("Lit {0} for 2 s", ids.First()) : L("Lit {0} fixtures for 2 s", ids.Count), total);
     }
 
     void ShowAdd() => AddToSetSheet.Present(model, Root, () => model.ReloadSets());

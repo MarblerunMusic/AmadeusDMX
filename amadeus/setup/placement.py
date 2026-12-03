@@ -87,12 +87,12 @@ def _states(rig: dict, batch: int):
 def light_up(rig: dict, batch: int = 0, seconds: float = HOLD_S) -> list[dict]:
     """Start sending the colours (replaces a previous light-up); returns the colour per fixture."""
     global _thread
+    from amadeus.dmx import usbshare
     from amadeus.dmx.artnet import hold
-    from amadeus.dmx.outputs import open_output
 
     lights_off()
     full, states = _states(rig, batch)
-    sender = open_output(full, owner=True)
+    sender = usbshare.lease(full)
     hold(seconds + 1)  # a running show pauses its DMX meanwhile
     universes = sorted({f["universe"] for f in full["fixtures"]})
     _stop.clear()
@@ -106,6 +106,7 @@ def light_up(rig: dict, batch: int = 0, seconds: float = HOLD_S) -> list[dict]:
             sender.send(unis)
             time.sleep(0.025)
         sender.blackout(universes)
+        sender.close()  # (the kept USB output stays open)
 
     _thread = threading.Thread(target=run, daemon=True)
     _thread.start()
