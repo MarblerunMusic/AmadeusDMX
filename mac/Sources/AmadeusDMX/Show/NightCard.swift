@@ -9,10 +9,18 @@ struct NightCard: View {
     var arc: ArcStatus
     @AppStorage("nightCardOpen") private var open = false
     @AppStorage("nightCardKnobsOpen") private var knobsOpen = false
+    /// Said for a few seconds when the night starts: the stage it went to.
+    @State private var notice: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
+            if let notice {
+                Label(notice, systemImage: "play.circle.fill")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+            }
             // what is reached for most, there without opening the card: the stage and the intensity
             if arc.on { StageRow(arc: arc, open: open, send: send) }
             if let level = arc.level {
@@ -21,7 +29,7 @@ struct NightCard: View {
             if open {
                 Divider()
                 if arc.lightshow != nil {
-                    LightshowRow(on: arc.lightshow ?? false, send: send)
+                    TimecodeRow(on: arc.lightshow ?? false, send: send)
                     if let shows = arc.namedShows, !shows.isEmpty {
                         NamedShowRow(arc: arc, shows: shows, send: send)
                     }
@@ -52,6 +60,17 @@ struct NightCard: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 18))
         .animation(.snappy(duration: 0.2), value: open)
         .animation(.snappy(duration: 0.2), value: knobsOpen)
+        .animation(.snappy(duration: 0.2), value: notice)
+        .onChange(of: arc.standingBy) { was, now in
+            // the night started (here or from another screen): say where it went
+            guard was, !now, arc.running == true else { return }
+            notice = "The night has started: the show is in \(arc.stageName) now. The music decides the stage from here."
+        }
+        .task(id: notice) {
+            guard notice != nil else { return }
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { notice = nil }
+        }
     }
 
     private var header: some View {
@@ -62,8 +81,8 @@ struct NightCard: View {
                     HStack(spacing: 5) {
                         Text(arc.on ? arc.stageName : "Show Arc Off").font(.headline)
                         if arc.lightshow == true {
-                            Image(systemName: "sparkles").font(.caption).foregroundStyle(.orange)
-                                .help("Lightshow: every track played as a show piece")
+                            Image(systemName: "metronome").font(.caption).foregroundStyle(.orange)
+                                .help("Timecode show: every track played from a show written for it")
                         }
                         if let show = arc.namedShow {
                             Image(systemName: "star.circle.fill").font(.caption).foregroundStyle(.orange)
@@ -92,11 +111,13 @@ struct NightCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(open ? "Close the night's card: the stage and the intensity stay" : "Open the night: the Lightshow, the knobs the show arc turns, the haze and the night's length")
+        .help(open ? "Close the night's card: the stage and the intensity stay" : "Open the night: the timecode show, the knobs the show arc turns, the haze and the night's length")
     }
 
     private var clockText: String {
-        guard let e = arc.elapsed else { return "starts with the music · \(hm(arc.length))" }
+        guard let e = arc.elapsed else {
+            return "\(arc.standingBy ? "night not started" : "starts with the music") · \(hm(arc.length))"
+        }
         return "\(hm(e)) of \(hm(arc.length))"
     }
 
@@ -186,25 +207,26 @@ private struct KnobRow: View {
     }
 }
 
-/// The Lightshow: switched on by hand for a song that should be a light show of its own (a demo, the night's
-/// anthem). Every track is then played hit by hit, building up section by section to the climax.
-private struct LightshowRow: View {
+/// The timecode show: switched on by hand for songs that should be a light show of their own (a demo, the night's
+/// anthem). Every track on the decks is then written as a timecode show for this rig (in the background, the show
+/// keeps playing meanwhile) and played from it, in time with the deck. (The wire still calls it "lightshow".)
+private struct TimecodeRow: View {
     var on: Bool
     var send: ([String: Any]) -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sparkles").frame(width: 18).foregroundStyle(on ? Color.orange : Color.secondary)
+            Image(systemName: "metronome").frame(width: 18).foregroundStyle(on ? Color.orange : Color.secondary)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Lightshow").font(.callout.weight(.semibold))
-                Text(on ? "Every track a show piece, until you switch it off" : "Play the tracks as a show piece")
+                Text("Timecode Show").font(.callout.weight(.semibold))
+                Text(on ? "Every track written as a timecode show and saved, until you switch it off" : "Play the tracks as timecode shows")
                     .font(.caption).foregroundStyle(on ? Color.orange : Color.secondary)
             }
             Spacer()
-            Toggle("Lightshow", isOn: Binding(get: { on }, set: { send(["lightshow": $0]) }))
+            Toggle("Timecode Show", isOn: Binding(get: { on }, set: { send(["lightshow": $0]) }))
                 .labelsHidden().toggleStyle(.switch).controlSize(.small)
         }
-        .help("Every hit played by its own lights, very intense: one section starts, the others join phrase by phrase, each with an instrument of its own, until the whole rig plays at the climax. Takes a few seconds per track to prepare; the show keeps playing meanwhile.")
+        .help("Every track on the decks gets a show written for it on this rig, the way a desk programmer would: the washes fade with the music, the beams play the melody and the rhythm, the big hits land on the whole rig. Written in the background the first time a track is loaded (a minute or so; again once its instruments are separated) and saved; the show keeps playing meanwhile.")
     }
 }
 
@@ -264,7 +286,7 @@ private struct NamedShowRow: View {
 
     private var caption: String {
         guard let show = arc.namedShow else { return "Each track in its genre's style" }
-        return arc.lightshow == true ? "Waits while the Lightshow plays" : "Every track in \(show.title), until you pick None"
+        return arc.lightshow == true ? "Waits while the timecode show plays" : "Every track in \(show.title), until you pick None"
     }
 
     private var selection: Binding<String> {
@@ -362,11 +384,15 @@ private struct HazeRow: View {
 }
 
 /// The stage the night is in, as a menu of the event's stages: pick one to go there now. Hold keeps the night
-/// in it. The menu's label is the stage the show plays in right now.
+/// in it. The menu's label is the stage the show plays in right now. Until the night is started the show stays
+/// in the stage picked here, and Start Night stands where Hold does.
 private struct StageRow: View {
     var arc: ArcStatus
     var open: Bool
     var send: ([String: Any]) -> Void
+
+    /// The stage a started night begins in.
+    private var first: String { arc.stages.first?.last ?? "its first stage" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -377,16 +403,24 @@ private struct StageRow: View {
                     ForEach(arc.stages, id: \.self) { s in Text(s.last ?? "").tag(s.first ?? "") }
                 }
                 .labelsHidden().pickerStyle(.menu)
-                .help("The stage the night is in. Pick another to go there now (the arc carries on from there)")
-                Toggle(isOn: Binding(get: { arc.locked }, set: { send(["lock": $0]) })) {
-                    Label("Hold", systemImage: arc.locked ? "pin.fill" : "pin")
+                .help(arc.standingBy ? "The stage the show plays in until you start the night. Pick another to play in that one"
+                      : "The stage the night is in. Pick another to go there now (the arc carries on from there)")
+                if arc.standingBy {
+                    Button { send(["start": true]) } label: { Label("Start Night", systemImage: "play.fill") }
+                        .controlSize(.small).buttonStyle(.borderedProminent)
+                        .help("Start the night: the show goes to \(first) and the clock starts. From there the music decides the stage")
+                } else {
+                    Toggle(isOn: Binding(get: { arc.locked }, set: { send(["lock": $0]) })) {
+                        Label("Hold", systemImage: arc.locked ? "pin.fill" : "pin")
+                    }
+                    .toggleStyle(.button).controlSize(.small).tint(.orange)
+                    .help(arc.locked ? "Held: the arc stays in this stage. Click to let the music decide again"
+                          : "Keep the night in this stage until you let go")
                 }
-                .toggleStyle(.button).controlSize(.small).tint(.orange)
-                .help(arc.locked ? "Held: the arc stays in this stage. Click to let the music decide again"
-                      : "Keep the night in this stage until you let go")
             }
             if open {
-                Text(arc.locked ? "Held: the arc stays in this stage" : "The music decides the stage")
+                Text(arc.standingBy ? "The show stays in this stage until you start the night"
+                     : arc.locked ? "Held: the arc stays in this stage" : "The music decides the stage")
                     .font(.caption).foregroundStyle(arc.locked ? Color.orange : Color.secondary)
                     .padding(.leading, 26)
             }
@@ -435,7 +469,7 @@ private struct HeatRow: View {
     }
 }
 
-/// The event type, the night's length, on/off and a new night.
+/// The event type, the night's length, on/off, and starting or ending the night.
 private struct NightSettings: View {
     var arc: ArcStatus
     var send: ([String: Any]) -> Void
@@ -465,8 +499,14 @@ private struct NightSettings: View {
                 if !arc.manual.isEmpty {
                     Button("All Auto") { send(["auto": "all"]) }.controlSize(.small)
                 }
-                Button("New Night") { send(["reset": true]) }.controlSize(.small)
-                    .help("Start again: the clock waits for the music, the night begins with the warm-up")
+                if arc.standingBy {
+                    Button("Start Night") { send(["start": true]) }.controlSize(.small)
+                        .help("Start the night: the show goes to its first stage and the clock starts. From there the music decides the stage")
+                } else {
+                    Button(arc.running == true ? "End Night" : "New Night") { send(["reset": true]) }.controlSize(.small)
+                        .help(arc.running == true ? "End the night: the clock stops and the show stays in one stage until you start a night again"
+                              : "Start again: the clock waits for the music, the night begins with the warm-up")
+                }
             }
         }
         .font(.callout)

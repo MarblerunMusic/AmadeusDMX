@@ -21,13 +21,18 @@ public sealed class NightCard(AppModel model)
     readonly List<Action<ArcStatus>> _updates = [];
     readonly Stack _body = UI.VStack(10);
     Border? _card;
+    // said for a few seconds when the night starts: the stage it went to
+    readonly TextBlock _noticeText = UI.Text("", Font.Caption).Bold().Foreground(Tint.Orange).Wrap();
+    Stack? _notice;
+    bool? _wasStandingBy;
+    int _noticeTurn;
 
     // the header
     readonly FontIcon _moon = UI.Icon("moon.stars").Secondary();
     readonly TextBlock _title = UI.Text("", Font.Headline);
     readonly FontIcon _hand = UI.Icon("hand.raised.fill", Theme.Size(Font.Caption)).Foreground(Tint.Orange);
     readonly FontIcon _fog = UI.Icon("cloud.fog.fill", Theme.Size(Font.Caption)).Foreground(Tint.Orange);
-    readonly FontIcon _sparkles = UI.Icon("sparkles", Theme.Size(Font.Caption)).Foreground(Tint.Orange);
+    readonly FontIcon _sparkles = UI.Icon("metronome", Theme.Size(Font.Caption)).Foreground(Tint.Orange);
     readonly FontIcon _star = UI.Icon("star.circle.fill", Theme.Size(Font.Caption)).Foreground(Tint.Orange);
     readonly TextBlock _clock = UI.Text("", Font.Caption).Secondary();
     readonly TextBlock _countdown = UI.Text("", Font.Title2).Bold();
@@ -59,7 +64,12 @@ public sealed class NightCard(AppModel model)
             Refresh();
         };
         _chevron.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
-        _card = ShowUI.Glass(UI.VStack(10, header, _body));
+        var noticeIcon = UI.Icon("play.fill", Theme.Size(Font.Caption)).Foreground(Tint.Orange);
+        noticeIcon.VerticalAlignment = VerticalAlignment.Top;
+        noticeIcon.Margin = new Thickness(0, 2, 0, 0);
+        _notice = UI.HStack(6, noticeIcon, _noticeText.Grow());
+        _notice.Visible(false);
+        _card = ShowUI.Glass(UI.VStack(10, header, _notice, _body));
         return _card.Bind(model.Feed, nameof(LiveFeed.Arc), _ => Refresh());
     }
 
@@ -73,11 +83,23 @@ public sealed class NightCard(AppModel model)
             BuildBody(arc);
             _card.Width = 340;
             _header?.Tooltip(_open ? L("Close the night's card: the stage and the intensity stay")
-                : L("Open the night: the Lightshow, the knobs the show arc turns, the haze and the night's length"));
+                : L("Open the night: the timecode show, the knobs the show arc turns, the haze and the night's length"));
             _chevron.RenderTransform = new RotateTransform { Angle = _open ? 180 : 0 };
         }
         UpdateHeader(arc);
         foreach (var u in _updates) u(arc);
+        // the night started (here or from another screen): say where it went
+        if (_wasStandingBy is { } was && Night.StartedNotice(was, arc) is { } notice) Notice(notice);
+        _wasStandingBy = arc.StandingBy;
+    }
+
+    async void Notice(string text)
+    {
+        var turn = ++_noticeTurn;
+        _noticeText.Text = text;
+        _notice?.Visible(true);
+        await Task.Delay(TimeSpan.FromSeconds(Night.NoticeSeconds));
+        if (turn == _noticeTurn) _notice?.Visible(false);
     }
 
     void UpdateHeader(ArcStatus arc)
@@ -86,7 +108,7 @@ public sealed class NightCard(AppModel model)
         _title.Text = Night.Title(arc);
         _hand.Visible(arc.Manual.Count > 0).Tooltip(Night.HeldHelp(arc));
         _fog.Visible(arc.Haze is not null).Tooltip(L("You push the haze"));
-        _sparkles.Visible(arc.Lightshow == true).Tooltip(L("Lightshow: every track played as a show piece"));
+        _sparkles.Visible(arc.Lightshow == true).Tooltip(L("Timecode show: every track played from a show written for it"));
         _star.Visible(arc.NamedShow is not null).Tooltip(arc.NamedShow is { } named ? L("Named show: {0}", named.Title) : "");
         _clock.Text = Night.Clock(arc);
         var left = Night.Countdown(arc);
@@ -187,13 +209,13 @@ public sealed class NightCard(AppModel model)
         return row;
     }
 
-    // MARK: the Lightshow: switched on by hand for a song that should be a light show of its own (a demo, the
-    // night's anthem); every track is then played hit by hit, building up section by section to the climax
+    // MARK: the timecode show: switched on by hand for songs that should be a light show of their own (a demo, the
+    // night's anthem); every track on the decks is then written as a timecode show for this rig and played from it
 
     UIElement LightshowRow(ArcStatus arc)
     {
         var on = arc.Lightshow == true;
-        var icon = UI.Icon("sparkles").Frame(width: 18);
+        var icon = UI.Icon("metronome").Frame(width: 18);
         var status = UI.Text("", Font.Caption);
         var toggle = UI.Toggle("", on, v => Send(ArcMessage.Lightshow(v)));
         _updates.Add(a =>
@@ -205,7 +227,7 @@ public sealed class NightCard(AppModel model)
             status.Foreground(tint);
             icon.Foreground(tint);
         });
-        var title = UI.Text(L("Lightshow"), Font.Callout).Bold();
+        var title = UI.Text(L("Timecode Show"), Font.Callout).Bold();
         // the line wraps (it is longer while on), so the switch stays in the card
         return UI.HStack(8, icon, UI.VStack(1, title.Leading(), status.Wrap().Leading()).Grow(), toggle)
             .Tooltip(Night.LightshowHelp);
@@ -326,32 +348,37 @@ public sealed class NightCard(AppModel model)
     }
 
     // MARK: the stage the night is in, as a menu of the event's stages: pick one to go there now; Hold keeps the
-    // night in it. What the menu shows is the stage the show plays in right now.
+    // night in it. What the menu shows is the stage the show plays in right now. Until the night is started the
+    // show stays in the stage picked here, and Start Night stands where Hold does.
 
     UIElement StageRow(ArcStatus arc)
     {
         var stages = arc.Stages.Select(s => (Key: s.Count > 0 ? s[0] : "", Title: s.Count > 0 ? s[^1] : "")).ToList();
-        var picker = UI.Picker(stages, stages.FirstOrDefault(s => s.Key == arc.Stage), s => s.Title, s => Send(ArcMessage.Stage(s.Key)))
-            .Tooltip(L("The stage the night is in. Pick another to go there now (the arc carries on from there)"));
+        var picker = UI.Picker(stages, stages.FirstOrDefault(s => s.Key == arc.Stage), s => s.Title, s => Send(ArcMessage.Stage(s.Key)));
         picker.MinWidth = 0;
         var icon = UI.Icon("pin.fill").Frame(width: 18);
         var hold = new ToggleButton { Content = L("Hold") }.Small();
         hold.Click += (_, _) => Send(ArcMessage.Lock(hold.IsChecked == true));
+        var start = UI.Button(L("Start Night"), () => Send(ArcMessage.Start()), "play.fill").Small().Prominent();
         var held = UI.Text("", Font.Caption);
         held.Visible(_open);
         _updates.Add(a =>
         {
             picker.Select(stages.FirstOrDefault(s => s.Key == a.Stage));
+            picker.Tooltip(Night.StageHelp(a));
+            start.Visible(a.StandingBy);
+            start.Tooltip(Night.StartHelp(a));
+            hold.Visible(!a.StandingBy);
             hold.IsChecked = a.Locked;
             hold.Tooltip(a.Locked ? L("Held: the arc stays in this stage. Click to let the music decide again")
                 : L("Keep the night in this stage until you let go"));
             var tint = a.Locked ? Tint.Brush(Tint.Orange) : Theme.Brush("TextFillColorSecondaryBrush");
             icon.Foreground(tint);
-            held.Text = a.Locked ? L("Held: the arc stays in this stage") : L("The music decides the stage");
+            held.Text = Night.StageNote(a);
             held.Foreground(tint);
         });
         var title = UI.Text(L("Stage"), Font.Callout).Bold().Frame(width: 62);
-        return UI.VStack(4, UI.HStack(8, icon, title, picker.Grow(), hold), held.Leading().Margin(26, 0, 0, 0));
+        return UI.VStack(4, UI.HStack(8, icon, title, picker.Grow(), start, hold), held.Leading().Margin(26, 0, 0, 0));
     }
 
     // MARK: the knobs the show arc turns, folded away until asked for: they are set once, not played
@@ -413,7 +440,7 @@ public sealed class NightCard(AppModel model)
         return row;
     }
 
-    // MARK: the event type, the night's length, on/off and a new night
+    // MARK: the event type, the night's length, on/off, and starting or ending the night
 
     UIElement NightSettings(ArcStatus arc)
     {
@@ -431,8 +458,7 @@ public sealed class NightCard(AppModel model)
 
         var on = UI.Check(L("Show arc"), arc.On, v => Send(ArcMessage.Enabled(v))).Tooltip(L("Off: the lights play every track as the director made it, at full"));
         var allAuto = UI.Button(L("All Auto"), () => Send(ArcMessage.Auto("all"))).Small();
-        var newNight = UI.Button(L("New Night"), () => Send(ArcMessage.Reset())).Small()
-            .Tooltip(L("Start again: the clock waits for the music, the night begins with the warm-up"));
+        var newNight = UI.Button(Night.NightButton(arc), () => { if (Arc is { } a) Send(Night.NightButtonMessage(a)); }).Small();
         var onRow = UI.HStack(8, on, UI.Spacer(), allAuto, newNight);
 
         _updates.Add(a =>
@@ -443,6 +469,8 @@ public sealed class NightCard(AppModel model)
             plus.IsEnabled = Night.CanLengthen(a);
             on.IsChecked = a.On;
             allAuto.Visible(a.Manual.Count > 0);
+            newNight.Content = Night.NightButton(a);
+            newNight.Tooltip(Night.NightButtonHelp(a));
         });
         return UI.VStack(8, eventRow, lengthRow, onRow);
     }

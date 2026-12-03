@@ -23,18 +23,19 @@ from amadeus.audio.model import DROP_THRESHOLD, Analysis
 from amadeus.director import Decision
 from amadeus.director.style import style_for
 from amadeus.engine import zones
+from amadeus.engine.barrow import BarRowMixin
 from amadeus.engine.blinders import BlindersMixin
 from amadeus.engine.cinematic import CinematicMixin
 from amadeus.engine.fog import FogMixin
 from amadeus.engine.growl import GrowlMixin
 from amadeus.engine.lasers import LasersMixin
-from amadeus.engine.lightshow import LightshowMixin
 from amadeus.engine.looks import DROP_DARK_FROM, XFADE, LooksMixin
 from amadeus.engine.motion import DMX_LEAD_S, MOTION_FPS, MotionMixin, camera_heads
 from amadeus.engine.rings import RingsMixin
 from amadeus.engine.rolls import RollsMixin
 from amadeus.engine.state import State
 from amadeus.engine.strobing import StrobingMixin
+from amadeus.engine.timecode import TimecodeMixin
 from amadeus.engine.timing import TimingMixin, _ease, note_env, pick_stabs
 from amadeus.engine.uplights import UplightsMixin
 from amadeus.engine.wheels import WheelsMixin
@@ -47,10 +48,13 @@ PICKUP_LEAD = 0.65  # a section that leads in early: how far its look has come i
 
 
 def program_of(analysis: Analysis, plan: list[Decision]) -> str:
-    """The program a track plays, if one of its own: "lightshow" for a plan the lightshow director made (switched
-    on by hand), "cinematic" for a film score; "" for the show of looks."""
+    """The program a track plays, if one of its own: "timecode" for a show written for the song ahead of time,
+    "lightshow" for a plan the lightshow director made (both switched on by hand), "cinematic" for a film score;
+    "" for the show of looks."""
     if getattr(analysis, "hits", None) is None:
         return ""
+    if plan and plan[0].source.startswith("timecode"):
+        return "timecode"
     if plan and plan[0].source.startswith("lightshow"):
         return "lightshow"
     return "cinematic" if getattr(analysis, "genre", "") == "cinematic" else ""
@@ -65,13 +69,14 @@ class Engine(
     MotionMixin,
     RingsMixin,
     LasersMixin,
-    LightshowMixin,
+    TimecodeMixin,
     CinematicMixin,
     FogMixin,
     RollsMixin,
     ZoomMixin,
     WheelsMixin,
     UplightsMixin,
+    BarRowMixin,
 ):
     def __init__(
         self, analysis: Analysis, plan: list[Decision], rig: dict, real_output: bool = False, fog_carry: bool = False
@@ -182,6 +187,7 @@ class Engine(
         self._init_truss_aims(rig, fixtures)
         self._init_rings(rig, fixtures)
         self._init_groups(rig)
+        self._init_barrows(rig, fixtures)  # rows of tilting bars: one line of light, tilt figures (barrow.py)
         self._init_lasers(rig, fixtures)
         self._init_fog(rig, fixtures)
         self._init_zoom(rig, fixtures)  # (before the cinematic program: it plays the washes' zoom too)
@@ -198,6 +204,7 @@ class Engine(
         self.accent_family: list[str] = [""] * len(plan)  # per phrase: the instrument the accent lights follow
         self._stabs_per_instrument(analysis)
         self.gobo_groups = [gobos.groups(defn) for _, defn in self.head_fx]  # hand-made, else from the pictures
+        self.gobo_needles = [gobos.needles(defn) for _, defn in self.head_fx]  # the ones that look like lasers
         self.gobo_all = [gobos.usable(defn) for _, defn in self.head_fx]  # a style the fixture hasn't: any of these
         self.drop_idx = {i for i, d in enumerate(plan) if getattr(d, "drop_score", 0) >= DROP_THRESHOLD}
         on = analysis.onsets
@@ -284,8 +291,9 @@ class Engine(
         if i > 0 and t - d.start < XFADE and i not in self.drop_idx and not self._led_in(i) and not runs:
             prev = self._scene(self.plan[i - 1], t)
             k = _ease((t - d.start) / XFADE)
+            lines = self._row_lines_cut(self.plan[i - 1], d)  # (as a run: two lines blended are two rhythms)
             mixed = {  # (a strobe cuts: blended, its last flashes would land just before the new look's first hit)
-                fid: s if s.strobe_hz > 0 or prev[fid].strobe_hz > 0 else prev[fid].blend(s, k)
+                fid: s if s.strobe_hz > 0 or prev[fid].strobe_hz > 0 or fid in lines else prev[fid].blend(s, k)
                 for fid, s in states.items()
             }
             states = self._wheel_colours(mixed, states)

@@ -319,9 +319,18 @@ public struct TrackStatus: Decodable, Sendable, Equatable {
     public var elapsed: Int?
     public var stream: String?  // a streamed track ("spotify"): its local copy is fetched first
     public var copy: String?
+    /// The timecode show (the night card's switch): "running" while it is written, "done", "failed"; the step it
+    /// is at (of `timecodeSteps`) and what that is; `timecodeFrom` "written" (now, and saved) or "saved" (stored).
+    public var timecode: String?
+    public var timecodeStep: Int?
+    public var timecodeSteps: Int?
+    public var timecodeText: String?
+    public var timecodeFrom: String?
 
     enum CodingKeys: String, CodingKey {
-        case analysis, stems, ai, aiDone = "ai_done", aiTotal = "ai_total", lights, elapsed, stream, copy
+        case analysis, stems, ai, aiDone = "ai_done", aiTotal = "ai_total", lights, elapsed, stream, copy, timecode
+        case timecodeStep = "timecode_step", timecodeSteps = "timecode_steps", timecodeText = "timecode_text"
+        case timecodeFrom = "timecode_from"
     }
 }
 
@@ -377,8 +386,11 @@ public struct LaserBeam: Sendable {
 public struct ArcStatus: Decodable, Sendable, Equatable {
     public var on: Bool
     public var length: Double
-    /// Seconds since the music first played tonight (nil: the night hasn't started).
+    /// Seconds since the operator started the night (nil: the night hasn't started).
     public var elapsed: Double?
+    /// Whether the night runs (false: the arc stands by in one stage until Start Night; nil: an older engine,
+    /// whose night starts with the music).
+    public var running: Bool?
     public var stage: String
     /// [key, name] per stage, named for the event.
     public var stages: [[String]]
@@ -413,7 +425,7 @@ public struct ArcStatus: Decodable, Sendable, Equatable {
     public var levels: Int?
 
     enum CodingKeys: String, CodingKey {
-        case on, length, elapsed, stage, stages, event, events, locked, heat, trend, bpm, baseBpm = "base_bpm"
+        case on, length, elapsed, running, stage, stages, event, events, locked, heat, trend, bpm, baseBpm = "base_bpm"
         case values, manual, groups, playing, movementLevel = "movement_level", hold, hazers, haze, lightshow
         case named, namedShows = "named_shows", level, levels
     }
@@ -422,6 +434,8 @@ public struct ArcStatus: Decodable, Sendable, Equatable {
     /// The named show that plays, if any.
     public var namedShow: NamedShow? { namedShows?.first { $0.key == named } }
     public var remaining: Double? { elapsed.map { length - $0 } }
+    /// The night waits for the operator: the stage stays where it is until Start Night.
+    public var standingBy: Bool { running == false }
 }
 
 /// A named show (amadeus/director/style.py, NAMED): a style of its own within a genre, for a DJ's whole set.

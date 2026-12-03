@@ -151,11 +151,9 @@ Film scores and trailer music have no beat grid to light. The cinematic program 
 
 ### The lightshow
 
-For one song that should be a light show of its own (a demo, the night's anthem), switch **Lightshow** on: in
-a live show in the night card (every track is then rebuilt in the background, the show keeps playing
-meanwhile); for a track on its own with **Start › Play a Track as Lightshow…** (⇧⌘O), or the Lightshow switch
-on the now-playing card while it plays (the track starts again where it was); from the command line with
-`--director lightshow`. It is the cinematic program, hit by hit, turned all the way up, and it plays the band:
+In the apps the [timecode show](timecode.md) took its place (the night card's and the now-playing card's
+**Timecode Show** switch); the lightshow stays in the engine, the timecode show is built on it, and it still
+plays from the command line with `--director lightshow`. It is the cinematic program, hit by hit, turned all the way up, and it plays the band:
 
 - **the drums lead**: every kick and every snare of the drummer (from the separated drums, where the guitars
   don't mask them) is a hit of whole families at full level. The kick has its side of the line-up and its
@@ -209,6 +207,15 @@ Choose the decision model on the **setup page** (saved on selection, also in a r
 - **Switching while live:** tracks that already have a plan from that model switch instantly (plans and answers are cached per model). A model that's still working stops at its next phrase, and the new one starts.
 - **Caching:** answers are cached by prompt hash (`.cache/*.decisions-cache.json`), plans per track/model/version. Bump `PROMPT_VERSION` in `amadeus/director/llm.py` after editing prompts or vocabulary.
 
+### Timecode shows
+
+For a song that should play the same, to the frame, every time (a video, a headliner's show): `amadeus timecode
+TRACK`, or **Start › Play a Track as Timecode Show…** (⌥⌘O) in the app, writes a show for it on the set and rig
+ahead of time and saves it. It is written in layers, as a show is programmed on a desk: the washes carry a base
+that fades in and out per section, the kick pumps it, the narrow heads chase in groups in time and hit in groups
+on what matters (a jump in the music, a riser into it, the snare when it's loud, the hook by its pitch). It
+follows the music bar by bar; the section names only nudge it. See [timecode.md](timecode.md).
+
 ### What the model decides per phrase
 
 `section` (intro · groove · buildup · drop · breakdown · outro), `palette` (warm · cool · neon · fire · ice), `intensity` (4 levels) and these layers:
@@ -220,7 +227,7 @@ Choose the decision model on the **setup page** (saved on selection, also in a r
 | `trigger`: what a hit is | kick · backbeat · dembow · drums · hats · accents · bars · eighths · sixteenths · roll · lead · synth |
 | `head_trigger`: the heads' own hit | same · kick · … · synth (layering: e.g. heads on the kick, pars on a 1/8 synth riff) |
 | `head_light` | steady · pulse · flick · beat · alternate · random (each head its own random kicks) · accents · breathe · off |
-| `movement`: path | still · sweep · nod · circle · figure8 · step_on_beat · bounce · swing · ballyhoo · tilt_wave (a row tilting in a rolling wave; mirrored: from the centre out) · twister (every head circling a shared point, each a step further round: the rig turns as one twisted shape, on any truss; mirrored: two twisters turning against each other) · pour (lit high at the ceiling, a fast fall to the floor, let go there, back up in the dark for the next beat; sync: a curtain, wave: a cascade, individual: each head on its own beat) · pendulum (one side to the other per bar: hangs, swings through, lands on the one) · spiral (a circle opening and closing every four bars) · rose (a flower of three or four petals) · knot (a Lissajous knot, loops across and up at once) · scissor (every other head the other way: the beams keep crossing) · zigzag (steps across the room on the beat, up and down on every step). A path that comes back in a track is drawn another way each time: a sweep as an arch, a smile or a slant on a high, middle or low line; a circle as an ellipse or the other way round; step_on_beat round a square, a triangle or a cross; a bounce on a slant or walking across; the tilt wave rolling the other way; the twister turning the other way. Never smaller: every drawing keeps the full swing. A phrase holding the look before it holds its drawing too |
+| `movement`: path | still · sweep · nod · circle · figure8 · step_on_beat · bounce · swing · ballyhoo · tilt_wave (a row tilting in a rolling wave; mirrored: from the centre out) · twister (every head circling a shared point, each a step further round: the rig turns as one twisted shape, on any truss; mirrored: two twisters turning against each other) · pour (lit high at the ceiling, a fast fall to the floor, let go there, back up in the dark for the next beat; sync: a curtain, wave: a cascade, individual: each head on its own beat) · bed (moving heads like lasers: every beam side by side in one flat fan just over the crowd, a slow wave rolling through the sheet while it rises over the crowd and sinks onto it; steady, thin, open beams, the whole rig together; every other pair of times it comes back, heads whose gobo wheel has a pinhole, a beam reducer or a plate of small dots (found from the gobo's picture, else its name) put that in: bundles of needles) · pendulum (one side to the other per bar: hangs, swings through, lands on the one) · spiral (a circle opening and closing every four bars) · rose (a flower of three or four petals) · knot (a Lissajous knot, loops across and up at once) · scissor (every other head the other way: the beams keep crossing) · zigzag (steps across the room on the beat, up and down on every step). A path that comes back in a track is drawn another way each time: a sweep as an arch, a smile or a slant on a high, middle or low line; a circle as an ellipse or the other way round; step_on_beat round a square, a triangle or a cross; a bounce on a slant or walking across; the tilt wave rolling the other way; the twister turning the other way. Never smaller: every drawing keeps the full swing. A phrase holding the look before it holds its drawing too |
 | `formation` | sync · mirror · wave · fan (a bar whose cells tilt on their own, like the COLORado PXL Curve, bends into a curve) · focus (shared point) · cross |
 | `aim` | crowd · stage · sky |
 | `head_color` | base · accent · white · cycle |

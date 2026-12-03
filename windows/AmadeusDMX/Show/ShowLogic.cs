@@ -79,7 +79,48 @@ public static class Night
 
     /// Under the stage's name: how far the night is.
     public static string Clock(ArcStatus arc) =>
-        arc.Elapsed is { } e ? L("{0} of {1}", Hm(e), Hm(arc.Length)) : L("starts with the music · {0}", Hm(arc.Length));
+        arc.Elapsed is { } e ? L("{0} of {1}", Hm(e), Hm(arc.Length))
+        : arc.StandingBy ? L("night not started · {0}", Hm(arc.Length)) : L("starts with the music · {0}", Hm(arc.Length));
+
+    /// The stage a started night begins in.
+    public static string FirstStage(ArcStatus arc) =>
+        arc.Stages.Count > 0 && arc.Stages[0].Count > 0 ? arc.Stages[0][^1] : L("its first stage");
+
+    /// The stage picker's help: until the night is started the show stays in the stage picked there.
+    public static string StageHelp(ArcStatus arc) =>
+        arc.StandingBy ? L("The stage the show plays in until you start the night. Pick another to play in that one")
+        : L("The stage the night is in. Pick another to go there now (the arc carries on from there)");
+
+    /// Under the stage row in the open card.
+    public static string StageNote(ArcStatus arc) =>
+        arc.StandingBy ? L("The show stays in this stage until you start the night")
+        : arc.Locked ? L("Held: the arc stays in this stage") : L("The music decides the stage");
+
+    /// The Start Night button beside the stage (it stands where Hold does until the night is started).
+    public static string StartHelp(ArcStatus arc) =>
+        L("Start the night: the show goes to {0} and the clock starts. From there the music decides the stage", FirstStage(arc));
+
+    /// The night settings' button: Start Night while the arc stands by, End Night while the night runs, New Night
+    /// on an older engine (whose night starts with the music).
+    public static string NightButton(ArcStatus arc) =>
+        arc.StandingBy ? L("Start Night") : arc.Running == true ? L("End Night") : L("New Night");
+
+    public static string NightButtonHelp(ArcStatus arc) =>
+        arc.StandingBy ? L("Start the night: the show goes to its first stage and the clock starts. From there the music decides the stage")
+        : arc.Running == true ? L("End the night: the clock stops and the show stays in one stage until you start a night again")
+        : L("Start again: the clock waits for the music, the night begins with the warm-up");
+
+    /// What that button sends.
+    public static Dictionary<string, object> NightButtonMessage(ArcStatus arc) => arc.StandingBy ? ArcMessage.Start() : ArcMessage.Reset();
+
+    /// Said for a few seconds when the night starts (here or from another screen): the stage it went to.
+    /// Null when this change isn't the night starting.
+    public static string? StartedNotice(bool wasStandingBy, ArcStatus now) =>
+        wasStandingBy && !now.StandingBy && now.Running == true
+            ? L("The night has started: the show is in {0} now. The music decides the stage from here.", now.StageName) : null;
+
+    /// How long that notice stays.
+    public const double NoticeSeconds = 8;
 
     /// The countdown (nil before the night started); over the length: "+0:05:00".
     public static string? Countdown(ArcStatus arc) => arc.Remaining is { } left ? (left >= 0 ? Hms(left) : "+" + Hms(-left)) : null;
@@ -112,11 +153,11 @@ public static class Night
             ? L("How hot the mix runs: the tracks' energy and the tempo against tonight's warm-up tempo ({0} BPM). The stages are detected from it.", Num.Round(b))
             : L("How hot the mix runs: the tracks' energy and the tempo against tonight's warm-up tempo. The stages are detected from it.");
 
-    /// The Lightshow row's line.
+    /// The timecode show row's line (the wire still calls it the lightshow).
     public static string LightshowStatus(bool on) =>
-        on ? L("Every track a show piece, until you switch it off") : L("Play the tracks as a show piece");
+        on ? L("Every track written as a timecode show and saved, until you switch it off") : L("Play the tracks as timecode shows");
 
-    public static string LightshowHelp => L("Every hit played by its own lights, very intense: one section starts, the others join phrase by phrase, each with an instrument of its own, until the whole rig plays at the climax. Takes a few seconds per track to prepare; the show keeps playing meanwhile.");
+    public static string LightshowHelp => L("Every track on the decks gets a show written for it on this rig, the way a desk programmer would: the washes fade with the music, the beams play the melody and the rhythm, the big hits land on the whole rig. Written in the background the first time a track is loaded (a minute or so; again once its instruments are separated) and saved; the show keeps playing meanwhile.");
 
     /// The Intensity row's line: what the operator's level does.
     public static string LevelStatus(int level) => level switch
@@ -136,7 +177,7 @@ public static class Night
     /// The Named Show row's line.
     public static string NamedShowStatus(ArcStatus arc) =>
         arc.NamedShow is not { } show ? L("Each track in its genre's style")
-        : arc.Lightshow == true ? L("Waits while the Lightshow plays") : L("Every track in {0}, until you pick None", show.Title);
+        : arc.Lightshow == true ? L("Waits while the timecode show plays") : L("Every track in {0}, until you pick None", show.Title);
 
     /// The named shows' genres, in the engine's order (the menu's sections).
     public static IReadOnlyList<string> NamedShowGenres(IReadOnlyList<NamedShow> shows) => shows.Select(s => s.Genre).Distinct().ToList();
@@ -169,6 +210,9 @@ public static class ArcMessage
     public static Dictionary<string, object> Length(double seconds) => Make("length_s", seconds);
     public static Dictionary<string, object> Event(string key) => Make("event", key);
     public static Dictionary<string, object> Enabled(bool on) => Make("enabled", on);
+    /// Start the night: its first stage, the clock runs, the music decides the stages from there.
+    public static Dictionary<string, object> Start() => Make("start", true);
+    /// End the night: the arc stands by again (an older engine: a new night).
     public static Dictionary<string, object> Reset() => Make("reset", true);
     /// The Lightshow on or off: every track played as a show piece.
     public static Dictionary<string, object> Lightshow(bool on) => Make("lightshow", on);
@@ -285,7 +329,7 @@ public static class Decks
     public static string LinkLine(LinkStatus link) =>
         link.Up ? L("±{0:F0} ms · {1} lost", link.JitterMs, link.Lost) : L("link down");
 
-    public static string Lights(string l) => l switch { "openai" => L("AI plan"), "rules" => L("quick plan"), "tempo" => L("tempo groove"), _ => l };
+    public static string Lights(string l) => l switch { "openai" => L("AI plan"), "rules" => L("quick plan"), "tempo" => L("tempo groove"), "timecode" => L("timecode show"), _ => l };
 
     /// A preparation step: its title with progress, and its state's symbol and colour.
     public sealed record Step(string Title, string? State, string? Extra = null)
@@ -311,7 +355,12 @@ public static class Decks
         if (s.Stream is { } stream) steps.Add(new(L("{0} copy", Formatting.Capitalized(stream)), s.Copy == "waiting" ? "running" : s.Copy));
         steps.Add(new(L("Analysis"), s.Analysis));
         steps.Add(new(L("Instruments"), s.Stems, s.Stems == "running" && s.Elapsed is { } e ? Formatting.TimeString(e) : null));
-        steps.Add(new(L("AI"), s.Ai, s.Ai == "running" ? $"{s.AiDone ?? 0}/{s.AiTotal?.ToString(CultureInfo.InvariantCulture) ?? "…"}" : null));
+        if (s.Timecode == "running" || (s.Timecode is not null && s.Lights == "timecode"))  // writing it, or where it came from
+            steps.Add(new(L("Timecode"), s.Timecode,
+                s.Timecode == "running" ? $"{s.TimecodeStep ?? 0}/{s.TimecodeSteps ?? 4}"
+                : s.TimecodeFrom == "saved" ? L("from saved") : s.Timecode == "done" ? L("saved") : null));
+        else
+            steps.Add(new(L("AI"), s.Ai, s.Ai == "running" ? $"{s.AiDone ?? 0}/{s.AiTotal?.ToString(CultureInfo.InvariantCulture) ?? "…"}" : null));
         return steps;
     }
 

@@ -501,12 +501,22 @@ public sealed record TrackStatus
     public int? Elapsed { get; init; }
     public string? Stream { get; init; }  // a streamed track ("spotify"): its local copy is fetched first
     public string? Copy { get; init; }
+    /// The timecode show (the night card's switch): "running" while it is written, "done", "failed"; the step it
+    /// is at (of TimecodeSteps) and what that is; TimecodeFrom "written" (now, and saved) or "saved" (stored).
+    public string? Timecode { get; init; }
+    public int? TimecodeStep { get; init; }
+    public int? TimecodeSteps { get; init; }
+    public string? TimecodeText { get; init; }
+    public string? TimecodeFrom { get; init; }
 
     public static TrackStatus From(JsonElement c) => new()
     {
         Analysis = J.Ref(c, "analysis", J.String), Stems = J.Ref(c, "stems", J.String), Ai = J.Ref(c, "ai", J.String),
         AiDone = J.Val(c, "ai_done", J.Int), AiTotal = J.Val(c, "ai_total", J.Int), Lights = J.Ref(c, "lights", J.String),
         Elapsed = J.Val(c, "elapsed", J.Int), Stream = J.Ref(c, "stream", J.String), Copy = J.Ref(c, "copy", J.String),
+        Timecode = J.Ref(c, "timecode", J.String), TimecodeStep = J.Val(c, "timecode_step", J.Int),
+        TimecodeSteps = J.Val(c, "timecode_steps", J.Int), TimecodeText = J.Ref(c, "timecode_text", J.String),
+        TimecodeFrom = J.Ref(c, "timecode_from", J.String),
     };
 }
 
@@ -562,8 +572,11 @@ public sealed record ArcStatus
 {
     public bool On { get; init; }
     public double Length { get; init; }
-    /// Seconds since the music first played tonight (nil: the night hasn't started).
+    /// Seconds since the operator started the night (nil: the night hasn't started).
     public double? Elapsed { get; init; }
+    /// Whether the night runs (false: the arc stands by in one stage until Start Night; nil: an older engine,
+    /// whose night starts with the music).
+    public bool? Running { get; init; }
     public string Stage { get; init; } = "";
     /// [key, name] per stage, named for the event.
     public IReadOnlyList<IReadOnlyList<string>> Stages { get; init; } = [];
@@ -599,6 +612,8 @@ public sealed record ArcStatus
 
     public string StageName => Stages.FirstOrDefault(s => s.Count > 0 && s[0] == Stage) is { Count: > 0 } s ? s[^1] : Stage;
     public double? Remaining => Elapsed is { } e ? Length - e : null;
+    /// The night waits for the operator: the stage stays where it is until Start Night.
+    public bool StandingBy => Running == false;
     /// The named show that plays, if any.
     public NamedShow? NamedShow => NamedShows?.FirstOrDefault(s => s.Key == Named);
 
@@ -608,6 +623,7 @@ public sealed record ArcStatus
         return new ArcStatus
         {
             On = J.Req(c, "on", J.Bool), Length = J.Req(c, "length", J.Double), Elapsed = J.Val(c, "elapsed", J.Double),
+            Running = J.Val(c, "running", J.Bool),
             Stage = J.Req(c, "stage", J.String), Stages = J.Req(c, "stages", pairs), Event = J.Req(c, "event", J.String),
             Events = J.Req(c, "events", pairs), Locked = J.Req(c, "locked", J.Bool), Heat = J.Req(c, "heat", J.Double),
             Trend = J.Req(c, "trend", J.Double), Bpm = J.Val(c, "bpm", J.Double), BaseBpm = J.Val(c, "base_bpm", J.Double),
