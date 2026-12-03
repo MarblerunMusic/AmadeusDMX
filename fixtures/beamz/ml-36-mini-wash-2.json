@@ -1,0 +1,735 @@
+{
+  "manufacturer": "BeamZ",
+  "model": "ML-36 Mini Wash",
+  "kind": "moving_head",
+  "source": "Made from the template 'LED spot, 9 channels': check it channel by channel on the fixture (Set page, Check Channels)",
+  "physical": {
+    "beam_deg": 14.0,
+    "pan_deg": 540,
+    "tilt_deg": 270
+  },
+  "modes": {
+    "16ch": [
+      {
+        "attr": "pan"
+      },
+      {
+        "attr": "pan_fine"
+      },
+      {
+        "attr": "tilt"
+      },
+      {
+        "attr": "tilt_fine"
+      },
+      {
+        "attr": "pan_tilt_speed",
+        "default": 0
+      },
+      {
+        "attr": "dimmer"
+      },
+      {
+        "attr": "shutter",
+        "default": 0,
+        "strobe_range": [
+          1,
+          255
+        ]
+      },
+      {
+        "attr": "red"
+      },
+      {
+        "attr": "green"
+      },
+      {
+        "attr": "blue"
+      },
+      {
+        "attr": "white"
+      },
+      {
+        "attr": "auto",
+        "default": 0
+      },
+      {
+        "attr": "pan_tilt_speed_2",
+        "default": 255
+      },
+      {
+        "attr": "color_macro",
+        "default": 0
+      },
+      {
+        "attr": "auto_2",
+        "default": 255
+      },
+      {
+        "attr": "reset",
+        "default": 0
+      }
+    ]
+  },
+  "made": {
+    "template": "spot-9",
+    "type": "spot",
+    "checked": false,
+    "channels": {
+      "16ch": [
+        {
+          "name": "Pan movement",
+          "ranges": [
+            [
+              0,
+              255,
+              "Pan movement 0\u00b0-540\u00b0"
+            ]
+          ]
+        },
+        {
+          "name": "Pan fine",
+          "ranges": [
+            [
+              0,
+              255,
+              "Pan fine"
+            ]
+          ]
+        },
+        {
+          "name": "Tilt movement",
+          "ranges": [
+            [
+              0,
+              255,
+              "Tilt movement 0\u00b0-180\u00b0"
+            ]
+          ]
+        },
+        {
+          "name": "Tilt fine",
+          "ranges": [
+            [
+              0,
+              255,
+              "Tilt fine"
+            ]
+          ]
+        },
+        {
+          "name": "Pan /Tilt speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "Pan /Tilt speed"
+            ]
+          ]
+        },
+        {
+          "name": "Dimmer",
+          "ranges": [
+            [
+              0,
+              255,
+              "Dimmer from 0-100%"
+            ]
+          ]
+        },
+        {
+          "name": "Strobe",
+          "ranges": [
+            [
+              0,
+              255,
+              "Strobe (From slow to fast)"
+            ]
+          ]
+        },
+        {
+          "name": "Red",
+          "ranges": [
+            [
+              0,
+              255,
+              "Red 0-100%"
+            ]
+          ]
+        },
+        {
+          "name": "Green",
+          "ranges": [
+            [
+              0,
+              255,
+              "Green 0-100%"
+            ]
+          ]
+        },
+        {
+          "name": "Blue",
+          "ranges": [
+            [
+              0,
+              255,
+              "Blue 0-100%"
+            ]
+          ]
+        },
+        {
+          "name": "White",
+          "ranges": [
+            [
+              0,
+              255,
+              "White 0-100%"
+            ]
+          ]
+        },
+        {
+          "name": "Pan / Tilt mode",
+          "ranges": [
+            [
+              0,
+              0,
+              "No function"
+            ],
+            [
+              1,
+              7,
+              "Automatic colour change"
+            ],
+            [
+              8,
+              39,
+              "Auto 1"
+            ],
+            [
+              40,
+              72,
+              "Auto 2"
+            ],
+            [
+              73,
+              105,
+              "Auto 3"
+            ],
+            [
+              106,
+              138,
+              "Auto 4"
+            ],
+            [
+              139,
+              140,
+              "Sound 1 (speed ch 13)"
+            ],
+            [
+              141,
+              157,
+              "Sound 2 (speed ch 13)"
+            ],
+            [
+              158,
+              187,
+              "Sound 3 (speed ch 13)"
+            ],
+            [
+              188,
+              217,
+              "Sound 4 (speed ch 13)"
+            ],
+            [
+              218,
+              255,
+              "Sound 5 (speed ch 13)"
+            ]
+          ]
+        },
+        {
+          "name": "Pan / Tilt Speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "Speed of Pan / Tilt mode (From slow to fast)"
+            ]
+          ]
+        },
+        {
+          "name": "Colour mode",
+          "ranges": [
+            [
+              0,
+              0,
+              "No function"
+            ],
+            [
+              1,
+              7,
+              "Automatic colour change"
+            ],
+            [
+              8,
+              39,
+              "Auto 1"
+            ],
+            [
+              40,
+              72,
+              "Auto 2"
+            ],
+            [
+              73,
+              105,
+              "Auto 3"
+            ],
+            [
+              106,
+              138,
+              "Auto 4"
+            ],
+            [
+              139,
+              140,
+              "Sound 1 (speed ch 15)"
+            ],
+            [
+              141,
+              167,
+              "Sound 2 (speed ch 15)"
+            ],
+            [
+              168,
+              197,
+              "Sound 3 (speed ch 15)"
+            ],
+            [
+              198,
+              223,
+              "Sound 4 (speed ch 15)"
+            ],
+            [
+              252,
+              255,
+              "Sound 5 (speed ch 15)"
+            ]
+          ]
+        },
+        {
+          "name": "Colour speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "Speed of colour mode (From slow to fast)"
+            ]
+          ]
+        },
+        {
+          "name": "Reset",
+          "ranges": [
+            [
+              0,
+              249,
+              "No function"
+            ],
+            [
+              250,
+              255,
+              "Reset (after 5 seconds)"
+            ]
+          ]
+        }
+      ]
+    }
+  },
+  "color_wheel": {
+    "_note": "The usual layout of a cheap wheel; name the colours in the check.",
+    "verified": false,
+    "slots": [
+      {
+        "name": "open",
+        "from": 0,
+        "to": 15,
+        "rgb": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "red",
+        "from": 16,
+        "to": 31,
+        "rgb": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "green",
+        "from": 32,
+        "to": 47,
+        "rgb": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "name": "blue",
+        "from": 48,
+        "to": 63,
+        "rgb": [
+          0.0,
+          0.2,
+          1.0
+        ]
+      },
+      {
+        "name": "yellow",
+        "from": 64,
+        "to": 79,
+        "rgb": [
+          1.0,
+          0.9,
+          0.0
+        ]
+      },
+      {
+        "name": "magenta",
+        "from": 80,
+        "to": 95,
+        "rgb": [
+          1.0,
+          0.0,
+          0.8
+        ]
+      },
+      {
+        "name": "cyan",
+        "from": 96,
+        "to": 111,
+        "rgb": [
+          0.0,
+          0.9,
+          1.0
+        ]
+      },
+      {
+        "name": "orange",
+        "from": 112,
+        "to": 127,
+        "rgb": [
+          1.0,
+          0.45,
+          0.0
+        ]
+      }
+    ]
+  },
+  "beam_fx": {
+    "_note": "Guessed from a common layout (gobos 8 values wide from 8); check them on the fixture.",
+    "open": {},
+    "gobo": {
+      "gobo": [
+        12,
+        20,
+        28,
+        36,
+        44,
+        52,
+        60
+      ]
+    }
+  },
+  "motion": {
+    "estimated": true,
+    "pan_speed_dps": 200,
+    "tilt_speed_dps": 160,
+    "accel_dps2": 800,
+    "_note": "Estimated; measure with `amadeus motion`."
+  },
+  "mapped": {
+    "modes": [
+      "16ch"
+    ],
+    "_note": "Channels mapped by hand in the DMX mapper (Set page)."
+  },
+  "manual": {
+    "channels": {
+      "16ch": [
+        {
+          "name": "Pan movement",
+          "ranges": [
+            [
+              0,
+              255,
+              "Pan movement 0\u00b0-540\u00b0"
+            ]
+          ]
+        },
+        {
+          "name": "Pan fine",
+          "ranges": [
+            [
+              0,
+              255,
+              "Pan fine"
+            ]
+          ]
+        },
+        {
+          "name": "Tilt movement",
+          "ranges": [
+            [
+              0,
+              255,
+              "Tilt movement 0\u00b0-180\u00b0"
+            ]
+          ]
+        },
+        {
+          "name": "Tilt fine",
+          "ranges": [
+            [
+              0,
+              255,
+              "Tilt fine"
+            ]
+          ]
+        },
+        {
+          "name": "Pan /Tilt speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "Pan /Tilt speed"
+            ]
+          ]
+        },
+        {
+          "name": "Dimmer",
+          "ranges": [
+            [
+              0,
+              255,
+              "Dimmer from 0-100%"
+            ]
+          ]
+        },
+        {
+          "name": "Strobe",
+          "ranges": [
+            [
+              0,
+              255,
+              "Strobe (From slow to fast)"
+            ]
+          ]
+        },
+        {
+          "name": "Red",
+          "ranges": [
+            [
+              0,
+              255,
+              "Red 0-100%"
+            ]
+          ]
+        },
+        {
+          "name": "Green",
+          "ranges": [
+            [
+              0,
+              255,
+              "Green 0-100%"
+            ]
+          ]
+        },
+        {
+          "name": "Blue",
+          "ranges": [
+            [
+              0,
+              255,
+              "Blue 0-100%"
+            ]
+          ]
+        },
+        {
+          "name": "White",
+          "ranges": [
+            [
+              0,
+              255,
+              "White 0-100%"
+            ]
+          ]
+        },
+        {
+          "name": "Pan / Tilt mode",
+          "ranges": [
+            [
+              0,
+              0,
+              "No function"
+            ],
+            [
+              1,
+              7,
+              "Automatic colour change"
+            ],
+            [
+              8,
+              39,
+              "Auto 1"
+            ],
+            [
+              40,
+              72,
+              "Auto 2"
+            ],
+            [
+              73,
+              105,
+              "Auto 3"
+            ],
+            [
+              106,
+              138,
+              "Auto 4"
+            ],
+            [
+              139,
+              140,
+              "Sound 1 (speed ch 13)"
+            ],
+            [
+              141,
+              157,
+              "Sound 2 (speed ch 13)"
+            ],
+            [
+              158,
+              187,
+              "Sound 3 (speed ch 13)"
+            ],
+            [
+              188,
+              217,
+              "Sound 4 (speed ch 13)"
+            ],
+            [
+              218,
+              255,
+              "Sound 5 (speed ch 13)"
+            ]
+          ]
+        },
+        {
+          "name": "Pan / Tilt Speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "Speed of Pan / Tilt mode (From slow to fast)"
+            ]
+          ]
+        },
+        {
+          "name": "Colour mode",
+          "ranges": [
+            [
+              0,
+              0,
+              "No function"
+            ],
+            [
+              1,
+              7,
+              "Automatic colour change"
+            ],
+            [
+              8,
+              39,
+              "Auto 1"
+            ],
+            [
+              40,
+              72,
+              "Auto 2"
+            ],
+            [
+              73,
+              105,
+              "Auto 3"
+            ],
+            [
+              106,
+              138,
+              "Auto 4"
+            ],
+            [
+              139,
+              140,
+              "Sound 1 (speed ch 15)"
+            ],
+            [
+              141,
+              167,
+              "Sound 2 (speed ch 15)"
+            ],
+            [
+              168,
+              197,
+              "Sound 3 (speed ch 15)"
+            ],
+            [
+              198,
+              223,
+              "Sound 4 (speed ch 15)"
+            ],
+            [
+              252,
+              255,
+              "Sound 5 (speed ch 15)"
+            ]
+          ]
+        },
+        {
+          "name": "Colour speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "Speed of colour mode (From slow to fast)"
+            ]
+          ]
+        },
+        {
+          "name": "Reset",
+          "ranges": [
+            [
+              0,
+              249,
+              "No function"
+            ],
+            [
+              250,
+              255,
+              "Reset (after 5 seconds)"
+            ]
+          ]
+        }
+      ]
+    },
+    "_note": "The DMX chart as read from the fixture's manual with AI (Set page, Map DMX Channels).",
+    "file": "Pasted picture.png"
+  }
+}

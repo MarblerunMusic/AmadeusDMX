@@ -1,0 +1,317 @@
+{
+  "manufacturer": "Yiflamefly",
+  "model": "19x20 Zoom Wash",
+  "kind": "moving_head",
+  "source": "Made from the template 'Start from nothing': check it channel by channel on the fixture (Set page, Check Channels)",
+  "physical": {
+    "beam_deg": 25.0,
+    "pan_deg": 540,
+    "tilt_deg": 270
+  },
+  "modes": {
+    "25ch": [
+      {
+        "attr": "pan"
+      },
+      {
+        "attr": "tilt"
+      },
+      {
+        "attr": "channel_3",
+        "default": 0
+      },
+      {
+        "attr": "dimmer"
+      },
+      {
+        "attr": "red",
+        "head": 1
+      },
+      {
+        "attr": "green",
+        "head": 1
+      },
+      {
+        "attr": "blue",
+        "head": 1
+      },
+      {
+        "attr": "white",
+        "head": 1
+      },
+      {
+        "attr": "red",
+        "head": 2
+      },
+      {
+        "attr": "green",
+        "head": 2
+      },
+      {
+        "attr": "blue",
+        "head": 2
+      },
+      {
+        "attr": "white",
+        "head": 2
+      },
+      {
+        "attr": "red",
+        "head": 3
+      },
+      {
+        "attr": "green",
+        "head": 3
+      },
+      {
+        "attr": "blue",
+        "head": 3
+      },
+      {
+        "attr": "white",
+        "head": 3
+      },
+      {
+        "attr": "channel_17",
+        "default": 0
+      },
+      {
+        "attr": "channel_18",
+        "default": 0
+      },
+      {
+        "attr": "channel_19",
+        "default": 0
+      },
+      {
+        "attr": "channel_20",
+        "default": 0
+      },
+      {
+        "attr": "pan_fine"
+      },
+      {
+        "attr": "tilt_fine"
+      },
+      {
+        "attr": "channel_23",
+        "default": 0
+      },
+      {
+        "attr": "ring_color"
+      },
+      {
+        "attr": "channel_25",
+        "default": 0
+      }
+    ]
+  },
+  "made": {
+    "template": "blank",
+    "type": "wash",
+    "checked": false,
+    "channels": {
+      "25ch": [
+        {
+          "name": "Pan",
+          "ranges": []
+        },
+        {
+          "name": "Tilt",
+          "ranges": []
+        },
+        {
+          "name": "Channel 3",
+          "ranges": []
+        },
+        {
+          "name": "Dimmer",
+          "ranges": []
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "White",
+          "ranges": []
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "White",
+          "ranges": []
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "White",
+          "ranges": []
+        },
+        {
+          "name": "Channel 17",
+          "ranges": []
+        },
+        {
+          "name": "Channel 18",
+          "ranges": []
+        },
+        {
+          "name": "Channel 19",
+          "ranges": []
+        },
+        {
+          "name": "Channel 20",
+          "ranges": []
+        },
+        {
+          "name": "Pan (fine)",
+          "ranges": []
+        },
+        {
+          "name": "Tilt (fine)",
+          "ranges": []
+        },
+        {
+          "name": "Channel 23",
+          "ranges": []
+        },
+        {
+          "name": "Ring colour",
+          "ranges": []
+        },
+        {
+          "name": "Channel 25",
+          "ranges": []
+        }
+      ]
+    }
+  },
+  "ring_color": {
+    "_note": "A guess at the ring's colours; name them with Colours\u2026 in the mapper.",
+    "verified": false,
+    "slots": [
+      {
+        "name": "off",
+        "from": 0,
+        "to": 15,
+        "rgb": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "red",
+        "from": 16,
+        "to": 31,
+        "rgb": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "green",
+        "from": 32,
+        "to": 47,
+        "rgb": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "name": "blue",
+        "from": 48,
+        "to": 63,
+        "rgb": [
+          0.0,
+          0.2,
+          1.0
+        ]
+      },
+      {
+        "name": "yellow",
+        "from": 64,
+        "to": 79,
+        "rgb": [
+          1.0,
+          0.9,
+          0.0
+        ]
+      },
+      {
+        "name": "magenta",
+        "from": 80,
+        "to": 95,
+        "rgb": [
+          1.0,
+          0.0,
+          0.8
+        ]
+      },
+      {
+        "name": "cyan",
+        "from": 96,
+        "to": 111,
+        "rgb": [
+          0.0,
+          0.9,
+          1.0
+        ]
+      },
+      {
+        "name": "white",
+        "from": 112,
+        "to": 127,
+        "rgb": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    ]
+  },
+  "motion": {
+    "estimated": true,
+    "pan_speed_dps": 200,
+    "tilt_speed_dps": 160,
+    "accel_dps2": 800,
+    "_note": "Estimated; measure with `amadeus motion`."
+  },
+  "mapped": {
+    "modes": [
+      "25ch"
+    ],
+    "_note": "Channels mapped by hand in the DMX mapper (Set page)."
+  }
+}

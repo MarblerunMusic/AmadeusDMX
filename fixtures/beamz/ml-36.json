@@ -1,0 +1,117 @@
+{
+  "manufacturer": "BeamZ",
+  "model": "ML-36",
+  "kind": "moving_head",
+  "source": "Made from the template 'LED wash, 9 channels (RGBW)': check it channel by channel on the fixture (Set page, Check Channels)",
+  "physical": {
+    "beam_deg": 25.0,
+    "pan_deg": 540,
+    "tilt_deg": 180
+  },
+  "modes": {
+    "9ch": [
+      {
+        "attr": "pan"
+      },
+      {
+        "attr": "tilt"
+      },
+      {
+        "attr": "pan_tilt_speed",
+        "default": 0
+      },
+      {
+        "attr": "dimmer"
+      },
+      {
+        "attr": "strobe",
+        "default": 0,
+        "strobe_range": [
+          10,
+          255
+        ]
+      },
+      {
+        "attr": "red"
+      },
+      {
+        "attr": "green"
+      },
+      {
+        "attr": "blue"
+      },
+      {
+        "attr": "white"
+      }
+    ]
+  },
+  "made": {
+    "template": "wash-9",
+    "type": "wash",
+    "checked": false,
+    "channels": {
+      "9ch": [
+        {
+          "name": "Pan",
+          "ranges": []
+        },
+        {
+          "name": "Tilt",
+          "ranges": []
+        },
+        {
+          "name": "Pan/tilt speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "pan/tilt speed, fast to slow"
+            ]
+          ]
+        },
+        {
+          "name": "Dimmer",
+          "ranges": []
+        },
+        {
+          "name": "Strobe",
+          "ranges": [
+            [
+              0,
+              9,
+              "no strobe (light on)"
+            ],
+            [
+              10,
+              255,
+              "strobe, slow to fast"
+            ]
+          ]
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "White",
+          "ranges": []
+        }
+      ]
+    }
+  },
+  "motion": {
+    "estimated": true,
+    "pan_speed_dps": 200,
+    "tilt_speed_dps": 160,
+    "accel_dps2": 800,
+    "_note": "Estimated; measure with `amadeus motion`."
+  }
+}

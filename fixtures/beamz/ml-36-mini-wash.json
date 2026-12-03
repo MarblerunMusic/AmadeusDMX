@@ -1,0 +1,94 @@
+{
+  "manufacturer": "Beamz",
+  "model": "ML-36 Mini Wash",
+  "kind": "par",
+  "source": "Made from the template 'Start from nothing': check it channel by channel on the fixture (Set page, Check Channels)",
+  "physical": {
+    "beam_deg": 25.0
+  },
+  "modes": {
+    "9ch": [
+      {
+        "attr": "channel_1",
+        "default": 0
+      },
+      {
+        "attr": "channel_2",
+        "default": 0
+      },
+      {
+        "attr": "channel_3",
+        "default": 0
+      },
+      {
+        "attr": "channel_4",
+        "default": 0
+      },
+      {
+        "attr": "channel_5",
+        "default": 0
+      },
+      {
+        "attr": "channel_6",
+        "default": 0
+      },
+      {
+        "attr": "channel_7",
+        "default": 0
+      },
+      {
+        "attr": "channel_8",
+        "default": 0
+      },
+      {
+        "attr": "channel_9",
+        "default": 0
+      }
+    ]
+  },
+  "made": {
+    "template": "blank",
+    "type": "wash",
+    "checked": false,
+    "channels": {
+      "9ch": [
+        {
+          "name": "Channel 1",
+          "ranges": []
+        },
+        {
+          "name": "Channel 2",
+          "ranges": []
+        },
+        {
+          "name": "Channel 3",
+          "ranges": []
+        },
+        {
+          "name": "Channel 4",
+          "ranges": []
+        },
+        {
+          "name": "Channel 5",
+          "ranges": []
+        },
+        {
+          "name": "Channel 6",
+          "ranges": []
+        },
+        {
+          "name": "Channel 7",
+          "ranges": []
+        },
+        {
+          "name": "Channel 8",
+          "ranges": []
+        },
+        {
+          "name": "Channel 9",
+          "ranges": []
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,873 @@
+{
+  "manufacturer": "Yiflamefly",
+  "model": "19x20 Moving Zoom Wash",
+  "kind": "moving_head",
+  "source": "Made from the template 'Start from nothing': check it channel by channel on the fixture (Set page, Check Channels)",
+  "physical": {
+    "beam_deg": 25.0,
+    "pan_deg": 540,
+    "tilt_deg": 270
+  },
+  "modes": {
+    "25ch": [
+      {
+        "attr": "pan"
+      },
+      {
+        "attr": "tilt"
+      },
+      {
+        "attr": "pan_tilt_speed",
+        "default": 0
+      },
+      {
+        "attr": "dimmer"
+      },
+      {
+        "attr": "red",
+        "head": 1
+      },
+      {
+        "attr": "green",
+        "head": 1
+      },
+      {
+        "attr": "blue",
+        "head": 1
+      },
+      {
+        "attr": "white",
+        "head": 1
+      },
+      {
+        "attr": "red",
+        "head": 2
+      },
+      {
+        "attr": "green",
+        "head": 2
+      },
+      {
+        "attr": "blue",
+        "head": 2
+      },
+      {
+        "attr": "white",
+        "head": 2
+      },
+      {
+        "attr": "red",
+        "head": 3
+      },
+      {
+        "attr": "green",
+        "head": 3
+      },
+      {
+        "attr": "blue",
+        "head": 3
+      },
+      {
+        "attr": "white",
+        "head": 3
+      },
+      {
+        "attr": "shutter",
+        "default": 0
+      },
+      {
+        "attr": "color_wheel"
+      },
+      {
+        "attr": "auto",
+        "default": 0
+      },
+      {
+        "attr": "auto_2",
+        "default": 0
+      },
+      {
+        "attr": "pan_fine"
+      },
+      {
+        "attr": "tilt_fine"
+      },
+      {
+        "attr": "reset",
+        "default": 0
+      },
+      {
+        "attr": "ring_color"
+      },
+      {
+        "attr": "auto_4",
+        "default": 0
+      }
+    ]
+  },
+  "made": {
+    "template": "blank",
+    "type": "wash",
+    "checked": false,
+    "channels": {
+      "25ch": [
+        {
+          "name": "Horizontal Operation",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Vertical Rotation",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Horizontal and Vertical Operating Speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Dimming",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Red 1",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Green 1",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Blue 1",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "White 1",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Red 2",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Green 2",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Blue 2",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "White 2",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Red 3",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Green 3",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Blue 3",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "White 3",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Strobe",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Zoom",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Auto",
+          "ranges": [
+            [
+              0,
+              9,
+              "Other channel functions"
+            ],
+            [
+              10,
+              159,
+              "15 color options for LED beads"
+            ],
+            [
+              160,
+              179,
+              "Color gradient of LED beads"
+            ],
+            [
+              180,
+              199,
+              "Light bead color jumps"
+            ],
+            [
+              200,
+              219,
+              "Light bead circle control self-propelled"
+            ],
+            [
+              220,
+              239,
+              "Auto"
+            ],
+            [
+              240,
+              255,
+              "Auto,Sound"
+            ]
+          ]
+        },
+        {
+          "name": "Auto Speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255 From fast to slow"
+            ]
+          ]
+        },
+        {
+          "name": "X Fine Turning",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Y Fine Turning",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Reset",
+          "ranges": [
+            [
+              250,
+              255,
+              "3s reset"
+            ]
+          ]
+        },
+        {
+          "name": "Light Strip Effect",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Light Strip Speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        }
+      ]
+    }
+  },
+  "color_wheel": {
+    "_note": "The usual layout of a cheap wheel; name the colours in the check.",
+    "verified": false,
+    "slots": [
+      {
+        "name": "open",
+        "from": 0,
+        "to": 15,
+        "rgb": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "red",
+        "from": 16,
+        "to": 31,
+        "rgb": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "green",
+        "from": 32,
+        "to": 47,
+        "rgb": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "name": "blue",
+        "from": 48,
+        "to": 63,
+        "rgb": [
+          0.0,
+          0.2,
+          1.0
+        ]
+      },
+      {
+        "name": "yellow",
+        "from": 64,
+        "to": 79,
+        "rgb": [
+          1.0,
+          0.9,
+          0.0
+        ]
+      },
+      {
+        "name": "magenta",
+        "from": 80,
+        "to": 95,
+        "rgb": [
+          1.0,
+          0.0,
+          0.8
+        ]
+      },
+      {
+        "name": "cyan",
+        "from": 96,
+        "to": 111,
+        "rgb": [
+          0.0,
+          0.9,
+          1.0
+        ]
+      },
+      {
+        "name": "orange",
+        "from": 112,
+        "to": 127,
+        "rgb": [
+          1.0,
+          0.45,
+          0.0
+        ]
+      }
+    ]
+  },
+  "ring_color": {
+    "_note": "A guess at the ring's colours; name them with Colours\u2026 in the mapper.",
+    "verified": false,
+    "slots": [
+      {
+        "name": "off",
+        "from": 0,
+        "to": 15,
+        "rgb": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "red",
+        "from": 16,
+        "to": 31,
+        "rgb": [
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "green",
+        "from": 32,
+        "to": 47,
+        "rgb": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "name": "blue",
+        "from": 48,
+        "to": 63,
+        "rgb": [
+          0.0,
+          0.2,
+          1.0
+        ]
+      },
+      {
+        "name": "yellow",
+        "from": 64,
+        "to": 79,
+        "rgb": [
+          1.0,
+          0.9,
+          0.0
+        ]
+      },
+      {
+        "name": "magenta",
+        "from": 80,
+        "to": 95,
+        "rgb": [
+          1.0,
+          0.0,
+          0.8
+        ]
+      },
+      {
+        "name": "cyan",
+        "from": 96,
+        "to": 111,
+        "rgb": [
+          0.0,
+          0.9,
+          1.0
+        ]
+      },
+      {
+        "name": "white",
+        "from": 112,
+        "to": 127,
+        "rgb": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    ]
+  },
+  "motion": {
+    "estimated": true,
+    "pan_speed_dps": 200,
+    "tilt_speed_dps": 160,
+    "accel_dps2": 800,
+    "_note": "Estimated; measure with `amadeus motion`."
+  },
+  "mapped": {
+    "modes": [
+      "25ch"
+    ],
+    "_note": "Channels mapped by hand in the DMX mapper (Set page)."
+  },
+  "manual": {
+    "channels": {
+      "25ch": [
+        {
+          "name": "Horizontal Operation",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Vertical Rotation",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Horizontal and Vertical Operating Speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Dimming",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Red 1",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Green 1",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Blue 1",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "White 1",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Red 2",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Green 2",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Blue 2",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "White 2",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Red 3",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Green 3",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Blue 3",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "White 3",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Strobe",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Zoom",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Auto",
+          "ranges": [
+            [
+              0,
+              9,
+              "Other channel functions"
+            ],
+            [
+              10,
+              159,
+              "15 color options for LED beads"
+            ],
+            [
+              160,
+              179,
+              "Color gradient of LED beads"
+            ],
+            [
+              180,
+              199,
+              "Light bead color jumps"
+            ],
+            [
+              200,
+              219,
+              "Light bead circle control self-propelled"
+            ],
+            [
+              220,
+              239,
+              "Auto"
+            ],
+            [
+              240,
+              255,
+              "Auto,Sound"
+            ]
+          ]
+        },
+        {
+          "name": "Auto Speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255 From fast to slow"
+            ]
+          ]
+        },
+        {
+          "name": "X Fine Turning",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Y Fine Turning",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Reset",
+          "ranges": [
+            [
+              250,
+              255,
+              "3s reset"
+            ]
+          ]
+        },
+        {
+          "name": "Light Strip Effect",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        },
+        {
+          "name": "Light Strip Speed",
+          "ranges": [
+            [
+              0,
+              255,
+              "0-255"
+            ]
+          ]
+        }
+      ]
+    },
+    "_note": "The DMX chart as read from the fixture's manual with AI (Set page, Map DMX Channels).",
+    "file": "Pasted picture.png"
+  },
+  "beam_fx": {
+    "open": {}
+  }
+}
