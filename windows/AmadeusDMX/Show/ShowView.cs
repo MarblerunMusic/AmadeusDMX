@@ -1,11 +1,11 @@
 // The show: the stage edge to edge, glass panels floating over it, the director in the inspector.
 namespace AmadeusDMX;
 
-public sealed class ShowView(AppModel model)
+public sealed class ShowView(AppModel model, StageSettings stage)
 {
     /// The stage's camera, haze, LED wall… (Swift's StageController, a @StateObject of the window): kept while
     /// the app runs, like the page itself (MainWindow builds it once).
-    public StageSettings Stage { get; } = new();
+    public StageSettings Stage { get; } = stage;
 
     public FrameworkElement Build()
     {
@@ -20,7 +20,7 @@ public sealed class ShowView(AppModel model)
         {
             if (renders == model.Mode.Renders3D()) return;  // the same kind: keep it (the stage is costly to make)
             renders = model.Mode.Renders3D();
-            c.Content = renders == true ? StageHost.Create(model, Stage) : new PerformBoard(model).Build();
+            c.Content = renders == true ? StageHost.Create(model, Stage) : new PerformBoard(model, Stage).Build();
         });
 
         var noSet = UI.Unavailable("square.stack.3d.up.slash", L("No Set"), L("Create a set to see the rig here."));

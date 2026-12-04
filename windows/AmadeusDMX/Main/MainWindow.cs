@@ -3,12 +3,14 @@
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
+using AmadeusLink;
 
 namespace AmadeusDMX;
 
 public sealed partial class MainWindow : Window
 {
     readonly AppModel _model;
+    readonly StageSettings _stage = new();
     readonly Dictionary<Section, FrameworkElement> _pages = [];
     readonly ContentControl _page = new()
     {
@@ -16,10 +18,13 @@ public sealed partial class MainWindow : Window
     };
     readonly NavigationView _nav = new();
     bool _askedOnce;
+    TrayIcon? _tray;
 
     public MainWindow(AppModel model)
     {
         _model = model;
+        _stage.Follow(model.Feed);
+        _stage.StartOs2l();
         Title = "Amadeus DMX";
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
@@ -36,6 +41,7 @@ public sealed partial class MainWindow : Window
         Content = Build(out var dragRegion);
         SetTitleBar(dragRegion);
         Activated += (_, _) => FirstShown();
+        Closed += (_, _) => { _stage.StopOs2l(); _tray?.Dispose(); };
         // a new rig, or a set placed on one: ask how the set goes on it (Swift: MainView's .sheet(item: mountPrompt))
         model.PropertyChanged += (_, e) =>
         {
@@ -125,11 +131,34 @@ public sealed partial class MainWindow : Window
             new LimiterButton(_model).Build(),
             new ModeMenu(_model).Build(),
             new EngineButton(_model, this).Build(),
-            inspector
+            inspector,
+            UI.IconButton("arrow.down.to.line", L("Minimise to notification area (the show and LED wall keep running)"), MinimiseToTray)
         ).Padding(16, 8);
         bar.BindAll(_model, Titles);
         bar.Bind(_model.Feed, nameof(LiveFeed.Hello), Titles);
         return bar;
+    }
+
+    async void MinimiseToTray()
+    {
+        _tray ??= new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AmadeusDMX.ico"), "Amadeus DMX",
+            RestoreFromTray, () => [new(L("Show Amadeus DMX"), RestoreFromTray), new(L("Exit"), Close)], RestoreFromTray);
+        if (!_tray.Available) _tray.Add();
+        if (!_tray.Available)
+        {
+            if (Root is not null)
+                await new ContentDialog { XamlRoot = Root, Title = L("Cannot minimise to notification area"),
+                    Content = L("The notification icon could not be created. The window will stay open."),
+                    CloseButtonText = L("OK") }.ShowAsync();
+            return;
+        }
+        AppWindow.Hide();
+    }
+
+    public void RestoreFromTray()
+    {
+        AppWindow.Show();
+        Activate();
     }
 
     string Subtitle()
@@ -162,7 +191,7 @@ public sealed partial class MainWindow : Window
         {
             page = section switch
             {
-                Section.Show => new ShowView(_model).Build(),
+                Section.Show => new ShowView(_model, _stage).Build(),
                 Section.Dmx => new DMXPage(_model).Build(),
                 Section.Rig => new RigView(_model).Build(),
                 Section.Set => new SetView(_model, this).Build(),

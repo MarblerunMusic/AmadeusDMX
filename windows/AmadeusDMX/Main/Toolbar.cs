@@ -181,6 +181,7 @@ public sealed class EngineButton(AppModel model, MainWindow window)
                 var untested = dj.Verified.StartsWith("not yet", StringComparison.Ordinal);
                 flyout.Items.Add(UI.Item(untested ? L("Start Live Show ({0}, untested)", dj.App) : L("Start Live Show ({0})", dj.App), () => model.StartLive(source: dj.Name), "dot.radiowaves.left.and.right"));
             }
+            flyout.Items.Add(UI.Item(L("Start LED Wall Only"), () => { model.SetMode(ShowMode.LedWall); model.StartLive(); }, "tv"));
             flyout.Items.Add(UI.Item(L("Start with a DJ Laptop…"), () => DJLinkSheet.Present(model, window), "laptopcomputer.and.arrow.down"));
             flyout.Items.Add(UI.Item(L("Play a Track…"), () => PlayPanel.Choose(model, window), "music.note"));
             flyout.Items.Add(UI.Item(L("Play a Track as Timecode Show…"), () => PlayPanel.Choose(model, window, PlayProgram.Timecode), "metronome"));

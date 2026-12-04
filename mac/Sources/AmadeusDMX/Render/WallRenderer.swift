@@ -1,12 +1,10 @@
 // The LED wall's picture (the native version of web/js/screen.js). The director picks a mode per phrase
 // (decision.screen): off | ambient | figure | words | equalizer | psychedelic. Figures are playful neon
 // outlines on the beat: a runner, a dancer, a jumping crowd, pong. The modes also bring abstract scenes: geometric
-// shapes among the figures, a scope for the equaliser, a starfield for ambient, a tunnel in drops (pick()). Into a
-// The music's style picks the family: the harder styles (hardstyle, hardcore, metal, dubstep) get dark, sharp scenes (a wolf's
-// head in facets, claws, jaws of spikes) and none of the playful figures; techno and the other club styles get hard
-// lines and a ridge landscape beside them. The wall flashes when the lights strobe (frame.strobe) and when blinders
-// and strobe lights fire: it is part of the light show. Into a
-// drop the wall counts 3-2-1 and
+// shapes among the figures, a scope for the equaliser, a starfield for ambient, a tunnel in drops.
+// The music's style favours a family of scenes, while energetic sections can draw from the wider selection
+// and give less recently shown scenes a turn. The wall flashes when the lights strobe (frame.strobe) and when blinders
+// and strobe lights fire: it is part of the light show. Into a drop the wall counts 3-2-1 and
 // shouts DROP!. Psychedelic is drawn by a Metal shader (WallSource); everything else here, with
 // Core Graphics, into a 640×360 picture (the wall's shape when the rig gives its pixels; finer for a real LED wall:
 // `scale`) that WallSource puts on the GPU.
@@ -18,6 +16,8 @@ import simd
 
 enum WallScene: String, CaseIterable, Identifiable {
     case auto, off, ambient, starfield, runner, dancer, crowd, pong, shapes, lines, grid, wolf, claws, spikes, words, equalizer, scope, tunnel, psychedelic
+    case kaleidoscope, particles, rain, rings, waves, orbits
+    case spiral, spokes, diamonds, checker, bubbles, lattice, lightning, prism
     var id: String { rawValue }
     var title: String { self == .auto ? "Director's Choice" : rawValue.capitalized }
     var symbol: String {
@@ -41,6 +41,19 @@ enum WallScene: String, CaseIterable, Identifiable {
         case .words: "textformat.size"
         case .equalizer: "chart.bar"
         case .psychedelic: "circle.hexagongrid"
+        case .kaleidoscope: "hexagon"
+        case .particles: "sparkles"
+        case .rain: "cloud.rain"
+        case .rings: "circle.circle"
+        case .waves: "waveform.path"
+        case .orbits: "atom"
+        case .spiral, .bubbles: "circle.circle"
+        case .spokes: "sparkles"
+        case .diamonds: "hexagon"
+        case .checker: "square.grid.3x3"
+        case .lattice: "barcode"
+        case .lightning: "bolt"
+        case .prism: "triangle"
         }
     }
     static let figures: [WallScene] = [.runner, .dancer, .crowd, .pong]
@@ -59,7 +72,7 @@ struct WallState {
 }
 
 /// What kind of scenes a style of music gets.
-enum WallFamily {
+enum WallFamily: Equatable {
     case hard, club, other
 
     init(_ h: Hello) {
@@ -87,6 +100,13 @@ final class WallRenderer {
     private var ground: CGFloat { ch > CGFloat(Self.H) ? ch - (ch - CGFloat(Self.H)) * 0.4 : ch }
 
     private var cur: (mode: String, scene: WallScene) = ("off", .off)
+    private struct ChoiceKey: Equatable {
+        let track: String, phrase: Int, slot: Int, mode: String, family: WallFamily
+    }
+    private var sceneHistory: [WallScene: Int] = [:]
+    private var sceneSequence = 0
+    private var choiceKey: ChoiceKey?
+    private var choice: WallScene = .off
     private var fade: Float = 0
     private var level: Float = 0
     /// The equaliser's bars: 16 on a 16:9 wall, more on a wider one.
@@ -139,6 +159,7 @@ final class WallRenderer {
         cur = old.cur; fade = old.fade; level = old.level; amb = old.amb
         if old.eq.count == eq.count { eq = old.eq; caps = old.caps }
         travel = old.travel; lastBp = old.lastBp; sound = old.sound; flash = old.flash; blindHeld = old.blindHeld
+        sceneHistory = old.sceneHistory; sceneSequence = old.sceneSequence; choiceKey = old.choiceKey; choice = old.choice
         fromPose = old.fromPose; lastBeat = old.lastBeat; force = old.force; fadeDt = old.fadeDt
         if old.aspect == aspect, let img = old.context.makeImage() {
             context.saveGState()
@@ -154,6 +175,11 @@ final class WallRenderer {
         Int((UInt64(truncatingIfNeeded: n + 1) &* 2654435761 &+ UInt64(salt) &* 40503) % 4294967296)
     }
 
+    static func beatLift(_ phase: Float) -> Float {
+        let p = min(1, max(0, phase))
+        return p < 0.12 ? p / 0.12 : pow((1 - p) / 0.88, 1.4)
+    }
+
     private static let rules: [String: [String]] = [
         "intro": ["off", "ambient"], "groove": ["off", "figure", "equalizer", "off", "figure", "words"],
         "buildup": ["words", "figure"], "drop": ["psychedelic", "figure", "equalizer"],
@@ -163,6 +189,7 @@ final class WallRenderer {
 
     private func wanted(_ f: Frame, _ d: Decision?, _ h: Hello) -> (String, WallScene) {
         if force != .auto {
+            choiceKey = nil
             return (WallScene.figures.contains(force) ? "figure" : force.rawValue, force)
         }
         var mode = d?.screen ?? ""
@@ -170,26 +197,47 @@ final class WallRenderer {
             let opts = Self.rules[d?.section ?? ""] ?? ["off"]
             mode = opts[Self.hash(f.phrase, 2) % opts.count]
         }
-        return (mode, Self.pick(mode, phrase: f.phrase, drop: d?.section == "drop", family: WallFamily(h)))
+        guard ["figure", "equalizer", "ambient", "psychedelic"].contains(mode) else {
+            choiceKey = nil
+            return (mode, WallScene(rawValue: mode) ?? .off)
+        }
+        let slot = Int(max(0, f.t) * max(h.bpm, 1) / 960)
+        let family = WallFamily(h), key = ChoiceKey(track: h.track, phrase: f.phrase, slot: slot, mode: mode, family: WallFamily(h))
+        if choiceKey != key {
+            let energetic = (d?.intensity ?? 0) >= 2 || ["drop", "chorus", "buildup"].contains(d?.section ?? "")
+                || (!f.bands.isEmpty && f.bands.reduce(0, +) / Float(f.bands.count) >= 0.65)
+            let preferred = Self.preferred(mode, family: family), calm = Self.preferred("ambient", family: family)
+            let candidates = (energetic ? WallScene.allCases.filter { $0 != .auto && $0 != .off }
+                : WallScene.allCases.filter { preferred.contains($0) || calm.contains($0) })
+                .filter { $0 != .words || !h.title.isEmpty }
+            let start = (sceneSequence + slot) % WallScene.allCases.count
+            func score(_ scene: WallScene) -> Int { (sceneHistory[scene] ?? -10000) - (preferred.contains(scene) ? 3 : 0) }
+            func order(_ scene: WallScene) -> Int {
+                ((WallScene.allCases.firstIndex(of: scene)! - start) + WallScene.allCases.count) % WallScene.allCases.count
+            }
+            choice = candidates.min { score($0) == score($1) ? order($0) < order($1) : score($0) < score($1) }!
+            choiceKey = key
+        }
+        return (mode, choice)
     }
 
-    /// The scene a mode shows this phrase: the director's modes are few, each brings a small family of scenes.
-    static func pick(_ mode: String, phrase: Int, drop: Bool, family: WallFamily = .other) -> WallScene {
+    /// The director's mode and the music's style are preferences, not permanent exclusions.
+    private static func preferred(_ mode: String, family: WallFamily) -> [WallScene] {
         let pool: [WallScene]
         switch (mode, family) {
-        case ("figure", .hard): pool = [.wolf, .claws, .spikes, .shapes] + (drop ? [.wolf, .tunnel] : [])
-        case ("figure", .club): pool = [.lines, .grid, .shapes, .dancer, .crowd] + (drop ? [.tunnel, .lines] : [])
-        case ("figure", _): pool = WallScene.figures + (drop ? [.shapes, .tunnel] : [.shapes])
-        case ("equalizer", .hard): pool = [.spikes, .scope]
-        case ("equalizer", .club): pool = [.equalizer, .scope, .grid]
-        case ("equalizer", _): pool = [.equalizer, .scope]
-        case ("ambient", _): pool = [.ambient, .ambient, .starfield]
-        case ("psychedelic", .hard): pool = [.psychedelic, .tunnel, .claws]
-        case ("psychedelic", .club): pool = [.psychedelic, .psychedelic, .tunnel, .lines]
-        case ("psychedelic", _): pool = [.psychedelic, .psychedelic, .tunnel]
-        default: return WallScene(rawValue: mode) ?? .off
+        case ("figure", .hard): pool = [.wolf, .claws, .spikes, .shapes, .kaleidoscope, .particles, .rings, .tunnel, .rain, .lightning, .diamonds, .lattice]
+        case ("figure", .club): pool = [.lines, .grid, .shapes, .dancer, .crowd, .kaleidoscope, .particles, .rings, .tunnel, .rain, .orbits, .checker, .spokes, .prism]
+        case ("figure", _): pool = WallScene.figures + [.shapes, .kaleidoscope, .particles, .rings, .orbits, .waves, .tunnel, .bubbles, .diamonds, .spokes]
+        case ("equalizer", .hard): pool = [.spikes, .scope, .rain, .rings, .particles]
+        case ("equalizer", .club): pool = [.equalizer, .scope, .grid, .rain, .rings, .waves]
+        case ("equalizer", _): pool = [.equalizer, .scope, .waves, .rings, .rain]
+        case ("ambient", _): pool = [.ambient, .starfield, .waves, .orbits, .bubbles, .lattice]
+        case ("psychedelic", .hard): pool = [.psychedelic, .tunnel, .claws, .kaleidoscope, .particles, .rings]
+        case ("psychedelic", .club): pool = [.psychedelic, .tunnel, .lines, .kaleidoscope, .particles, .orbits, .rings]
+        case ("psychedelic", _): pool = [.psychedelic, .tunnel, .kaleidoscope, .particles, .orbits, .waves, .spiral, .prism]
+        default: return []
         }
-        return pool[hash(phrase, 9) % pool.count]
+        return pool
     }
 
     func update(frame f: Frame, hello h: Hello, dt: Float) -> WallState {
@@ -207,7 +255,10 @@ final class WallRenderer {
         if shout { fade = 1 }
         else if want.1 != cur.scene {
             fade = max(0, fade - dt * 5)
-            if fade == 0 { cur = want }
+            if fade == 0 {
+                cur = want
+                if cur.scene != .off { sceneSequence += 1; sceneHistory[cur.scene] = sceneSequence }
+            }
         } else {
             fade = min(1, fade + dt * (d?.section == "drop" ? 6 : 1.5))
         }
@@ -221,7 +272,7 @@ final class WallRenderer {
         sound += (SIMD3(bandsV.x, bandsV.y, bandsV.z) - sound) * min(1, dt * 9)
         if cur.scene == .psychedelic {
             let fx = f.fx
-            let mean = fx.isEmpty ? 0 : fx.reduce(Float(0)) { $0 + min(1, ($1.first ?? 0) + ($1.count > 4 ? $1[4] : 0)) } / Float(fx.count)
+            let mean = fx.isEmpty ? bass : fx.reduce(Float(0)) { $0 + min(1, ($1.first ?? 0) + ($1.count > 4 ? $1[4] : 0)) } / Float(fx.count)
             target = mean < 0.01 ? 0.05 : min(1, 0.3 + 1.4 * mean)
         } else {
             draw(f, d, h, cols, bp, bass, dt)
@@ -250,7 +301,7 @@ final class WallRenderer {
         let masks: [Float] = switch WallFamily(h) { case .hard: [5, 3, 1, 7, 6]; case .club: [2, 1, 3, 4, 7]; case .other: [4, 6, 1, 0] }
         let lively = force != .off && wall >= 0.5 && cur.mode != "off" && cur.scene != .ambient
             && ["drop", "chorus", "buildup"].contains(section)
-        let lift = lively ? exp(-phase * 5) * (section == "drop" ? 1 : 0.6) * fade : 0
+        let lift = lively ? Self.beatLift(phase) * (section == "drop" ? 1 : 0.75) * fade : 0
         let layer = SIMD4<Float>(Self.forceMask ?? masks[Self.hash(f.phrase, 91) % masks.count], lift, phase, Float(((beatNow % 2) + 2) % 2))
         return WallState(level: max(level, flash * 0.95), psychedelic: cur.scene == .psychedelic, palette: Palettes.colors(d?.palette),
                           bands: bandsV, scene: cur.scene, flash: flash, layer: layer)
@@ -362,6 +413,14 @@ final class WallRenderer {
             case .wolf: wolf(cols, bp, bass, drop)
             case .claws: claws(cols, bp, drop)
             case .spikes: spikes(f, cols, bp, bass, dt)
+            case .kaleidoscope: kaleidoscope(cols, bp, bass)
+            case .particles: particles(cols, bp, bass)
+            case .rain: rain(cols, bp, bass)
+            case .rings: rings(cols, bp, bass)
+            case .waves: waves(cols, bp, bass)
+            case .orbits: orbits(cols, bp, bass)
+            case .spiral, .spokes, .diamonds, .checker, .bubbles, .lattice, .lightning, .prism:
+                extraScene(cur.scene, cols, bp, bass)
             default: break
             }
         }
@@ -378,6 +437,158 @@ final class WallRenderer {
     private func held(_ a: CGFloat) -> CGFloat {
         let t = settled(a)
         return min(1, t * fadeNow / max(0.001, 1 - t * (1 - fadeNow)))
+    }
+
+    private func extraScene(_ scene: WallScene, _ cols: [SIMD3<Float>], _ bp: Double, _ bass: Float) {
+        let size = Double(min(cw, ch)), w = Double(cw), h = Double(ch)
+        let count = scene == .spiral ? 6 : scene == .diamonds ? 9 : scene == .lattice ? 12 : 36
+        for c in 0..<min(3, cols.count) {
+            flat(dim(cols[c], 0.6 + bass * 0.4), CGFloat(2 + bass * 2))
+            let path = CGMutablePath()
+            for i in stride(from: c, to: count, by: 3) {
+                let a = Double(i) * .pi * 2 / Double(count) + bp * 0.1
+                switch scene {
+                case .spiral:
+                    for j in 0...32 {
+                        let t = Double(j) / 32, angle = a + t * .pi * 3
+                        let p = CGPoint(x: w / 2 + cos(angle) * size * t * 0.65, y: h / 2 + sin(angle) * size * t * 0.65)
+                        if j == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                    }
+                case .spokes:
+                    path.move(to: CGPoint(x: w / 2, y: h / 2))
+                    path.addLine(to: CGPoint(x: w / 2 + cos(a) * size * 0.75, y: h / 2 + sin(a) * size * 0.75))
+                case .diamonds:
+                    let r = size * (0.03 + Self.frac(bp / 8 + Double(i) / Double(count)) * 0.7)
+                    path.move(to: CGPoint(x: w / 2, y: h / 2 - r)); path.addLine(to: CGPoint(x: w / 2 + r, y: h / 2))
+                    path.addLine(to: CGPoint(x: w / 2, y: h / 2 + r)); path.addLine(to: CGPoint(x: w / 2 - r, y: h / 2)); path.closeSubpath()
+                case .checker:
+                    let x = (Double(i % 9) + 0.5) * w / 9, y = (Double(i / 9) + 0.5) * h / 4
+                    let s = size * (0.025 + 0.025 * (1 + sin(bp * 0.8 + Double(i))))
+                    path.addRect(CGRect(x: x - s, y: y - s, width: s * 2, height: s * 2))
+                case .bubbles:
+                    let x = w * (0.05 + 0.9 * Double(Self.hash(i * i + 17 * i, 11)) / 4294967296)
+                    let y = h * (1 - Self.frac(bp * 0.035 + Double(Self.hash(i * 31 + i * i * 7, 12)) / 4294967296))
+                    let r = Double(4 + Self.hash(i, 13) % 18) + Double(bass) * 8
+                    path.addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+                case .lattice:
+                    let x = w * Double(i) / Double(count - 1)
+                    path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: w - x + sin(bp * 0.2) * size * 0.1, y: h))
+                case .lightning:
+                    let x = w * (Double(i) + 0.5) / 36
+                    path.move(to: CGPoint(x: x, y: 0))
+                    for j in 1...6 {
+                        path.addLine(to: CGPoint(x: x + sin(bp * 1.3 + Double(i * 7 + j * 2)) * size * 0.06, y: h * Double(j) / 6))
+                    }
+                case .prism:
+                    let x = Self.frac(bp * 0.03 + Double(i) / 36) * w
+                    path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x + size * (0.2 + Double(bass) * 0.1), y: h))
+                default: break
+                }
+            }
+            g.addPath(path); g.strokePath()
+        }
+    }
+
+    private func kaleidoscope(_ cols: [SIMD3<Float>], _ bp: Double, _ bass: Float) {
+        let radius = min(cw, ch) * CGFloat(0.57 + bass * 0.04)
+        for layer in 0..<3 {
+            flat(dim(cols[layer % cols.count], 0.65 + bass * 0.35), CGFloat(2 + layer))
+            let path = CGMutablePath()
+            for i in 0..<12 {
+                let a = Double(i) * .pi / 6 + bp * 0.08 * (layer % 2 == 0 ? 1 : -1)
+                let r = radius * CGFloat(0.35 + Double(layer) * 0.23) * (i % 2 == 0 ? 1 : 0.48)
+                let point = CGPoint(x: cw / 2 + CGFloat(cos(a)) * r, y: ch / 2 + CGFloat(sin(a)) * r)
+                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            path.closeSubpath()
+            for i in 0..<6 {
+                let a = Double(i) * .pi / 3 + bp * 0.08 * (layer % 2 == 0 ? 1 : -1)
+                let r = radius * CGFloat(0.35 + Double(layer) * 0.23)
+                path.move(to: CGPoint(x: cw / 2 + CGFloat(cos(a)) * r, y: ch / 2 + CGFloat(sin(a)) * r))
+                path.addLine(to: CGPoint(x: cw / 2 + CGFloat(cos(a + .pi / 6)) * r * 0.28,
+                                         y: ch / 2 + CGFloat(sin(a + .pi / 6)) * r * 0.28))
+            }
+            g.addPath(path); g.strokePath()
+        }
+    }
+
+    private func particles(_ cols: [SIMD3<Float>], _ bp: Double, _ bass: Float) {
+        for c in 0..<min(3, cols.count) {
+            flat(dim(cols[c], 0.55 + bass * 0.45), 1)
+            let path = CGMutablePath()
+            for i in stride(from: c, to: 72, by: 3) {
+                let phase = Self.frac(bp / 4 + Double(Self.hash(i * i + 17 * i, 2)) / 4294967296)
+                let angle = Double(Self.hash(i * 31 + i * i * 7, 3)) / 4294967296 * .pi * 2
+                let dist = phase * (0.25 + Double(bass) * 0.18)
+                let x = cw * CGFloat(0.5 + cos(angle) * dist), y = ch * CGFloat(0.5 + sin(angle) * dist)
+                let size = CGFloat(2 + 5 * (1 - phase))
+                path.addEllipse(in: CGRect(x: x - size, y: y - size, width: size * 2, height: size * 2))
+            }
+            g.addPath(path); g.fillPath()
+        }
+    }
+
+    private func rain(_ cols: [SIMD3<Float>], _ bp: Double, _ bass: Float) {
+        for c in 0..<min(3, cols.count) {
+            flat(dim(cols[c], 0.5 + bass * 0.4), 2)
+            let path = CGMutablePath()
+            for i in stride(from: c, to: 48, by: 3) {
+                let x = CGFloat(Double(i) + 0.5) * cw / 48
+                let phase = Self.frac(bp * (0.025 + Double(Self.hash(i, 4) % 20) / 1000)
+                                      + Double(Self.hash(i, 5)) / 4294967296)
+                let y = CGFloat(phase) * (ch + 80) - 40
+                path.move(to: CGPoint(x: x, y: y))
+                path.addLine(to: CGPoint(x: x, y: y - 15 - CGFloat(bass) * 40))
+            }
+            g.addPath(path); g.strokePath()
+        }
+    }
+
+    private func rings(_ cols: [SIMD3<Float>], _ bp: Double, _ bass: Float) {
+        let size = min(cw, ch)
+        for i in 0..<6 {
+            let phase = Self.frac(bp / 8 + Double(i) / 6)
+            let r = size * CGFloat(0.05 + phase * 0.6)
+            flat(dim(cols[i % cols.count], Float(0.25 + (1 - phase) * (0.45 + Double(bass) * 0.3))),
+                 CGFloat(2 + bass * 3))
+            g.strokeEllipse(in: CGRect(x: cw / 2 - r, y: ch / 2 - r, width: 2 * r, height: 2 * r))
+        }
+    }
+
+    private func waves(_ cols: [SIMD3<Float>], _ bp: Double, _ bass: Float) {
+        for i in 0..<5 {
+            flat(dim(cols[i % cols.count], 0.4 + bass * 0.35), 2)
+            let path = CGMutablePath()
+            for j in 0...64 {
+                let x = cw * CGFloat(j) / 64
+                let y = ch * CGFloat(0.25 + Double(i) * 0.125)
+                    + CGFloat(sin(Double(j) * 0.18 + bp * 0.2 + Double(i))) * ch * CGFloat(0.025 + bass * 0.06)
+                let point = CGPoint(x: x, y: y)
+                if j == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            g.addPath(path); g.strokePath()
+        }
+    }
+
+    private func orbits(_ cols: [SIMD3<Float>], _ bp: Double, _ bass: Float) {
+        let r = min(cw, ch) * 0.46
+        for i in 0..<4 {
+            flat(dim(cols[i % cols.count], 0.45 + bass * 0.35), 2)
+            let angle = Double(i) * .pi / 4 + bp * 0.04
+            let path = CGMutablePath()
+            func point(_ a: Double) -> CGPoint {
+                let x = cos(a) * Double(r), y = sin(a) * Double(r) * 0.35
+                return CGPoint(x: cw / 2 + CGFloat(x * cos(angle) - y * sin(angle)),
+                               y: ch / 2 + CGFloat(x * sin(angle) + y * cos(angle)))
+            }
+            for j in 0...48 {
+                let p = point(Double(j) * .pi * 2 / 48)
+                if j == 0 { path.move(to: p) } else { path.addLine(to: p) }
+            }
+            g.addPath(path); g.strokePath()
+            let p = point(bp * 0.6 + Double(i) * .pi / 2)
+            g.fillEllipse(in: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8))
+        }
     }
 
     /// A stick figure: hip at (x, y), size s. Angles: 0 = hanging down, positive = towards +x.

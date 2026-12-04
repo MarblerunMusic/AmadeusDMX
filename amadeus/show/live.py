@@ -214,6 +214,7 @@ async def run(
     code: str | None = None,
     source: str | None = None,
     source_opts: dict | None = None,
+    wall_only: bool = False,
 ):
     """`artnet_ip`: None = visualiser only, "rig" = the set's output, an IP = that network node.
     `health`: every that many seconds print one line: packets from VirtualDJ, deck positions, how well the
@@ -222,6 +223,8 @@ async def run(
 
     from amadeus.rig import store
 
+    if wall_only and artnet_ip:
+        raise ValueError("LED wall mode cannot be combined with DMX output")
     if not isinstance(sys.stdout, _Tee):
         sys.stdout = _Tee(sys.stdout, cache / "live.log")
     show = show or store.current()
@@ -229,10 +232,16 @@ async def run(
     dj = getattr(listener, "label", "VirtualDJ")
     follow_set = director is None  # no --director: the set's decision model, following changes to it
     director = director or rig.get("director", "rules")
+    if wall_only:
+        from amadeus.show.tracks import wall_rig
+
+        rig = {**rig, "screen": rig.get("screen") or True}
     sender = open_output(rig, None if artnet_ip == "rig" else artnet_ip) if artnet_ip else None
-    shows = TrackShows(rig, director, cache, real_output=drives_real_lights(sender, rig))
+    shows = TrackShows(rig, director, cache, real_output=drives_real_lights(sender, rig), wall_only=wall_only)
     follower = DirectorFollower(show, shows) if follow_set else None
-    standins = StandIns(rig, shows.real_output, lambda: shows.named or shows.set_genre.current or "")
+    if wall_only:
+        rig = wall_rig(rig)
+    standins = StandIns(rig, shows.real_output, lambda: shows.named or shows.set_genre.current or "", wall_only)
     handover: dict[int, tuple] = {}  # per deck: (when its new show took over, the show it fades out of, a stand-in?)
     own: dict[int, tuple] = {}  # per deck: (file, its own show last played)
     on_standin: set[int] = set()  # decks playing their stand-in groove
@@ -249,7 +258,7 @@ async def run(
     def on_message(m: dict):
         if m.get("type") == "arc":
             arc.control(m)
-        elif m.get("type") in ("pad", "feel"):
+        elif not wall_only and m.get("type") in ("pad", "feel"):
             pad_taps.message(m)
 
     feed.on_message = on_message
@@ -389,10 +398,12 @@ async def run(
                 if parts:
                     bpm = deck.bpm or a.bpm * deck.speed
                     arc.observe(wall, *((plan[i], bpm) if used != STANDIN else ()))  # a stand-in tells nothing
-                    arc.apply(states, engine, t, period)
+                    if not wall_only:
+                        arc.apply(states, engine, t, period)
                 else:
                     arc.observe(wall)
-                arc.haze(states, engine, t, period)  # the operator's haze push, with or without music
+                if not wall_only:
+                    arc.haze(states, engine, t, period)  # the operator's haze push, with or without music
 
                 if sender:
                     unis: dict[int, bytearray] = {}
@@ -412,7 +423,7 @@ async def run(
                         **({"guard": guard} if guard else {}),
                         **({"ai_key": aikey.problem()} if aikey.problem() else {}),
                     }
-                    if parts and used == SHOW_PIECE:  # the timecode show: the pads and the feel dial
+                    if parts and used == SHOW_PIECE and not wall_only:  # the timecode show's pads and feel dial
                         status["pads"] = pad_taps.status(deck.file, engine)
 
                     def fixtures(engine=engine, states=states, t=t, parts=parts):

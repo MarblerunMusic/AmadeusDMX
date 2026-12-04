@@ -1,0 +1,45 @@
+
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Git: New Branch",
+            "type": "process",
+            "command": "powershell",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/.vscode/scripts/new-branch.ps1"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "Git: Commit and Push",
+            "type": "process",
+            "command": "powershell",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/.vscode/scripts/commit-push.ps1"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "Git: Merge Main and Delete Branch",
+            "type": "process",
+            "command": "powershell",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/.vscode/scripts/merge-main.ps1"
+            ],
+            "problemMatcher": []
+        }
+    ]
+}

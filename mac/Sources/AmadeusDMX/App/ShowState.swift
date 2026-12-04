@@ -80,12 +80,13 @@ enum ShowState: Equatable {
 
 /// What a show does with the computer: draw the stage, drive the lights, or both.
 enum ShowMode: String, CaseIterable, Identifiable {
-    case visualise, perform, both
+    case visualise, perform, both, ledwall
     var id: String { rawValue }
     var title: String {
         switch self {
         case .visualise: "Visualise Only"
         case .perform: "Perform Only"
+        case .ledwall: "LED Wall Only"
         case .both: "Perform + Visualise"
         }
     }
@@ -93,6 +94,7 @@ enum ShowMode: String, CaseIterable, Identifiable {
         switch self {
         case .visualise: "cube.transparent"
         case .perform: "light.beacon.max"
+        case .ledwall: "tv"
         case .both: "square.stack.3d.up"
         }
     }
@@ -100,9 +102,10 @@ enum ShowMode: String, CaseIterable, Identifiable {
         switch self {
         case .visualise: "The 3D stage only: nothing goes to the lights."
         case .perform: "The lights only: no 3D stage, the computer's power goes to the show."
+        case .ledwall: "The LED wall only: no lights, 3D stage or instrument separation."
         case .both: "The lights, and the 3D stage alongside."
         }
     }
-    var sendsDMX: Bool { self != .visualise }
-    var renders3D: Bool { self != .perform }
+    var sendsDMX: Bool { self == .perform || self == .both }
+    var renders3D: Bool { self == .visualise || self == .both }
 }

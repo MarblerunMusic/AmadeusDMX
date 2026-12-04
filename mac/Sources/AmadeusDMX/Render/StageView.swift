@@ -228,7 +228,27 @@ final class StageController: ObservableObject {
     /// The LED wall: the director's choice or one scene tried out. One for the app (the stages and the LED Wall
     /// Output show the same picture).
     @Published var wallScene: WallScene = WallSource.shared.force {
-        didSet { WallSource.shared.force = wallScene; renderer?.wake() }
+        didSet {
+            wallOverrideAt = wallScene != .auto && wallAutoReturn ? wallCurrentPhrase : nil
+            WallSource.shared.force = wallScene; renderer?.wake()
+        }
+    }
+    @Published var wallAutoReturn = true {
+        didSet { wallOverrideAt = wallAutoReturn ? wallCurrentPhrase : nil }
+    }
+    private var wallCurrentPhrase: (track: String, phrase: Int)?
+    private var wallOverrideAt: (track: String, phrase: Int)?
+
+    func observeWallPhrase(track: String?, phrase: Int?) {
+        guard let track, let phrase else { wallCurrentPhrase = nil; return }
+        let current = (track: track, phrase: phrase)
+        wallCurrentPhrase = current
+        guard wallAutoReturn, wallScene != .auto else { return }
+        if let previous = wallOverrideAt, previous.track != track || previous.phrase != phrase {
+            wallScene = .auto
+        } else {
+            wallOverrideAt = current
+        }
     }
 
     var input: (() -> (StageInput?, Frame?))? {

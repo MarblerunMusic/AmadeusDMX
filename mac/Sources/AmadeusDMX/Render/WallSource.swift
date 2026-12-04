@@ -286,7 +286,8 @@ fragment float4 wall_compose(FSOut in [[stage_in]], texture2d<float> tex [[textu
     // lights strobe the mask flashes with them, near white with a touch of the palette, or as the picture's negative
     float aspect = w.info.w > 0.0 ? w.info.w : 16.0 / 9.0;
     float m = layer_mask(in.uv, w.layer.x, aspect, w.layer.z, w.layer.w);
-    c = c * (1.0 + 0.6 * w.layer.y * m) + w.pal[1].rgb * (0.1 * w.layer.y * m);
+    float liftMask = mix(0.3, 1.0, m);
+    c = c * (1.0 + 0.9 * w.layer.y * liftMask) + w.pal[1].rgb * (0.28 * w.layer.y * liftMask);
     float3 white = mix(w.pal[0].rgb, float3(1.0), 0.8);
     float3 lit = w.layer.x > 6.5 ? white * (1.0 - saturate(c)) : white;
     c = mix(c, lit, saturate(w.bands.w) * m);

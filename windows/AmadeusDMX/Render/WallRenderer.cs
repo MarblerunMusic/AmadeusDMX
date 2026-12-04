@@ -2,9 +2,8 @@
 // The director picks a mode per phrase (decision.screen): off | ambient | figure | words | equalizer | psychedelic.
 // Figures are playful neon outlines on the beat: a runner, a dancer, a jumping crowd, pong. The modes also bring
 // abstract scenes: geometric shapes among the figures, a scope for the equaliser, a starfield for ambient, a tunnel in
-// drops (Pick()). The music's style picks the family: the harder styles (hardstyle, hardcore, metal, dubstep) get dark, sharp
-// scenes (a wolf's head in facets, claws, jaws of spikes) and none of the playful figures; techno and the other club
-// styles get hard lines and a ridge landscape beside theirs. The wall flashes when the lights strobe (frame.Strobe)
+// drops. The music's style favours a family of scenes, while energetic sections can draw from the wider selection
+// and give less recently shown scenes a turn. The wall flashes when the lights strobe (frame.Strobe)
 // and when blinders and strobe lights fire: it is part of the light show. Into a drop the wall counts 3-2-1 and
 // shouts DROP!. Psychedelic is drawn by a shader (WallSource); everything else here, with
 // SkiaSharp (the Mac draws with Core Graphics), into a 640×360 BGRA picture (the wall's shape when the rig gives its
@@ -22,7 +21,7 @@ using SkiaSharp;
 using Frame = AmadeusKit.Frame;   // not WinUI's Frame (the app's global usings)
 namespace AmadeusDMX;
 
-public enum WallScene { Auto, Off, Ambient, Starfield, Runner, Dancer, Crowd, Pong, Shapes, Lines, Grid, Wolf, Claws, Spikes, Words, Equalizer, Scope, Tunnel, Psychedelic }
+public enum WallScene { Auto, Off, Ambient, Starfield, Runner, Dancer, Crowd, Pong, Shapes, Lines, Grid, Wolf, Claws, Spikes, Words, Equalizer, Scope, Tunnel, Psychedelic, Kaleidoscope, Particles, Rain, Rings, Waves, Orbits, Spiral, Spokes, Diamonds, Checker, Bubbles, Lattice, Lightning, Prism }
 
 /// What kind of scenes a style of music gets.
 public enum WallFamily { Hard, Club, Other }
@@ -34,6 +33,10 @@ public static class WallScenes
 
     public static string RawValue(this WallScene s) => s.ToString().ToLowerInvariant();
     public static WallScene? FromRawValue(string? raw) => AllCases.Cast<WallScene?>().FirstOrDefault(s => s!.Value.RawValue() == raw);
+
+    public static WallScene? FromOs2lButton(string name) =>
+        name.StartsWith("Amadeus ", StringComparison.OrdinalIgnoreCase)
+            ? FromRawValue(name["Amadeus ".Length..].Trim().ToLowerInvariant()) : null;
     static readonly string[] HardStyles = ["hardstyle", "hardcore", "metal", "dubstep"];
     static readonly string[] ClubStyles = ["techno", "trance", "psytrance", "edm", "house", "dnb"];
 
@@ -65,6 +68,12 @@ public static class WallScenes
         WallScene.Pong => "gamecontroller",
         WallScene.Words => "textformat.size",
         WallScene.Equalizer => "chart.bar",
+        WallScene.Kaleidoscope => "hexagon",
+        WallScene.Particles => "sparkles",
+        WallScene.Rain => "cloud.rain",
+        WallScene.Rings => "circle.circle",
+        WallScene.Waves => "waveform.path",
+        WallScene.Orbits => "atom",
         _ => "circle.hexagongrid",
     };
 }
@@ -95,6 +104,10 @@ public sealed partial class WallRenderer : IDisposable
     public WallScene Force { get; set; } = WallScene.Auto;
 
     (string Mode, WallScene Scene) _cur = ("off", WallScene.Off);
+    readonly Dictionary<WallScene, int> _sceneHistory = [];
+    int _sceneSequence;
+    (string Track, int Phrase, int Slot, string Mode, WallFamily Family)? _choiceKey;
+    WallScene _choice;
     float _fade;
     float _level;
     /// The equaliser's bars: 16 on a 16:9 wall, more on a wider one.
@@ -150,6 +163,9 @@ public sealed partial class WallRenderer : IDisposable
         _cur = old._cur; _fade = old._fade; _level = old._level; _amb = old._amb;
         if (old._eq.Length == _eq.Length) { old._eq.CopyTo(_eq, 0); old._caps.CopyTo(_caps, 0); }
         _travel = old._travel; _lastBp = old._lastBp; _sound = old._sound; _flash = old._flash; _blindHeld = old._blindHeld;
+        _sceneHistory.Clear();
+        foreach (var (scene, sequence) in old._sceneHistory) _sceneHistory[scene] = sequence;
+        _sceneSequence = old._sceneSequence; _choiceKey = old._choiceKey; _choice = old._choice;
         _fromPose = old._fromPose; _lastBeat = old._lastBeat; Force = old.Force; _fadeDt = old._fadeDt;
         if (old.Aspect != Aspect) return;
         _canvas.Save();
@@ -182,6 +198,12 @@ public sealed partial class WallRenderer : IDisposable
 
     static int Mod(long a, int n) => (int)(((a % n) + n) % n);
 
+    public static float BeatLift(float phase)
+    {
+        phase = Math.Clamp(phase, 0, 1);
+        return phase < 0.12f ? phase / 0.12f : MathF.Pow((1 - phase) / 0.88f, 1.4f);
+    }
+
     static readonly Dictionary<string, string[]> Rules = new()
     {
         ["intro"] = ["off", "ambient"], ["groove"] = ["off", "figure", "equalizer", "off", "figure", "words"],
@@ -193,36 +215,61 @@ public sealed partial class WallRenderer : IDisposable
     (string, WallScene) Wanted(Frame f, Decision? d, Hello h)
     {
         if (Force != WallScene.Auto)
+        {
+            _choiceKey = null;
             return (WallScenes.Figures.Contains(Force) ? "figure" : Force.RawValue(), Force);
+        }
         var mode = d?.Screen ?? "";
         if (mode.Length == 0)
         {
             var opts = Rules.GetValueOrDefault(d?.Section ?? "") ?? ["off"];
             mode = opts[Mod(Hash(f.Phrase, 2), opts.Length)];
         }
-        return (mode, Pick(mode, f.Phrase, d?.Section == "drop", WallScenes.Family(h)));
+        if (mode is not ("figure" or "equalizer" or "ambient" or "psychedelic"))
+        {
+            _choiceKey = null;
+            return (mode, WallScenes.FromRawValue(mode) ?? WallScene.Off);
+        }
+        var slot = (int)(Math.Max(0, f.T) * Math.Max(h.Bpm, 1) / 960);
+        var family = WallScenes.Family(h);
+        var key = (h.Track, f.Phrase, slot, mode, family);
+        if (_choiceKey != key)
+        {
+            var energetic = (d?.Intensity ?? 0) >= 2 || d?.Section is "drop" or "chorus" or "buildup"
+                || (f.Bands.Length > 0 && f.Bands.Average() >= 0.65f);
+            var preferred = Preferred(mode, family);
+            var calm = Preferred("ambient", family);
+            var candidates = energetic ? WallScenes.AllCases.Where(s => s is not (WallScene.Auto or WallScene.Off))
+                : preferred.Concat(calm).Distinct();
+            var start = Mod(_sceneSequence + slot, WallScenes.AllCases.Length);
+            _choice = candidates.Where(s => s != WallScene.Words || h.Title.Length > 0)
+                .OrderBy(s => _sceneHistory.GetValueOrDefault(s, -10000) - (preferred.Contains(s) ? 3 : 0))
+                .ThenBy(s => Mod((int)s - start, WallScenes.AllCases.Length)).First();
+            _choiceKey = key;
+        }
+        return (mode, _choice);
     }
 
-    /// The scene a mode shows this phrase: the director's modes are few, each brings a small family of scenes.
-    public static WallScene Pick(string mode, int phrase, bool drop, WallFamily family = WallFamily.Other)
+    /// The director's mode and the music's style are preferences, not permanent exclusions.
+    static WallScene[] Preferred(string mode, WallFamily family)
     {
         const WallScene Wolf = WallScene.Wolf, Tunnel = WallScene.Tunnel, Shapes = WallScene.Shapes, Lines = WallScene.Lines;
         WallScene[] pool;
         switch (mode, family)
         {
-            case ("figure", WallFamily.Hard): pool = [Wolf, WallScene.Claws, WallScene.Spikes, Shapes, .. (drop ? new[] { Wolf, Tunnel } : [])]; break;
-            case ("figure", WallFamily.Club): pool = [Lines, WallScene.Grid, Shapes, WallScene.Dancer, WallScene.Crowd, .. (drop ? new[] { Tunnel, Lines } : [])]; break;
-            case ("figure", _): pool = [.. WallScenes.Figures, .. (drop ? new[] { Shapes, Tunnel } : [Shapes])]; break;
-            case ("equalizer", WallFamily.Hard): pool = [WallScene.Spikes, WallScene.Scope]; break;
-            case ("equalizer", WallFamily.Club): pool = [WallScene.Equalizer, WallScene.Scope, WallScene.Grid]; break;
-            case ("equalizer", _): pool = [WallScene.Equalizer, WallScene.Scope]; break;
-            case ("ambient", _): pool = [WallScene.Ambient, WallScene.Ambient, WallScene.Starfield]; break;
-            case ("psychedelic", WallFamily.Hard): pool = [WallScene.Psychedelic, Tunnel, WallScene.Claws]; break;
-            case ("psychedelic", WallFamily.Club): pool = [WallScene.Psychedelic, WallScene.Psychedelic, Tunnel, Lines]; break;
-            case ("psychedelic", _): pool = [WallScene.Psychedelic, WallScene.Psychedelic, Tunnel]; break;
-            default: return WallScenes.FromRawValue(mode) ?? WallScene.Off;
+            case ("figure", WallFamily.Hard): pool = [Wolf, WallScene.Claws, WallScene.Spikes, Shapes, WallScene.Kaleidoscope, WallScene.Particles, WallScene.Rings, Tunnel, WallScene.Rain, WallScene.Lightning, WallScene.Diamonds, WallScene.Lattice]; break;
+            case ("figure", WallFamily.Club): pool = [Lines, WallScene.Grid, Shapes, WallScene.Dancer, WallScene.Crowd, WallScene.Kaleidoscope, WallScene.Particles, WallScene.Rings, Tunnel, WallScene.Rain, WallScene.Orbits, WallScene.Checker, WallScene.Spokes, WallScene.Prism]; break;
+            case ("figure", _): pool = [.. WallScenes.Figures, Shapes, WallScene.Kaleidoscope, WallScene.Particles, WallScene.Rings, WallScene.Orbits, WallScene.Waves, Tunnel, WallScene.Bubbles, WallScene.Diamonds, WallScene.Spokes]; break;
+            case ("equalizer", WallFamily.Hard): pool = [WallScene.Spikes, WallScene.Scope, WallScene.Rain, WallScene.Rings, WallScene.Particles]; break;
+            case ("equalizer", WallFamily.Club): pool = [WallScene.Equalizer, WallScene.Scope, WallScene.Grid, WallScene.Rain, WallScene.Rings, WallScene.Waves]; break;
+            case ("equalizer", _): pool = [WallScene.Equalizer, WallScene.Scope, WallScene.Waves, WallScene.Rings, WallScene.Rain]; break;
+            case ("ambient", _): pool = [WallScene.Ambient, WallScene.Starfield, WallScene.Waves, WallScene.Orbits, WallScene.Bubbles, WallScene.Lattice]; break;
+            case ("psychedelic", WallFamily.Hard): pool = [WallScene.Psychedelic, Tunnel, WallScene.Claws, WallScene.Kaleidoscope, WallScene.Particles, WallScene.Rings]; break;
+            case ("psychedelic", WallFamily.Club): pool = [WallScene.Psychedelic, Tunnel, Lines, WallScene.Kaleidoscope, WallScene.Particles, WallScene.Orbits, WallScene.Rings]; break;
+            case ("psychedelic", _): pool = [WallScene.Psychedelic, Tunnel, WallScene.Kaleidoscope, WallScene.Particles, WallScene.Orbits, WallScene.Waves, WallScene.Spiral, WallScene.Prism]; break;
+            default: return [];
         }
-        return pool[Mod(Hash(phrase, 9), pool.Length)];
+        return pool;
     }
 
     public WallState Update(Frame f, Hello h, float dt)
@@ -243,7 +290,11 @@ public sealed partial class WallRenderer : IDisposable
         else if (want.Item2 != _cur.Scene)
         {
             _fade = MathF.Max(0, _fade - dt * 5);
-            if (_fade == 0) _cur = want;
+            if (_fade == 0)
+            {
+                _cur = want;
+                if (_cur.Scene != WallScene.Off) _sceneHistory[_cur.Scene] = ++_sceneSequence;
+            }
         }
         else
         {
@@ -260,7 +311,7 @@ public sealed partial class WallRenderer : IDisposable
         if (_cur.Scene == WallScene.Psychedelic)
         {
             var fx = f.Fx;
-            var mean = fx.Length == 0 ? 0 : fx.Sum(v => MathF.Min(1, (v.Length > 0 ? v[0] : 0) + (v.Length > 4 ? v[4] : 0))) / fx.Length;
+            var mean = fx.Length == 0 ? bass : fx.Sum(v => MathF.Min(1, (v.Length > 0 ? v[0] : 0) + (v.Length > 4 ? v[4] : 0))) / fx.Length;
             target = mean < 0.01f ? 0.05f : MathF.Min(1, 0.3f + 1.4f * mean);
         }
         else
@@ -296,7 +347,7 @@ public sealed partial class WallRenderer : IDisposable
         float[] masks = WallScenes.Family(h) switch { WallFamily.Hard => [5, 3, 1, 7, 6], WallFamily.Club => [2, 1, 3, 4, 7], _ => [4, 6, 1, 0] };
         var lively = Force != WallScene.Off && wall >= 0.5f && _cur.Mode != "off" && _cur.Scene != WallScene.Ambient
             && section is "drop" or "chorus" or "buildup";
-        var lift = lively ? MathF.Exp(-phase * 5) * (section == "drop" ? 1 : 0.6f) * _fade : 0;
+        var lift = lively ? BeatLift(phase) * (section == "drop" ? 1 : 0.75f) * _fade : 0;
         var layer = new Vector4(ForceMask ?? masks[Mod(Hash(f.Phrase, 91), masks.Length)], lift, phase, Mod(beatNow, 2));
         return new WallState(MathF.Max(_level, _flash * 0.95f), _cur.Scene == WallScene.Psychedelic, Palettes.Colors(d?.Palette), bandsV,
                              _cur.Scene, _flash, layer);
@@ -482,6 +533,15 @@ public sealed partial class WallRenderer : IDisposable
                 case WallScene.Wolf: Wolf(cols, bp, bass, drop); break;
                 case WallScene.Claws: Claws(cols, bp, drop); break;
                 case WallScene.Spikes: Spikes(f, cols, bp, bass, dt); break;
+                case WallScene.Kaleidoscope: Kaleidoscope(cols, bp, bass); break;
+                case WallScene.Particles: Particles(cols, bp, bass); break;
+                case WallScene.Rain: Rain(cols, bp, bass); break;
+                case WallScene.Rings: Rings(cols, bp, bass); break;
+                case WallScene.Waves: Waves(cols, bp, bass); break;
+                case WallScene.Orbits: Orbits(cols, bp, bass); break;
+                case WallScene.Spiral or WallScene.Spokes or WallScene.Diamonds or WallScene.Checker
+                    or WallScene.Bubbles or WallScene.Lattice or WallScene.Lightning or WallScene.Prism:
+                    ExtraScene(_cur.Scene, cols, bp, bass); break;
             }
         }
         RestoreGState();
@@ -498,6 +558,188 @@ public sealed partial class WallRenderer : IDisposable
     {
         var t = Settled(a);
         return MathF.Min(1, t * _fadeNow / MathF.Max(0.001f, 1 - t * (1 - _fadeNow)));
+    }
+
+    void ExtraScene(WallScene scene, Vector3[] cols, double bp, float bass)
+    {
+        var size = Math.Min(Cw, Ch);
+        var count = scene switch { WallScene.Spiral => 6, WallScene.Diamonds => 9, WallScene.Lattice => 12, _ => 36 };
+        for (var c = 0; c < Math.Min(3, cols.Length); c++)
+        {
+            Flat(Dim(cols[c], 0.6f + bass * 0.4f), 2 + bass * 2);
+            using var path = new SKPath();
+            for (var i = c; i < count; i += 3)
+            {
+                var a = i * Math.PI * 2 / count + bp * 0.1;
+                switch (scene)
+                {
+                    case WallScene.Spiral:
+                        for (var j = 0; j <= 32; j++)
+                        {
+                            var t = j / 32.0;
+                            var angle = a + t * Math.PI * 3;
+                            var p = Pt(Cw / 2 + Math.Cos(angle) * size * t * 0.65, Ch / 2 + Math.Sin(angle) * size * t * 0.65);
+                            if (j == 0) path.MoveTo(p); else path.LineTo(p);
+                        }
+                        break;
+                    case WallScene.Spokes:
+                        path.MoveTo(Pt(Cw / 2, Ch / 2));
+                        path.LineTo(Pt(Cw / 2 + Math.Cos(a) * size * 0.75, Ch / 2 + Math.Sin(a) * size * 0.75));
+                        break;
+                    case WallScene.Diamonds:
+                        var r = size * (0.03 + Frac(bp / 8 + i / (double)count) * 0.7);
+                        path.MoveTo(Pt(Cw / 2, Ch / 2 - r)); path.LineTo(Pt(Cw / 2 + r, Ch / 2));
+                        path.LineTo(Pt(Cw / 2, Ch / 2 + r)); path.LineTo(Pt(Cw / 2 - r, Ch / 2)); path.Close();
+                        break;
+                    case WallScene.Checker:
+                        var x = (i % 9 + 0.5) * Cw / 9;
+                        var y = (i / 9 + 0.5) * Ch / 4;
+                        var s = size * (0.025 + 0.025 * (1 + Math.Sin(bp * 0.8 + i)));
+                        path.AddRect(Rect(x - s, y - s, s * 2, s * 2));
+                        break;
+                    case WallScene.Bubbles:
+                        var bx = Cw * (0.05 + 0.9 * Hash(i * i + 17 * i, 11) / 4294967296.0);
+                        var by = Ch * (1 - Frac(bp * 0.035 + Hash(i * 31 + i * i * 7, 12) / 4294967296.0));
+                        var br = 4 + Hash(i, 13) % 18 + bass * 8;
+                        path.AddOval(Rect(bx - br, by - br, br * 2, br * 2));
+                        break;
+                    case WallScene.Lattice:
+                        var lx = Cw * i / (count - 1.0);
+                        path.MoveTo(Pt(lx, 0)); path.LineTo(Pt(Cw - lx + Math.Sin(bp * 0.2) * size * 0.1, Ch));
+                        break;
+                    case WallScene.Lightning:
+                        var px = Cw * (i + 0.5) / 36;
+                        path.MoveTo(Pt(px, 0));
+                        for (var j = 1; j <= 6; j++)
+                            path.LineTo(Pt(px + Math.Sin(bp * 1.3 + i * 7 + j * 2) * size * 0.06, Ch * j / 6));
+                        break;
+                    case WallScene.Prism:
+                        var offset = Frac(bp * 0.03 + i / 36.0) * Cw;
+                        path.MoveTo(Pt(offset, 0)); path.LineTo(Pt(offset + size * (0.2 + bass * 0.1), Ch));
+                        break;
+                }
+            }
+            StrokePath(path);
+        }
+    }
+
+    void Kaleidoscope(Vector3[] cols, double bp, float bass)
+    {
+        var radius = Math.Min(Cw, Ch) * (0.57 + bass * 0.04);
+        for (var layer = 0; layer < 3; layer++)
+        {
+            Flat(Dim(cols[layer % cols.Length], 0.65f + bass * 0.35f), 2 + layer);
+            using var path = new SKPath();
+            for (var i = 0; i < 12; i++)
+            {
+                var a = i * Math.PI / 6 + bp * 0.08 * (layer % 2 == 0 ? 1 : -1);
+                var r = radius * (0.35 + layer * 0.23) * (i % 2 == 0 ? 1 : 0.48);
+                var point = Pt(Cw / 2 + Math.Cos(a) * r, Ch / 2 + Math.Sin(a) * r);
+                if (i == 0) path.MoveTo(point); else path.LineTo(point);
+            }
+            path.Close();
+            for (var i = 0; i < 6; i++)
+            {
+                var a = i * Math.PI / 3 + bp * 0.08 * (layer % 2 == 0 ? 1 : -1);
+                var r = radius * (0.35 + layer * 0.23);
+                path.MoveTo(Pt(Cw / 2 + Math.Cos(a) * r, Ch / 2 + Math.Sin(a) * r));
+                path.LineTo(Pt(Cw / 2 + Math.Cos(a + Math.PI / 6) * r * 0.28,
+                               Ch / 2 + Math.Sin(a + Math.PI / 6) * r * 0.28));
+            }
+            StrokePath(path);
+        }
+    }
+
+    void Particles(Vector3[] cols, double bp, float bass)
+    {
+        for (var c = 0; c < Math.Min(3, cols.Length); c++)
+        {
+            Flat(Dim(cols[c], 0.55f + bass * 0.45f), 1);
+            using var path = new SKPath();
+            for (var i = c; i < 72; i += 3)
+            {
+                var phase = Frac(bp / 4 + Hash(i * i + 17 * i, 2) / 4294967296.0);
+                var angle = Hash(i * 31 + i * i * 7, 3) / 4294967296.0 * Math.PI * 2;
+                var dist = phase * (0.25 + bass * 0.18);
+                var x = Cw * (0.5 + Math.Cos(angle) * dist);
+                var y = Ch * (0.5 + Math.Sin(angle) * dist);
+                var size = 2 + 5 * (1 - phase);
+                path.AddOval(Rect(x - size, y - size, size * 2, size * 2));
+            }
+            FillPath(path);
+        }
+    }
+
+    void Rain(Vector3[] cols, double bp, float bass)
+    {
+        for (var c = 0; c < Math.Min(3, cols.Length); c++)
+        {
+            Flat(Dim(cols[c], 0.5f + bass * 0.4f), 2);
+            using var path = new SKPath();
+            for (var i = c; i < 48; i += 3)
+            {
+                var x = (i + 0.5) * Cw / 48;
+                var y = Frac(bp * (0.025 + (Hash(i, 4) % 20) / 1000.0) + Hash(i, 5) / 4294967296.0) * (Ch + 80) - 40;
+                path.MoveTo(Pt(x, y));
+                path.LineTo(Pt(x, y - 15 - bass * 40));
+            }
+            StrokePath(path);
+        }
+    }
+
+    void Rings(Vector3[] cols, double bp, float bass)
+    {
+        var size = Math.Min(Cw, Ch);
+        for (var i = 0; i < 6; i++)
+        {
+            var phase = Frac(bp / 8 + i / 6.0);
+            var r = size * (0.05 + phase * 0.6);
+            Flat(Dim(cols[i % cols.Length], (float)(0.25 + (1 - phase) * (0.45 + bass * 0.3))), 2 + bass * 3);
+            StrokeEllipse(Rect(Cw / 2 - r, Ch / 2 - r, 2 * r, 2 * r));
+        }
+    }
+
+    void Waves(Vector3[] cols, double bp, float bass)
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            Flat(Dim(cols[i % cols.Length], 0.4f + bass * 0.35f), 2);
+            using var path = new SKPath();
+            for (var j = 0; j <= 64; j++)
+            {
+                var x = Cw * j / 64;
+                var y = Ch * (0.25 + i * 0.125) + Math.Sin(j * 0.18 + bp * 0.2 + i) * Ch * (0.025 + bass * 0.06);
+                if (j == 0) path.MoveTo(Pt(x, y)); else path.LineTo(Pt(x, y));
+            }
+            StrokePath(path);
+        }
+    }
+
+    void Orbits(Vector3[] cols, double bp, float bass)
+    {
+        var r = Math.Min(Cw, Ch) * 0.46;
+        for (var i = 0; i < 4; i++)
+        {
+            Flat(Dim(cols[i % cols.Length], 0.45f + bass * 0.35f), 2);
+            var angle = i * Math.PI / 4 + bp * 0.04;
+            using var path = new SKPath();
+            for (var j = 0; j <= 48; j++)
+            {
+                var a = j * Math.PI * 2 / 48;
+                var x = Math.Cos(a) * r;
+                var y = Math.Sin(a) * r * 0.35;
+                var point = Pt(Cw / 2 + x * Math.Cos(angle) - y * Math.Sin(angle),
+                               Ch / 2 + x * Math.Sin(angle) + y * Math.Cos(angle));
+                if (j == 0) path.MoveTo(point); else path.LineTo(point);
+            }
+            StrokePath(path);
+            var dot = bp * 0.6 + i * Math.PI / 2;
+            var dx = Math.Cos(dot) * r;
+            var dy = Math.Sin(dot) * r * 0.35;
+            var px = Cw / 2 + dx * Math.Cos(angle) - dy * Math.Sin(angle);
+            var py = Ch / 2 + dx * Math.Sin(angle) + dy * Math.Cos(angle);
+            FillEllipse(Rect(px - 4, py - 4, 8, 8));
+        }
     }
 
     /// A stick figure: hip at (x, y), size s. Angles: 0 = hanging down, positive = towards +x.

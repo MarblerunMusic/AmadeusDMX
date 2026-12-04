@@ -166,7 +166,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Amadeus DMX sends DMX to your lights over Art-Net and listens to VirtualDJ on this Mac.</string>
+  <string>Amadeus DMX sends DMX to your lights and can receive VirtualDJ LED wall controls on the local network.</string>
+  <key>NSBonjourServices</key><array><string>_os2l._tcp</string><string>_amadeuslink._tcp</string></array>
 ${ENGINE_ROOT}
 ${UPDATES}
 </dict>

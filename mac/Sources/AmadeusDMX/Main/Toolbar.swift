@@ -167,6 +167,10 @@ struct EngineButton: View {
                     Button("Start Live Show (\(dj.app)\(dj.verified.hasPrefix("not yet") ? ", untested" : ""))",
                            systemImage: "dot.radiowaves.left.and.right") { model.startLive(source: dj.name) }
                 }
+                Button("Start LED Wall Only", systemImage: "tv") {
+                    model.setMode(.ledwall)
+                    model.startLive()
+                }
                 Button("Start with a DJ Laptop…", systemImage: "laptopcomputer.and.arrow.down") { showDJ = true }
                 Button("Play a Track…", systemImage: "music.note") { PlayPanel.choose(model) }
                 Button("Play a Track as Timecode Show…", systemImage: "metronome") { PlayPanel.choose(model, as: .timecode) }

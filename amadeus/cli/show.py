@@ -38,6 +38,7 @@ def add_commands(sub) -> dict:
         if name == "play":
             add_set_args(p)
             add_dmx_arg(p)
+            p.add_argument("--wall-only", action="store_true", help="LED wall only: no DMX or instrument separation")
             p.add_argument("--mute", action="store_true", help="don't play audio (clock runs silently)")
             p.add_argument("--start", type=float, default=0.0, help="start position in seconds")
             p.add_argument("--port", type=int, default=8080)
@@ -50,6 +51,7 @@ def add_commands(sub) -> dict:
         help="rules | openai | ollama:<model> (default: the rig's setting, switchable in /setup.html)",
     )
     add_dmx_arg(p)
+    p.add_argument("--wall-only", action="store_true", help="LED wall only: no DMX or instrument separation")
     add_set_args(p)
     p.add_argument(
         "--remote",
@@ -220,8 +222,14 @@ def direct_or_play(args):
                 args.director = "rules"
     director = pick_director(args.director, args.wav, args.redo, args.tempo)
     rig = load_rig(args.show) if args.cmd == "play" else None
-    separate_now(args.wav)
-    if director == "timecode" and args.cmd == "play":  # the show is written (and saved) before it plays
+    wall_only = args.cmd == "play" and args.wall_only
+    if wall_only and args.artnet:
+        raise SystemExit("--wall-only cannot be combined with --artnet")
+    if wall_only:
+        rig = {**rig, "screen": rig.get("screen") or True}
+    else:
+        separate_now(args.wav)
+    if director == "timecode" and args.cmd == "play" and not wall_only:  # write the lighting cues before playing
         from amadeus.timecode import build
 
         build.run(args.wav, args.show, tempo=args.tempo, quiet=True)
@@ -244,6 +252,7 @@ def direct_or_play(args):
                 start=args.start,
                 http_port=args.port,
                 ws_port=args.ws_port,
+                wall_only=wall_only,
             )
         )
     except KeyboardInterrupt:
@@ -254,6 +263,8 @@ def live(args):
     from amadeus.rig.loader import load_rig
     from amadeus.show.live import run
 
+    if args.wall_only and args.artnet:
+        raise SystemExit("--wall-only cannot be combined with --artnet")
     try:
         asyncio.run(
             run(
@@ -269,6 +280,7 @@ def live(args):
                 source=args.source,
                 source_opts=parse_opts(args.opt),
                 ws_port=args.ws_port,
+                wall_only=args.wall_only,
             )
         )
     except KeyboardInterrupt:

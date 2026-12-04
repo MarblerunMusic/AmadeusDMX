@@ -4,9 +4,11 @@ import SwiftUI
 
 struct StageControls: View {
     @ObservedObject var stage: StageController
+    @ObservedObject var os2l: Os2lController
     @Environment(AppModel.self) private var model
     @State private var showLook = false
     @State private var showWall = false
+    @State private var showOs2lSettings = false
     @Environment(\.openWindow) private var openWindow
 
     private var hasWall: Bool { model.stageInput()?.screen ?? false }
@@ -29,11 +31,22 @@ struct StageControls: View {
                         }
                         .pickerStyle(.radioGroup)
                         .disabled(!hasWall)
+                        Toggle("Return to director at next phrase", isOn: $stage.wallAutoReturn)
+                            .toggleStyle(.checkbox)
+                        Toggle("Enable VirtualDJ OS2L control", isOn: $os2l.enabled)
+                            .toggleStyle(.checkbox)
+                            .help("Anyone on the local network can trigger LED wall scenes while enabled.")
+                        Text(os2l.status).font(.caption).foregroundStyle(.secondary)
+                        Button("OS2L connection settings…") {
+                            showWall = false
+                            DispatchQueue.main.async { showOs2lSettings = true }
+                        }
                         Divider()
                         Button("LED Wall Output…", systemImage: "rectangle.on.rectangle") {
                             showWall = false
                             DispatchQueue.main.async { openWindow(id: "walloutput") }   // once the popover has gone
                         }
+                        .sheet(isPresented: $showOs2lSettings) { Os2lSettingsView(os2l: os2l) }
                     }
                     .padding()
                 }

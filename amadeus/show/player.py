@@ -28,12 +28,19 @@ async def play(
     start: float = 0.0,
     http_port: int = 8080,
     ws_port: int = 8765,
+    wall_only: bool = False,
 ):
     """`artnet_ip`: None = visualiser only, "rig" = the set's output, an IP = that network node."""
     from websockets.asyncio.server import serve
 
+    if wall_only and artnet_ip:
+        raise ValueError("LED wall mode cannot be combined with DMX output")
+    if wall_only:
+        from amadeus.show.tracks import WallEngine, wall_rig
+
+        rig = wall_rig(rig)
     sender = open_output(rig, None if artnet_ip == "rig" else artnet_ip) if artnet_ip else None
-    engine = Engine(a, plan, rig, real_output=drives_real_lights(sender, rig))
+    engine = WallEngine(a, plan) if wall_only else Engine(a, plan, rig, real_output=drives_real_lights(sender, rig))
     universes = sorted({f["universe"] for f in rig["fixtures"]})
     period = 1.0 / rig["artnet"]["fps"]
     lead = light_lead(rig)

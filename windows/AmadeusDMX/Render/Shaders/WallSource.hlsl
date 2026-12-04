@@ -82,7 +82,8 @@ float4 wall_compose(FSOut i) : SV_Target
     // the overlay layer: on the beat the picture lifts through the mask (and a breath of colour with it); when the
     // lights strobe the mask flashes with them, near white with a touch of the palette, or as the picture's negative
     float m = layer_mask(i.uv, layer.x, aspect, layer.z, layer.w);
-    c = c * (1.0 + 0.6 * layer.y * m) + pal[1].rgb * (0.1 * layer.y * m);
+    float liftMask = lerp(0.3, 1.0, m);
+    c = c * (1.0 + 0.9 * layer.y * liftMask) + pal[1].rgb * (0.28 * layer.y * liftMask);
     float3 white = lerp(pal[0].rgb, float3(1.0, 1.0, 1.0), 0.8);
     float3 lit = layer.x > 6.5 ? white * (1.0 - saturate(c)) : white;
     c = lerp(c, lit, saturate(bands.w) * m);

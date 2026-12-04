@@ -105,7 +105,7 @@ public readonly record struct ShowState(ShowStateKind Kind, string Reason = "")
 }
 
 /// What a show does with the computer: draw the stage, drive the lights, or both.
-public enum ShowMode { Visualise, Perform, Both }
+public enum ShowMode { Visualise, Perform, Both, LedWall }
 
 public static class ShowModes
 {
@@ -115,13 +115,15 @@ public static class ShowModes
 
     public static ShowMode? Parse(string? raw) => raw switch
     {
-        "visualise" => ShowMode.Visualise, "perform" => ShowMode.Perform, "both" => ShowMode.Both, _ => null,
+        "visualise" => ShowMode.Visualise, "perform" => ShowMode.Perform, "both" => ShowMode.Both,
+        "ledwall" => ShowMode.LedWall, _ => null,
     };
 
     public static string Title(this ShowMode m) => m switch
     {
         ShowMode.Visualise => L("Visualise Only"),
         ShowMode.Perform => L("Perform Only"),
+        ShowMode.LedWall => L("LED Wall Only"),
         _ => L("Perform + Visualise"),
     };
 
@@ -129,6 +131,7 @@ public static class ShowModes
     {
         ShowMode.Visualise => "cube.transparent",
         ShowMode.Perform => "light.beacon.max",
+        ShowMode.LedWall => "tv",
         _ => "square.stack.3d.up",
     };
 
@@ -136,9 +139,10 @@ public static class ShowModes
     {
         ShowMode.Visualise => L("The 3D stage only: nothing goes to the lights."),
         ShowMode.Perform => L("The lights only: no 3D stage, the computer's power goes to the show."),
+        ShowMode.LedWall => L("The LED wall only: no lights, 3D stage or instrument separation."),
         _ => L("The lights, and the 3D stage alongside."),
     };
 
-    public static bool SendsDMX(this ShowMode m) => m != ShowMode.Visualise;
-    public static bool Renders3D(this ShowMode m) => m != ShowMode.Perform;
+    public static bool SendsDMX(this ShowMode m) => m is ShowMode.Perform or ShowMode.Both;
+    public static bool Renders3D(this ShowMode m) => m is ShowMode.Visualise or ShowMode.Both;
 }
