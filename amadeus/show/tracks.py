@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from amadeus import aikey
+from amadeus.director.cinematic import NAME as CINEMATIC
 from amadeus.director.style import SetGenre
 from amadeus.director.timecode import NAME as SHOW_PIECE
 from amadeus.engine import Engine
@@ -74,7 +75,7 @@ class TrackShows:
         """Is this analysis' plan lit in the named show as it is now (or in no named show, when none is on)?"""
         from amadeus.director.style import NAMED
 
-        if self.lightshow or getattr(a, "genre", "") == "cinematic":  # a program of its own: no style at all
+        if self.lightshow or _programmed(a):  # a program of its own: no style at all
             return True
         style = getattr(a, "style", "")
         return style == self.named if self.named else style not in NAMED
@@ -132,6 +133,34 @@ class TrackShows:
                 self.pool.submit(self._build, file, False)
         return show
 
+    def retrain(self, file: str) -> bool:
+        """The song was trained on the pads or its feel dialled: its show is written again from the same plan, in
+        the background (the old one keeps playing until the new one is ready, then fades over)."""
+        with self.lock:
+            show = self.shows.get(file)
+            if show is None or file in self.pending:  # (a build on its way reads the training itself)
+                return False
+            self.pending.add(file)
+        self.pool.submit(self._retrain, file)
+        return True
+
+    def _retrain(self, file: str):
+        try:
+            with self.lock:
+                show = self.shows.get(file)
+            if show is None:
+                return
+            engine = self._engine(file, show[0], show[1], show[3])
+            with self.lock:
+                if self.shows.get(file) is show:
+                    self.shows[file] = (show[0], show[1], engine, show[3])
+            print(f"  ✓ {Path(file).name}: written again (pads, feel)", flush=True)
+        except BaseException as e:  # noqa: BLE001 - a bad track must never stop the show
+            print(f"  ⚠ could not write {Path(file).name} again: {e}")
+        finally:
+            with self.lock:
+                self.pending.discard(file)
+
     def _ask_again(self, file: str) -> bool:
         since = self.stood_in.get(file)
         return since is not None and time.monotonic() - since >= aikey.RETRY_S and aikey.may_ask()
@@ -165,11 +194,11 @@ class TrackShows:
                 quick = SHOW_PIECE if self.lightshow else "rules"  # (the timecode show needs no model: at once)
                 a, plan = get_plan(Path(file), quick, False, rig=self.rig, style_genre=style)  # immediately usable
                 self._step(file, analysis="done")
-                self._install(file, a, plan, quick)
+                self._install(file, a, plan, _label(a, quick))
                 if self._separate(file):  # the lights run meanwhile; then the show gets the synth notes
                     quick = SHOW_PIECE if self.lightshow else "rules"
                     a, plan = get_plan(Path(file), quick, False, rig=self.rig, style_genre=style)
-                    self._install(file, a, plan, quick)
+                    self._install(file, a, plan, _label(a, quick))
             done = quick if first else None
             with self.lock:
                 showing = self.shows.get(file)
@@ -180,12 +209,12 @@ class TrackShows:
                 # take minutes, or fail), then on to the model's
                 a, plan = get_plan(Path(file), "rules", False, rig=self.rig, style_genre=self._style_genre(file))
                 if not self.lightshow:
-                    self._install(file, a, plan, "rules")
+                    self._install(file, a, plan, _label(a, "rules"))
                     done = "rules"
             # (re)build until the plan of the CURRENT model, in the current named show, is installed
             while self.wanted() != done or (a is not None and not self._in_style(a)):
                 director = self.wanted()
-                if director not in ("rules", SHOW_PIECE):
+                if director not in ("rules", SHOW_PIECE) and not _programmed(a):
                     self._step(file, ai="running", ai_done=0, ai_total=0, ai_model=director)
                 try:
                     a, plan = get_plan(
@@ -200,7 +229,14 @@ class TrackShows:
                 except Cancelled:
                     print(f"  ✗ {Path(file).name}: stopped {director} (decision model or named show switched)")
                     continue
-                if director == self.wanted():
+                if director == self.wanted() and _programmed(a) and director != SHOW_PIECE:
+                    # a cinematic track is lit by its own program, whichever model is chosen: the model is never
+                    # asked, so it didn't fail either
+                    self._install(file, a, plan, _label(a, director))
+                    self.stood_in.pop(file, None)
+                    if director != "rules":
+                        self._step(file, ai="n/a")
+                elif director == self.wanted():
                     model = director == "openai" or director.startswith("ollama")
                     refused = model and aikey.stood_in(plan, director)
                     self._install(file, a, plan, "rules" if refused else director)
@@ -259,17 +295,20 @@ class TrackShows:
         self._step(file, stems="done", stems_s=round(time.monotonic() - t0))
         return True
 
+    def _level(self) -> int | None:
+        return self.shape[4] if len(self.shape) > 4 else None
+
     def _engine(self, file: str, a, played, director: str):
         """The track's engine. A timecode show is written then (or loaded, when one written for this is saved):
         the deck's status says which step it is at, and whether it was written now or played from the store."""
         if director != SHOW_PIECE:
-            return Engine(a, played, self.rig, real_output=self.real_output, fog_carry=True)
+            return Engine(a, played, self.rig, real_output=self.real_output, fog_carry=True, level=self._level())
         from amadeus.engine import timecode as tc
 
         self._step(file, timecode="running", timecode_step=0, timecode_steps=tc.STEPS, timecode_text="")
         tc.progress.report = lambda k, text: self._step(file, timecode_step=k, timecode_text=text)
         try:
-            engine = Engine(a, played, self.rig, real_output=self.real_output, fog_carry=True)
+            engine = Engine(a, played, self.rig, real_output=self.real_output, fog_carry=True, level=self._level())
         except BaseException:
             self._step(file, timecode="failed")
             raise
@@ -292,3 +331,13 @@ class TrackShows:
         how = "" if level[:2] == (2, 1) else f", heads {MOVES[level[0]]}, looks held {level[1]}"
         how += f", intensity level {level[4]}" if len(level) > 4 and level[4] != 2 else ""
         print(f"  ✓ {Path(file).name}: {len(plan)} phrases, {a.bpm:.1f} BPM ({director}{how})")
+
+
+def _programmed(a) -> bool:
+    """A cinematic track: planned by its own program (pipeline.get_plan), never by the rules or a model."""
+    return getattr(a, "genre", "") == CINEMATIC
+
+
+def _label(a, director: str) -> str:
+    """Which plan the lights use, as the apps name it: a cinematic track's is its program's, not the rules'."""
+    return CINEMATIC if _programmed(a) and director != SHOW_PIECE else director
