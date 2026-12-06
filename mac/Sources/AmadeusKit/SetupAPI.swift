@@ -12,6 +12,12 @@ public struct CatalogEntry: Decodable, Sendable, Identifiable, Hashable {
     public var modes: [String: Int]?
     public var id: String { key }
     public var isLocal: Bool { source == "local" || !key.contains(":") }
+
+    public init(key: String, manufacturer: String, model: String, source: String? = "local", type: String? = nil,
+                look: String? = nil, modes: [String: Int]? = nil) {
+        self.key = key; self.manufacturer = manufacturer; self.model = model; self.source = source
+        self.type = type; self.look = look; self.modes = modes
+    }
 }
 
 public struct CatalogDetails: Decodable, Sendable {
@@ -647,6 +653,26 @@ public struct FixtureMapping: Decodable, Sendable {
         public var name: String
         public var ranges: [Range]
         public var id: Int { n }
+
+        /// A laser in an effect light (its name or what it is says so, or the show plays it as one): a setting
+        /// that needs the user's attention (amadeus/engine/party_lasers.py).
+        public var isLaser: Bool {
+            role == "party_laser" || attr.contains("laser") || name.range(of: "laser", options: .caseInsensitive) != nil
+        }
+        /// What the mapper says about it: nil for a channel that isn't a laser; `warn` when it lights.
+        public var laserNote: (text: String, warn: Bool)? {
+            guard isLaser else { return nil }
+            if role == "party_laser" {
+                return ("The show lights this laser in drops and the heaviest moments. A party laser has no scan safety: aim the fixture above the audience’s heads, never into eyes.", true)
+            }
+            if role == "hold" && value > 0 {
+                return ("This laser is on for the whole show, whatever the music. Hold it at 0, or choose Laser so the show lights it in the big moments only.", true)
+            }
+            if role == "hold" {
+                return ("Laser: off. Choose Laser to let the show light it in drops and the heaviest moments.", false)
+            }
+            return nil
+        }
     }
     public var key: String
     public var name: String
