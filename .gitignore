@@ -11,6 +11,7 @@ __pycache__/
 # your own sets and settings (the first run starts from examples/sets)
 config/
 .env
+.vscode/
 
 # builds
 mac/.build/
