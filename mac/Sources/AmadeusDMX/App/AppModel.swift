@@ -122,6 +122,7 @@ final class AppModel {
     /// A mode change that needs the running show restarted, waiting for the operator's OK.
     var pendingMode: ShowMode?
     @ObservationIgnored private var runningWithDMX = false
+    @ObservationIgnored private var runningWallOnly = false
     @ObservationIgnored private var remoteCode: String?
     var showInspector = true
 
@@ -408,12 +409,14 @@ final class AppModel {
         if let source { UserDefaults.standard.set(source, forKey: "djSource") }
         liveSource = dj == nil ? ws.djSource(source ?? UserDefaults.standard.string(forKey: "djSource") ?? "vdj") : nil
         runningWithDMX = sendArtNet
+        runningWallOnly = mode == .ledwall
         var args = ["live", "--set", selectedSet, "--rig", selectedRig, "--health", "30"]
         if let dj, let code { args += ["--remote", "dj:" + dj, "--code", code] }
         else if let source = source ?? UserDefaults.standard.string(forKey: "djSource"), source != "vdj" {
             args += ["--source", source]   // another DJ software on this Mac (the last one chosen in the Start menu)
         }
         if sendArtNet { args.insert("--artnet", at: 1) }
+        if runningWallOnly { args.append("--wall-only"); wallOutput.settings.on = true }
         engine.start(ws, args, environment: engineEnvironment, readyWhen: "Live mode", keepAwake: true)
     }
 
@@ -427,9 +430,11 @@ final class AppModel {
         if let program { playingAs = program }
         timecodeLine = nil
         runningWithDMX = sendArtNet
+        runningWallOnly = mode == .ledwall
         var args = ["play", file.path, "--set", selectedSet, "--rig", selectedRig]
         if let director = playingAs.director { args += ["--director", director] }
         if sendArtNet { args.append("--artnet") }
+        if runningWallOnly { args.append("--wall-only"); wallOutput.settings.on = true }
         if start > 0 { args += ["--start", String(Int(start))] }
         if UserDefaults.standard.bool(forKey: "muted") { args.append("--mute") }   // -muted YES (testing)
         engine.start(ws, args, environment: engineEnvironment, readyWhen: "Visualiser", keepAwake: true)
@@ -457,7 +462,7 @@ final class AppModel {
 
     /// Switch the mode. Turning the lights on or off needs a new engine: a running show asks first.
     func setMode(_ m: ShowMode) {
-        if engineRunning && m.sendsDMX != runningWithDMX {
+        if engineRunning && (m.sendsDMX != runningWithDMX || (m == .ledwall) != runningWallOnly) {
             pendingMode = m
         } else {
             mode = m

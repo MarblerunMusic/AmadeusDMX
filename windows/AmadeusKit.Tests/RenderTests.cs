@@ -527,6 +527,180 @@ public class RenderTests
     }
 
     [Fact]
+    public void PsychedelicWallRespondsToMusicWithoutFixtures()
+    {
+        var inp = SceneSamples.Club();
+        using var wall = new WallRenderer { Force = WallScene.Psychedelic };
+        var frame = new Frame { T = 1, Phrase = 0, Bp = 2, Fx = [], Bands = [0.8f, 0.8f] };
+        WallState state = default;
+        for (var i = 0; i < 30; i++) state = wall.Update(frame, inp.Hello!, 0.05f);
+        Assert.True(state.Psychedelic);
+        Assert.True(state.Level > 0.5f);
+    }
+
+    [Fact]
+    public void BeatOverlayRisesAndDecaysSmoothlyAndRespectsOff()
+    {
+        Assert.Equal(0, WallRenderer.BeatLift(0));
+        Assert.InRange(WallRenderer.BeatLift(0.06f), 0.49f, 0.51f);
+        Assert.Equal(1, WallRenderer.BeatLift(0.12f), 3);
+        Assert.InRange(WallRenderer.BeatLift(0.5f), 0.4f, 0.5f);
+        Assert.InRange(WallRenderer.BeatLift(0.98f), 0, 0.01f);
+        Assert.Equal(0, WallRenderer.BeatLift(1));
+        var hello = new Hello { Bpm = 120, Plan = [new Decision { Section = "drop", Screen = "figure" }] };
+        using var wall = new WallRenderer { Force = WallScene.Spokes };
+        var frame = new Frame { Phrase = 0, Bp = 10.12 };
+        WallState state = default;
+        for (var i = 0; i < 20; i++) state = wall.Update(frame, hello, 0.1f);
+        Assert.True(state.Layer.Y > 0.9f);
+        wall.Force = WallScene.Off;
+        state = wall.Update(frame, hello, 0.1f);
+        Assert.Equal(0, state.Layer.Y);
+    }
+
+    [Fact]
+    public void WallOverrideWaitsForANewPhraseOrTrack()
+    {
+        var handback = new WallPhraseOverride();
+        handback.Select(("track", 3));
+        Assert.False(handback.Changed(("track", 3)));
+        Assert.False(handback.Changed(null));
+        Assert.True(handback.Changed(("track", 4)));
+        handback.Select(("track", 4));
+        Assert.True(handback.Changed(("next track", 0)));
+        handback.Select(null);
+        Assert.False(handback.Changed(("track", 0)));
+        Assert.True(handback.Changed(("track", 1)));
+    }
+
+    [Fact]
+    public void NewWallScenesDrawAndMoveAtDifferentWallShapes()
+    {
+        var inp = SceneSamples.Club();
+        foreach (var aspect in new[] { 16.0 / 9, 4.0, 0.5 })
+        foreach (var scene in new[] { WallScene.Kaleidoscope, WallScene.Particles, WallScene.Rain,
+                                      WallScene.Rings, WallScene.Waves, WallScene.Orbits, WallScene.Spiral,
+                                      WallScene.Spokes, WallScene.Diamonds, WallScene.Checker, WallScene.Bubbles,
+                                      WallScene.Lattice, WallScene.Lightning, WallScene.Prism })
+        {
+            using var wall = new WallRenderer(aspect: aspect) { Force = scene };
+            for (var i = 0; i < 20; i++) wall.Update(SceneSamples.Frame(inp, 30 + i * 0.05), inp.Hello!, 0.05f);
+            var before = wall.Pixels.ToArray();
+            for (var i = 0; i < 20; i++) wall.Update(SceneSamples.Frame(inp, 31 + i * 0.05), inp.Hello!, 0.05f);
+            var after = wall.Pixels.ToArray();
+            Assert.True(after.Where((value, i) => i % 4 != 3 && value > 20).Count() > 200, $"{scene} at {aspect}");
+            Assert.False(before.SequenceEqual(after), $"{scene} did not animate at {aspect}");
+            if (aspect == 16.0 / 9 && scene is WallScene.Spiral or WallScene.Diamonds or WallScene.Lattice or WallScene.Orbits or WallScene.Kaleidoscope)
+            {
+                var lit = 0;
+                var minX = wall.PixelWidth;
+                var maxX = -1;
+                for (var y = 0; y < wall.PixelHeight; y++)
+                for (var x = 0; x < wall.PixelWidth; x++)
+                {
+                    var i = y * wall.RowBytes + x * 4;
+                    if (after[i] * 19 + after[i + 1] * 183 + after[i + 2] * 54 <= 20 * 256) continue;
+                    lit++;
+                    minX = Math.Min(minX, x);
+                    maxX = Math.Max(maxX, x);
+                }
+                if (scene is WallScene.Spiral or WallScene.Diamonds or WallScene.Lattice)
+                    Assert.InRange(lit, 200, 50000);
+                else
+                    Assert.True(maxX - minX + 1 >= 280, $"{scene} is too small");
+            }
+            if (aspect == 16.0 / 9 && Environment.GetEnvironmentVariable("AMADEUS_WALL_PNGS") is { Length: > 0 } dir)
+                File.WriteAllBytes(Path.Combine(dir, $"wall-{scene.RawValue()}.png"), wall.Png());
+        }
+    }
+
+    [Theory]
+    [InlineData("hardstyle", "figure")]
+    [InlineData("house", "equalizer")]
+    [InlineData("pop", "ambient")]
+    [InlineData("house", "psychedelic")]
+    public void EnergeticShowsCanReachEverySceneWithoutRepeating(string style, string mode)
+    {
+        var hello = new Hello
+        {
+            Track = "song.mp3", Bpm = 120, Screen = true, Style = style,
+            Plan = [new Decision { Section = "groove", Intensity = 2, Screen = mode }],
+        };
+        using var wall = new WallRenderer(scale: 0.1f);
+        var seen = new List<WallScene>();
+        var eligible = WallScenes.AllCases.Where(s => s is not (WallScene.Auto or WallScene.Off)).ToArray();
+        for (var slot = 0; slot < eligible.Length; slot++)
+        {
+            var frame = new Frame { T = slot * 8 + 0.1, Phrase = 0, Bands = [0.5f, 0.5f] };
+            WallState state = default;
+            for (var i = 0; i < 4; i++) state = wall.Update(frame, hello, 0.2f);
+            seen.Add(state.Scene);
+            Assert.Equal(state.Scene, wall.Update(frame, hello, 0.2f).Scene);
+        }
+        Assert.Equal(eligible.Length, seen.Distinct().Count());
+        Assert.All(eligible, scene => Assert.Contains(scene, seen));
+    }
+
+    [Fact]
+    public void QuietAmbientKeepsCalmScenesAndTakeoverPreservesVariety()
+    {
+        var hello = new Hello
+        {
+            Track = "song.mp3", Bpm = 120,
+            Plan = [new Decision { Section = "breakdown", Intensity = 0, Screen = "ambient" }],
+        };
+        using var first = new WallRenderer(scale: 0.1f);
+        using var replacement = new WallRenderer(scale: 0.1f);
+        var frame = new Frame { T = 0.1, Phrase = 0, Bands = [0.1f, 0.1f] };
+        WallState state = default;
+        for (var i = 0; i < 4; i++) state = first.Update(frame, hello, 0.2f);
+        var loudFrame = new Frame { T = 0.2, Phrase = 0, Bands = [1, 1] };
+        Assert.Equal(state.Scene, first.Update(loudFrame, hello, 0.2f).Scene);
+        replacement.TakeOver(first);
+        Assert.Equal(state.Scene, replacement.Update(frame, hello, 0.2f).Scene);
+        var seen = new HashSet<WallScene> { state.Scene };
+        for (var slot = 1; slot < 6; slot++)
+        {
+            frame = new Frame { T = slot * 8 + 0.1, Phrase = 0, Bands = [0.1f, 0.1f] };
+            for (var i = 0; i < 4; i++) state = replacement.Update(frame, hello, 0.2f);
+            seen.Add(state.Scene);
+        }
+        Assert.Equal(6, seen.Count);
+        Assert.DoesNotContain(WallScene.Psychedelic, seen);
+    }
+
+    [Fact]
+    public void AutomaticWallRotatesDuringLongPhrasesAndHonoursOff()
+    {
+        var hello = new Hello
+        {
+            Bpm = 120, Screen = true,
+            Plan = [
+                new Decision { Start = 0, End = 80, Section = "groove", Screen = "figure" },
+                new Decision { Start = 80, End = 100, Section = "outro", Screen = "off" },
+            ],
+        };
+        using var wall = new WallRenderer();
+        var seen = new List<WallScene>();
+        for (var slot = 0; slot < 8; slot++)
+        {
+            var frame = new Frame { T = slot * 8 + 0.1, Phrase = 0, Bands = [0.6f, 0.7f] };
+            WallState state = default;
+            for (var i = 0; i < 10; i++) state = wall.Update(frame, hello, 0.1f);
+            seen.Add(state.Scene);
+        }
+        Assert.Equal(8, seen.Distinct().Count());
+        var off = new Frame { T = 81, Phrase = 1, Bands = [0.6f, 0.7f] };
+        WallState stopped = default;
+        for (var i = 0; i < 10; i++) stopped = wall.Update(off, hello, 0.1f);
+        Assert.Equal(WallScene.Off, stopped.Scene);
+        Assert.True(stopped.Level < 0.01f);
+        wall.Force = WallScene.Rain;
+        for (var i = 0; i < 10; i++) stopped = wall.Update(off, hello, 0.1f);
+        Assert.Equal(WallScene.Rain, stopped.Scene);
+    }
+
+    [Fact]
     public void TheWallIsDrawnOnceForTheAppAndOnlyForAShowWithAWall()
     {
         var inp = SceneSamples.Club();

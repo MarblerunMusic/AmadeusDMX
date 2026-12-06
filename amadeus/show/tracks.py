@@ -12,6 +12,7 @@ from amadeus.director.cinematic import NAME as CINEMATIC
 from amadeus.director.style import SetGenre
 from amadeus.director.timecode import NAME as SHOW_PIECE
 from amadeus.engine import Engine
+from amadeus.engine.timing import TimingMixin
 
 MOVES = ("calm", "moderate", "as directed")
 RETRY_S = 30.0  # a track that couldn't be prepared is tried again this much later (not for every packet)
@@ -20,9 +21,10 @@ RETRY_S = 30.0  # a track that couldn't be prepared is tried again this much lat
 class TrackShows:
     """Analysis + plan + engine per track, built in the background the first time a track appears."""
 
-    def __init__(self, rig: dict, director: str, cache: Path, real_output: bool = False):
+    def __init__(self, rig: dict, director: str, cache: Path, real_output: bool = False, wall_only: bool = False):
         self.rig, self.director, self.cache = rig, director, cache
         self.real_output = real_output
+        self.wall_only = wall_only
         self.shows: dict[str, tuple] = {}  # file → (analysis, plan, engine, director used)
         self.pending: set[str] = set()
         self.failed: dict[str, float] = {}  # file → when preparing it last failed
@@ -195,7 +197,9 @@ class TrackShows:
                 a, plan = get_plan(Path(file), quick, False, rig=self.rig, style_genre=style)  # immediately usable
                 self._step(file, analysis="done")
                 self._install(file, a, plan, _label(a, quick))
-                if self._separate(file):  # the lights run meanwhile; then the show gets the synth notes
+                if self.wall_only:
+                    self._step(file, stems="n/a")
+                elif self._separate(file):  # the lights run meanwhile; then the show gets the synth notes
                     quick = SHOW_PIECE if self.lightshow else "rules"
                     a, plan = get_plan(Path(file), quick, False, rig=self.rig, style_genre=style)
                     self._install(file, a, plan, _label(a, quick))
@@ -301,14 +305,17 @@ class TrackShows:
     def _engine(self, file: str, a, played, director: str):
         """The track's engine. A timecode show is written then (or loaded, when one written for this is saved):
         the deck's status says which step it is at, and whether it was written now or played from the store."""
+        if self.wall_only:
+            return WallEngine(a, played)
+        rig = self.rig
         if director != SHOW_PIECE:
-            return Engine(a, played, self.rig, real_output=self.real_output, fog_carry=True, level=self._level())
+            return Engine(a, played, rig, real_output=self.real_output, fog_carry=True, level=self._level())
         from amadeus.engine import timecode as tc
 
         self._step(file, timecode="running", timecode_step=0, timecode_steps=tc.STEPS, timecode_text="")
         tc.progress.report = lambda k, text: self._step(file, timecode_step=k, timecode_text=text)
         try:
-            engine = Engine(a, played, self.rig, real_output=self.real_output, fog_carry=True, level=self._level())
+            engine = Engine(a, played, rig, real_output=self.real_output, fog_carry=True, level=self._level())
         except BaseException:
             self._step(file, timecode="failed")
             raise
@@ -336,6 +343,24 @@ class TrackShows:
 def _programmed(a) -> bool:
     """A cinematic track: planned by its own program (pipeline.get_plan), never by the rules or a model."""
     return getattr(a, "genre", "") == CINEMATIC
+
+
+def wall_rig(rig: dict) -> dict:
+    """Keep the wall and its geometry, without preparing or rendering any lighting fixtures."""
+    return {**rig, "screen": rig.get("screen") or True, "fixtures": [], "elements": []}
+
+
+class WallEngine(TimingMixin):
+    """Only the timing needed by the wall; lighting looks and timecode cues are never built."""
+
+    def __init__(self, analysis, plan):
+        self.a, self.plan, self.beats = analysis, plan, analysis.beats
+        self.starts = [d.start for d in plan]
+        self.lasers = []
+        self.surprise = None
+
+    def render(self, t: float):
+        return self.decision_at(t)[0], {}
 
 
 def _label(a, director: str) -> str:

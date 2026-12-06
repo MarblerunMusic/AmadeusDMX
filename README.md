@@ -94,6 +94,19 @@ The biggest release yet. Highlights:
 - 📺 **LED Wall Output over HDMI.** Put the LED wall's picture on any display, up to 4K, on Mac and Windows.
   The wall strobes with the lights (through a VJ's overlay layer too) and has new scenes: lines and ridges for
   techno, wolves, claws and spikes for the hard styles.
+  Choose **Start › Start LED Wall Only** to follow the selected DJ software without sending DMX. Configure the
+  display in **LED Wall Output**. This mode skips instrument separation and the 3D stage, but still analyses
+  tracks and uses the selected director. Instrument-specific details require previously cached separation;
+  flashes following the lights are unavailable. The equivalent command is `amadeus live --wall-only`.
+  The wall rotates through music-reactive scenes during a song, including kaleidoscopes, particles, rain, rings,
+  waves, orbits, spirals, spokes, diamonds, checker, bubbles, lattice, lightning and prism.
+  The music's style and the director's scene are preferences; during energetic sections the wall also gives
+  less recently shown scenes from outside those groups a turn. Explicit off decisions remain off.
+  Choose a scene from the wall controls; by default it returns to **Director's Choice** at the next phrase. Uncheck **Return to
+  director at next phrase** to keep the manual scene. In energetic sections the beat overlay rises gently and fades
+  out over the beat. On Windows, the down-arrow button at the right of the toolbar hides the main window in the
+  notification area without stopping the show or wall output; click the tray icon to restore it.
+  VirtualDJ pads can also select scenes using OS2L; see [VirtualDJ LED wall pads](#virtualdj-led-wall-pads).
 - ⚡ **Strobes like an operator.** Lights strobe on their own strobe channel in short stretches, a build-up
   climbs from 1/4 to 1/32, and the base layer keeps the kick going underneath. The flash limit is now yours to
   set (Settings › General, or per set) for venues that need it.
@@ -111,6 +124,91 @@ The biggest release yet. Highlights:
   value that goes out, with its time, fixture and channel.
 
 ---
+
+## VirtualDJ LED wall pads
+
+1. In the Show page's LED wall controls, enable **VirtualDJ OS2L control**. It is off by default; the status
+   shows whether it is waiting, connected or reporting an error. Allow local-network access or the firewall prompt
+   if needed. VirtualDJ and Amadeus must be on the same local network (or the same computer).
+2. In VirtualDJ, open the **DMX** pad page and its Pad Editor. Set a pad's action to, for example,
+   `os2l_button "Amadeus Spiral"`. Use `Amadeus ` followed by any scene name from the LED wall menu.
+   Names are case-insensitive. `os2l_button "Amadeus Off"` turns the wall off;
+   `os2l_button "Amadeus Auto"` immediately returns control to the director.
+3. By default a manually triggered scene returns to the director at the next phrase. Uncheck **Return to director
+   at next phrase** to keep it. Pad releases, OS2L beat and command messages do not change the scene.
+
+OS2L has no authentication: **anyone who can reach the listener can trigger these scenes while it is enabled**.
+Disable it on untrusted networks.
+
+### Using the standalone OS2L splitter
+
+The Windows `OS2LSplitter.exe` provides a tray interface; it does not require Python to be installed. Enter
+the two receivers' listening addresses as `host:port` (one output may be blank), and press **Start / Apply**.
+Automatic source detection is checked by default: the splitter advertises itself for VirtualDJ to find and
+listens on all IPv4 interfaces at port `50555`. Set VirtualDJ's `os2l` to `auto` and clear `os2lDirectIp`.
+The activity log reports receiver connections, sender connections, missed messages and errors. A connected
+sender is not authenticated as VirtualDJ.
+
+For manual source mode, uncheck automatic detection and enter the **splitter computer's local listening
+address** and port, e.g. `127.0.0.1:50555` when VirtualDJ runs on the same computer. Set VirtualDJ's
+`os2lDirectIp` to that address. For separate computers, use the splitter computer's local-network IP;
+`127.0.0.1` always refers to the computer running the program.
+
+Closing the window hides it while forwarding continues. Use **Open** on the tray icon to restore the window,
+or **Exit** to stop forwarding and close the app. Settings are saved in
+`%LOCALAPPDATA%\OS2L Splitter\settings.json`; if forwarding was running when you exited, it starts again on
+the next launch. Press **Stop** before exiting if you do not want that.
+
+To build the executable on Windows with Python 3.12 or newer:
+
+```powershell
+py -3 -m pip install pyinstaller pystray Pillow zeroconf
+py -3 -m PyInstaller --onefile --windowed --name OS2LSplitter --icon windows\AmadeusDMX\Assets\AmadeusDMX.ico --distpath windows\build tools\os2l_splitter_gui.py
+```
+
+The separate command-line [OS2L splitter](tools/os2l_splitter.py) is still available as a single Python file.
+Automatic discovery needs the `zeroconf` package; direct-IP mode uses only the standard library.
+It accepts one VirtualDJ connection, forwards complete OS2L JSON messages to multiple receivers, and forwards
+their feedback back to VirtualDJ. It reconnects disconnected receivers; messages missed while a receiver is
+disconnected are reported in the console, not replayed.
+
+For an example with everything on one computer:
+
+1. In Amadeus, enable **VirtualDJ OS2L control**, open **OS2L connection settings**, and check **Use direct
+   address instead of automatic discovery**. Set the local listening IP to `127.0.0.1` and port to `10001`,
+   then Apply. The status shows when the listener is ready or reports a bind error. Direct mode does not
+   advertise Amadeus through OS2L discovery.
+2. In VirtualDJ, set `os2l` to `auto` and clear `os2lDirectIp` if previously set. The splitter advertises
+   an OS2L service for VirtualDJ to find; it does not scan for VirtualDJ.
+3. Configure the other program's OS2L receiver address and port. Install the discovery dependency once, then
+   run the splitter from this repository with Python 3.12 or newer:
+
+   ```powershell
+   py -3 -m pip install zeroconf
+   py -3 tools\os2l_splitter.py --target 127.0.0.1:10001 --target 127.0.0.1:10002
+   ```
+
+   Replace `127.0.0.1:10002` with the **actual listening address and port** of the other OS2L receiver; the
+   example does not configure SoundSwitch. The splitter prints its advertised service, each target's
+   connection state, errors and missed messages. `Sender connected` means a sender connected, but does not
+   authenticate it as VirtualDJ. Leave it running while performing; Ctrl+C stops it.
+4. Wait for both targets to connect, then test VirtualDJ's beat and pad controls. Configure a pad with
+   `os2l_button "Amadeus Spiral"` as described above.
+
+By default, discovery listens on all IPv4 interfaces on port `50555` and advertises local IPv4 addresses.
+**Anyone who can reach the splitter can send OS2L messages to both receivers.** Use only a trusted network;
+OS2L has no authentication. To advertise on one interface instead, use `--listen LOCAL_IP:50555` with the
+splitter computer's non-loopback IPv4 address. Allow the firewall connections.
+
+For direct-IP mode instead, omit the dependency and use `--no-discovery --listen 127.0.0.1:50555`; set
+VirtualDJ's `os2lDirectIp` to `127.0.0.1:50555`. On separate computers, use the appropriate computer's
+local-network IP instead: loopback always refers to the computer running that particular program.
+Automatic discovery requires a usable local IPv4 interface. If VirtualDJ does not find the splitter, check the
+firewall and restart VirtualDJ; another advertising OS2L receiver may still be selected instead.
+
+This forwards OS2L JSON traffic only. SoundSwitch's VirtualDJ integration may use additional track information
+or connections; its compatibility through this splitter, its receiver address/port, and VirtualDJ's behavior
+when other OS2L services are discoverable **have not been verified**.
 
 ## Why DJs love it
 

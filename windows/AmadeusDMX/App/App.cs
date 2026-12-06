@@ -52,7 +52,7 @@ public sealed partial class App : Application
         };
         // a second start (Program.Main): show this one
         var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-        AppInstance.GetCurrent().Activated += (_, _) => queue.TryEnqueue(() => _window.Activate());
+        AppInstance.GetCurrent().Activated += (_, _) => queue.TryEnqueue(() => _window.RestoreFromTray());
         _window.Activate();
     }
 }

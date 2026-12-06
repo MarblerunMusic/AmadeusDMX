@@ -208,21 +208,22 @@ public static class DnsSd
     }
 
     /// Advertises `name` (`type`, on `port`) until the returned object is disposed.
-    public static IDisposable? Register(string name, string type, int port)
+    public static IDisposable? Register(string name, string type, int port, Action<uint>? completed = null)
     {
         var host = Dns.GetHostName() + ".local";
         var instance = DnsApi.DnsServiceConstructInstance($"{name}.{type}.local", host, IntPtr.Zero, IntPtr.Zero, (ushort)port, 0, 0, 0,
                                                            IntPtr.Zero, IntPtr.Zero);
         if (instance == IntPtr.Zero) return null;
-        var reg = new Registration(instance);
+        var reg = new Registration(instance, completed);
         return reg.Start() ? reg : null;
     }
 
-    sealed unsafe class Registration(IntPtr instance) : IDisposable
+    sealed unsafe class Registration(IntPtr instance, Action<uint>? completed) : IDisposable
     {
         DnsApi.RegisterRequest _req;
         GCHandle _self;
         bool _on;
+        readonly Action<uint>? _completed = completed;
 
         public bool Start()
         {
@@ -234,9 +235,11 @@ public static class DnsSd
                 Callback = (IntPtr)(delegate* unmanaged<uint, IntPtr, IntPtr, void>)&OnRegistered,
                 Context = GCHandle.ToIntPtr(_self),
             };
-            _on = DnsApi.DnsServiceRegister(ref _req, IntPtr.Zero) == DnsApi.DNS_REQUEST_PENDING;
-            if (!_on) { _self.Free(); DnsApi.DnsServiceFreeInstance(instance); }
-            return _on;
+            _on = true;
+            if (DnsApi.DnsServiceRegister(ref _req, IntPtr.Zero) == DnsApi.DNS_REQUEST_PENDING) return true;
+            _on = false;
+            _self.Free(); DnsApi.DnsServiceFreeInstance(instance);
+            return false;
         }
 
         public void Dispose()
@@ -250,6 +253,8 @@ public static class DnsSd
         [UnmanagedCallersOnly]
         static void OnRegistered(uint status, IntPtr context, IntPtr result)
         {
+            var self = (Registration)GCHandle.FromIntPtr(context).Target!;
+            if (Volatile.Read(ref self._on)) self._completed?.Invoke(status);
             if (result != IntPtr.Zero) DnsApi.DnsServiceFreeInstance(result);  // a copy for us: ours to free
         }
     }

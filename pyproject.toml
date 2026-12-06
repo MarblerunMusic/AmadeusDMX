@@ -31,6 +31,9 @@ djay = [  # djay: its window (Accessibility / UI Automation), and Ableton Link
 streamed = ["yt-dlp[default]>=2026.8.19"]  # streamed tracks (Spotify in djay): a local copy to analyse
 link = ["aalink>=0.2"]  # Ableton Link: beat phase from DJ software synced to it
 remote = ["zeroconf>=0.130; sys_platform == 'win32'"]  # Amadeus Link by name without Bonjour (macOS: dns-sd)
+os2l = ["zeroconf>=0.130"]  # automatic discovery of the standalone OS2L splitter
+os2l-gui = ["zeroconf>=0.130", "pystray>=0.19.5", "Pillow>=11"]
+os2l-build = ["pyinstaller>=6"]
 ml = ["beat-this>=1.1", "demucs>=4.1", "torch>=2.6", "torchaudio>=2.6", "onnxruntime>=1.24"]
 dev = ["pytest>=8", "pytest-xdist>=3.8", "ruff>=0.9"]
 

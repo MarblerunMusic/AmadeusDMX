@@ -23,14 +23,16 @@ public sealed partial class TrayIcon : IDisposable
     readonly IntPtr _hwnd, _icon;
     readonly uint _taskbarCreated;
     readonly Action _click;
+    readonly Action? _unavailable;
     readonly Func<IReadOnlyList<Entry>> _menu;
     string _tooltip;
 
-    public TrayIcon(string iconPath, string tooltip, Action click, Func<IReadOnlyList<Entry>> menu)
+    public TrayIcon(string iconPath, string tooltip, Action click, Func<IReadOnlyList<Entry>> menu, Action? unavailable = null)
     {
         _tooltip = tooltip;
         _click = click;
         _menu = menu;
+        _unavailable = unavailable;
         _icon = LoadImage(IntPtr.Zero, iconPath, 1 /* IMAGE_ICON */, GetSystemMetrics(49), GetSystemMetrics(50), 0x10 /* LR_LOADFROMFILE */);
         _proc = Proc;
         var cls = new WNDCLASSEX
@@ -41,7 +43,7 @@ public sealed partial class TrayIcon : IDisposable
             lpszClassName = "AmadeusLinkTray",
         };
         RegisterClassEx(ref cls);
-        _hwnd = CreateWindowEx(0, cls.lpszClassName, "", 0, 0, 0, 0, 0, new IntPtr(-3) /* HWND_MESSAGE */, IntPtr.Zero, cls.hInstance, IntPtr.Zero);
+        _hwnd = CreateWindowEx(0, cls.lpszClassName, "", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, cls.hInstance, IntPtr.Zero);
         _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
         Add();
     }
@@ -71,11 +73,17 @@ public sealed partial class TrayIcon : IDisposable
         uTimeoutOrVersion = NOTIFYICON_VERSION_4,
     };
 
-    void Add()
+    public bool Available { get; private set; }
+
+    public void Add()
     {
         var d = Data(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP);
-        Shell_NotifyIcon(NIM_ADD, ref d);
-        Shell_NotifyIcon(NIM_SETVERSION, ref d);
+        Available = _hwnd != IntPtr.Zero && _icon != IntPtr.Zero && Shell_NotifyIcon(NIM_ADD, ref d);
+        if (Available && !Shell_NotifyIcon(NIM_SETVERSION, ref d))
+        {
+            Shell_NotifyIcon(NIM_DELETE, ref d);
+            Available = false;
+        }
     }
 
     IntPtr Proc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
@@ -89,7 +97,7 @@ public sealed partial class TrayIcon : IDisposable
             }
             return IntPtr.Zero;
         }
-        if (msg == _taskbarCreated) Add();  // Explorer restarted: the icon is gone, put it back
+        if (msg == _taskbarCreated) { Add(); if (!Available) _unavailable?.Invoke(); }
         return DefWindowProc(hwnd, msg, wParam, lParam);
     }
 

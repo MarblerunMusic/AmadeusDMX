@@ -98,7 +98,9 @@ def groove_analysis(bpm: float, duration: float) -> Analysis:
     )
 
 
-def build(rig: dict, bpm: float, duration: float, style_genre: str = "", real_output: bool = False) -> tuple:
+def build(
+    rig: dict, bpm: float, duration: float, style_genre: str = "", real_output: bool = False, wall_only: bool = False
+) -> tuple:
     """(analysis, plan, engine, NAME): the stand-in show, in the same form as TrackShows' shows."""
     from amadeus.director import RuleDirector, direct
     from amadeus.director.style import style_for
@@ -118,8 +120,13 @@ def build(rig: dict, bpm: float, duration: float, style_genre: str = "", real_ou
         bool(rig.get("stage", {}).get("outdoor")),
     )
     plan = direct(a, d, verbose=False)
-    engine = Engine(a, plan, rig, real_output=real_output, fog_carry=True)
-    engine.wheel_gaps = False  # never dark: its wheels wait for a gap of the groove's own
+    if wall_only:
+        from amadeus.show.tracks import WallEngine
+
+        engine = WallEngine(a, plan)
+    else:
+        engine = Engine(a, plan, rig, real_output=real_output, fog_carry=True)
+        engine.wheel_gaps = False  # never dark: its wheels wait for a gap of the groove's own
     return a, plan, engine, NAME
 
 
@@ -130,8 +137,9 @@ class StandIns:
     phrases on the beat grid, so wrapping keeps the beat, and it builds in a fraction of a second whatever the
     track's length."""
 
-    def __init__(self, rig: dict, real_output: bool = False, style_genre=lambda: ""):
+    def __init__(self, rig: dict, real_output: bool = False, style_genre=lambda: "", wall_only: bool = False):
         self.rig, self.real_output, self.style_genre = rig, real_output, style_genre
+        self.wall_only = wall_only
         self.shows: dict[tuple, tuple] = {}  # (deck, bpm, the set's style) → show (an engine per deck: it keeps state)
         self.building: set[tuple] = set()
         self.said: set[tuple] = set()  # (deck, file, bpm) already logged
@@ -161,7 +169,7 @@ class StandIns:
     def _build(self, key: tuple):
         _, bpm, style = key
         try:
-            show = build(self.rig, bpm, LOOP_PHRASES * BARS * 4 * 60.0 / bpm, style, self.real_output)
+            show = build(self.rig, bpm, LOOP_PHRASES * BARS * 4 * 60.0 / bpm, style, self.real_output, self.wall_only)
             with self.lock:
                 self.shows[key] = show
         except BaseException as e:  # noqa: BLE001 - a stand-in must never stop the show

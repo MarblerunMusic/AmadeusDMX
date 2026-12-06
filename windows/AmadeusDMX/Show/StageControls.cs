@@ -31,6 +31,15 @@ public sealed class StageControls(StageSettings stage, AppModel model)
                 wallMenu.Items.Add(item);
             }
             wallMenu.Items.Add(UI.Separator());
+            var handback = new ToggleMenuFlyoutItem { Text = L("Return to director at next phrase"), IsChecked = stage.WallAutoReturn };
+            handback.Click += (_, _) => stage.WallAutoReturn = handback.IsChecked;
+            wallMenu.Items.Add(handback);
+            var os2l = new ToggleMenuFlyoutItem { Text = L("Enable VirtualDJ OS2L control"), IsChecked = stage.Os2lEnabled };
+            os2l.Click += (_, _) => stage.Os2lEnabled = os2l.IsChecked;
+            wallMenu.Items.Add(os2l);
+            wallMenu.Items.Add(new MenuFlyoutItem { Text = stage.Os2lStatus, IsEnabled = false });
+            wallMenu.Items.Add(UI.Item(L("OS2L connection settings…"), () => Os2lSettingsSheet.Open(stage, wall)));
+            wallMenu.Items.Add(UI.Separator());
             wallMenu.Items.Add(UI.Item(L("LED Wall Output…"), () => LEDWallOutputWindow.Open(model), "rectangle.on.rectangle"));
         };
         wall.Flyout = wallMenu;

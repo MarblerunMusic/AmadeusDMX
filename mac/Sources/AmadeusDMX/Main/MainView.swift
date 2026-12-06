@@ -6,6 +6,7 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @StateObject private var stage = StageController()
+    @StateObject private var os2l = Os2lController()
 
     var body: some View {
         @Bindable var model = model
@@ -20,7 +21,7 @@ struct MainView: View {
                         EngineMissingView()
                     } else {
                         switch model.section {
-                        case .show: ShowView(stage: stage)
+                        case .show: ShowView(stage: stage, os2l: os2l)
                         case .dmx: DMXPage()
                         case .rig: RigView()
                         case .set: SetView()
@@ -47,12 +48,24 @@ struct MainView: View {
         .navigationTitle(model.section == .show ? (model.showState.isActive ? model.feed.hello?.title ?? "Show" : "Show")
                          : model.section.title)
         .navigationSubtitle(subtitle)
+        .onChange(of: model.feed.hello?.track) { _, _ in followWallPhrase() }
+        .onChange(of: model.feed.hello?.plan.count) { _, _ in followWallPhrase() }
+        .onChange(of: model.feed.phrase) { _, _ in followWallPhrase() }
         .onAppear {
+            os2l.attach(stage)
+            followWallPhrase()
             if model.needsSetup || model.sets.isEmpty || UserDefaults.standard.bool(forKey: "wizard") { openWindow(id: "wizard") }
             if let id = UserDefaults.standard.string(forKey: "openWindow") {  // -openWindow wizard (screenshots)
                 if id == "dmx" { model.section = .dmx } else { openWindow(id: id) }
             }
+            .onDisappear { os2l.stop() }
+
         }
+    }
+
+    private func followWallPhrase() {
+        let hello = model.feed.hello, phrase = model.feed.phrase
+        stage.observeWallPhrase(track: hello?.track, phrase: hello?.plan.indices.contains(phrase) == true ? phrase : nil)
     }
 
     private var subtitle: String {

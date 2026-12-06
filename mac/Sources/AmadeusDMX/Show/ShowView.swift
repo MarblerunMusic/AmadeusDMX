@@ -24,6 +24,7 @@ struct AIKeyBanner: View {
 struct ShowView: View {
     @Environment(AppModel.self) private var model
     @ObservedObject var stage: StageController
+    @ObservedObject var os2l: Os2lController
 
     var body: some View {
         @Bindable var model = model
@@ -33,7 +34,7 @@ struct ShowView: View {
                     .ignoresSafeArea()
                     .onAppear { stage.input = { [weak model] in (model?.stageInput(), model?.feed.latestFullFrame) } }
             } else {
-                PerformBoard()   // no Metal view at all: nothing is drawn 60 times a second
+                PerformBoard(stage: stage, os2l: os2l)   // no Metal view at all: nothing is drawn 60 times a second
             }
 
             if model.mode.renders3D, model.stageInput() == nil {
@@ -60,7 +61,7 @@ struct ShowView: View {
                     } else {
                         Spacer()
                     }
-                    if model.mode.renders3D { StageControls(stage: stage) }
+                    if model.mode.renders3D { StageControls(stage: stage, os2l: os2l) }
                 }
             }
             .padding(16)

@@ -184,6 +184,7 @@ public sealed class AppModel : Observable
     ShowMode? _pendingMode;
     public ShowMode? PendingMode { get => _pendingMode; set => Set(ref _pendingMode, value); }
     bool _runningWithDMX;
+    bool _runningWallOnly;
     string? _remoteCode;
     bool _showInspector = true;
     public bool ShowInspector { get => _showInspector; set => Set(ref _showInspector, value); }
@@ -438,7 +439,16 @@ public sealed class AppModel : Observable
     // MARK: show state
 
     /// The engine or the feed changed: so did what follows from them.
-    void ShowChanged() => Changed(nameof(ShowState), nameof(ShowTitle), nameof(EngineRunning), nameof(DjWaiting));
+    ShowState? _notifiedShowState;
+    string? _notifiedShowTitle, _notifiedDjWaiting;
+    bool? _notifiedEngineRunning;
+    void ShowChanged()
+    {
+        Set(ref _notifiedShowState, (ShowState?)ShowState, nameof(ShowState));
+        Set(ref _notifiedShowTitle, ShowTitle, nameof(ShowTitle));
+        Set(ref _notifiedEngineRunning, (bool?)EngineRunning, nameof(EngineRunning));
+        Set(ref _notifiedDjWaiting, DjWaiting, nameof(DjWaiting));
+    }
 
     public ShowState ShowState => Engine.State.Kind switch
     {
@@ -499,12 +509,14 @@ public sealed class AppModel : Observable
         if (source is not null) d.Set("djSource", source);
         LiveSource = dj is null ? ws.DJSource(source ?? d.String("djSource") ?? "vdj") : null;
         _runningWithDMX = SendArtNet;
+        _runningWallOnly = Mode == ShowMode.LedWall;
         var args = new List<string> { "live", "--set", SelectedSet, "--rig", SelectedRig, "--health", "30" };
         WatchFirewall(dj is not null ? ws : null);
         if (dj is not null && code is not null) args.AddRange(["--remote", "dj:" + dj, "--code", code]);
         else if ((source ?? d.String("djSource")) is { } src && src != "vdj")
             args.AddRange(["--source", src]);  // another DJ software on this computer (the last one chosen in the Start menu)
         if (SendArtNet) args.Insert(1, "--artnet");
+        if (_runningWallOnly) { args.Add("--wall-only"); WallOutput.Settings = WallOutput.Settings with { On = true }; }
         Engine.Start(ws, args, EngineEnvironment, readyWhen: "Live mode", keepAwake: true);
     }
 
@@ -520,9 +532,11 @@ public sealed class AppModel : Observable
         TimecodeLine = null;
         WatchFirewall(null);
         _runningWithDMX = SendArtNet;
+        _runningWallOnly = Mode == ShowMode.LedWall;
         var args = new List<string> { "play", file, "--set", SelectedSet, "--rig", SelectedRig };
         if (PlayingAs.Director() is { } director) args.AddRange(["--director", director]);
         if (SendArtNet) args.Add("--artnet");
+        if (_runningWallOnly) { args.Add("--wall-only"); WallOutput.Settings = WallOutput.Settings with { On = true }; }
         if (from > 0) args.AddRange(["--start", ((int)from).ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         if (Defaults.Standard.Bool("muted")) args.Add("--mute");  // -muted YES (testing)
         Engine.Start(ws, args, EngineEnvironment, readyWhen: "Visualiser", keepAwake: true);
@@ -551,7 +565,7 @@ public sealed class AppModel : Observable
     /// Switch the mode. Turning the lights on or off needs a new engine: a running show asks first.
     public void SetMode(ShowMode m)
     {
-        if (EngineRunning && m.SendsDMX() != _runningWithDMX) PendingMode = m;
+        if (EngineRunning && (m.SendsDMX() != _runningWithDMX || (m == ShowMode.LedWall) != _runningWallOnly)) PendingMode = m;
         else Mode = m;
     }
 
