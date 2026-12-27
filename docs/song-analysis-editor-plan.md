@@ -52,10 +52,17 @@ capabilities.
   building the section picker.
 - [ ] Review the existing genres with the user; agree which additional genres need distinct lighting styles rather
   than just aliases or display labels.
-- [ ] Decide whether editing a song that is currently playing should update the show immediately or on the next load.
+- [x] Decide when edits apply to a playing song: on its next load for the first version.
+- [x] Decide how identical files share edits: share by default, with an independent per-copy override.
 
 ### 1. Durable song preparation foundation
 
+- [x] Add storage for shared and per-copy section edits, separate from disposable caches. Connecting it to the
+  editor and show pipeline remains to be done. Shared identity currently uses the entire file's bytes, so changing
+  tags or audio creates a new identity; recovery for changed files is still needed.
+- [ ] Add recovery for independent copy edits when their file is moved or renamed. Until then, copy-specific edits
+  remain tied to their original location; shared edits follow byte-identical files. Keep the original location in the
+  independent record so a later recovery workflow can identify it.
 - [ ] Trace the existing analysis, genre override, stems and plan/timecode cache paths end to end, including decoded
   audio and existing tracks, before choosing storage and identity rules.
 - [ ] Design versioned, durable per-track manual edits separately from disposable analysis caches. Define how files
