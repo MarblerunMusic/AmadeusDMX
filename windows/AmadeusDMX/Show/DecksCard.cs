@@ -9,12 +9,23 @@ public sealed class DecksCard(AppModel model)
 {
     string? _shape;
     readonly List<(int Deck, ProgressBar Bar)> _volumes = [];
+    readonly List<StatusView> _statuses = [];
     TextBlock? _linkLine;
     static readonly string? Art = GenreArt.Folder();
     int? _last;   // the deck that played last: the banner keeps it while nothing plays
     Microsoft.UI.Xaml.Shapes.Rectangle? _bannerBar;   // the playing deck's volume along the banner's bottom edge
     bool Big => !model.Mode.Renders3D();
     double Width => Big ? 480 : 330;
+
+    sealed class StatusView(int deck, bool label)
+    {
+        public int Deck { get; } = deck;
+        public bool Label { get; } = label;
+        public ContentControl Host { get; } = new() { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        public IReadOnlyList<Decks.Step>? Steps;
+        public string? Lights;
+        public List<TextBlock?> Extras { get; } = [];
+    }
 
     public FrameworkElement Build()
     {
@@ -50,12 +61,14 @@ public sealed class DecksCard(AppModel model)
         if (_bannerBar is { } line && GenreArt.Shown(model.Feed.Decks, _last) is { } playing) line.Width = Width * Math.Clamp(playing.Vol, 0, 1);
         foreach (var (deck, bar) in _volumes)
             if (model.Feed.Decks.FirstOrDefault(d => d.Deck == deck) is { } d) bar.Value = Math.Min(1, d.Vol);
+        foreach (var status in _statuses) UpdateStatus(status);
         if (_linkLine is not null && model.Feed.Link is { } link) _linkLine.Text = Decks.LinkLine(link);
     }
 
     UIElement Content()
     {
         _volumes.Clear();
+        _statuses.Clear();
         _linkLine = null;
         var rows = new List<UIElement?>();
         if (model.Feed.Link is { } link)  // VirtualDJ on a DJ laptop: how the link is doing
@@ -132,7 +145,7 @@ public sealed class DecksCard(AppModel model)
         ToolTipService.SetToolTip(head, Genre.Chip(genre, style));
         grid.Children.Add(head);
         // the deck: its steps (one mark once ready) and its number, top right
-        var corner = UI.HStack(6, deck.Status is { } st ? Steps(st, label: false) : null,
+        var corner = UI.HStack(6, Status(deck.Deck, label: false),
             deck.Play ? null : UI.Icon("pause.fill", Theme.Size(Font.Caption)).Foreground(Tint.White).Tooltip(L("Paused")),  // nothing plays: the deck that played last
             Number(deck));
         corner.HorizontalAlignment = HorizontalAlignment.Right;
@@ -166,7 +179,7 @@ public sealed class DecksCard(AppModel model)
                 UI.Icon(deck.Play ? "play.fill" : "pause.fill", Theme.Size(Font.Caption)).Secondary()),
             volume,
         };
-        if (deck.Status is { } s) rows.Add(Steps(s, label: true));
+        rows.Add(Status(deck.Deck, label: true));
         return UI.VStack(5, [.. rows]);
     }
 
@@ -180,11 +193,53 @@ public sealed class DecksCard(AppModel model)
 
     /// How far a deck's track is prepared: the steps as icons, one mark once all are done; `label`: the kind of plan
     /// beside them. (They go on in a second line where they don't fit: Segoe UI is wider than the Mac's font.)
-    FlowPanel Steps(TrackStatus s, bool label)
+    ContentControl Status(int deck, bool label)
     {
-        var steps = UI.Flow(6, [.. Decks.Shown(s).Select(x => x.NeedsPack ? InstrumentsChip(x) : StepChip(x))]);
-        if (label && s.Lights is { } l) steps.Children.Add(UI.Text(Decks.Lights(l), Font.Caption2).Secondary());
-        return steps;
+        var view = new StatusView(deck, label);
+        _statuses.Add(view);
+        UpdateStatus(view);
+        return view.Host;
+    }
+
+    void UpdateStatus(StatusView view)
+    {
+        var status = model.Feed.Decks.FirstOrDefault(d => d.Deck == view.Deck)?.Status;
+        var steps = status is null ? null : Decks.Shown(status);
+        var lights = view.Label ? status?.Lights : null;
+        if (steps is null)
+        {
+            view.Host.Visible(false);
+            view.Steps = null;
+            return;
+        }
+        view.Host.Visible(true);
+        if (view.Steps is null || !Decks.SameStepLayout(view.Steps, steps) || view.Lights != lights)
+        {
+            view.Host.Rebuild(() =>
+            {
+                var current = model.Feed.Decks.FirstOrDefault(d => d.Deck == view.Deck)?.Status;
+                if (current is null) return null;
+                var shown = Decks.Shown(current);
+                view.Extras.Clear();
+                var panel = UI.Flow(6);
+                foreach (var step in shown)
+                {
+                    var extra = step.Extra is null ? null : UI.Text(step.Extra, Font.Caption2);
+                    view.Extras.Add(extra);
+                    panel.Children.Add(step.NeedsPack ? InstrumentsChip(step, extra) : StepChip(step, extra));
+                }
+                if (view.Label && current.Lights is { } l) panel.Children.Add(UI.Text(Decks.Lights(l), Font.Caption2).Secondary());
+                view.Steps = shown;
+                view.Lights = view.Label ? current.Lights : null;
+                return panel;
+            });
+        }
+        else
+        {
+            for (var i = 0; i < steps.Count; i++)
+                if (view.Extras[i] is { } text && text.Text != steps[i].Extra) text.Text = steps[i].Extra!;
+            view.Steps = steps;
+        }
     }
 
     /// The rig's colours over the banner's picture: stage left's on the left, stage right's on the right, a tint
@@ -231,16 +286,16 @@ public sealed class DecksCard(AppModel model)
     }
 
     /// The instruments, grey: Instrument analysis isn't installed. Says so, and a click installs it.
-    UIElement InstrumentsChip(Decks.Step step)
+    UIElement InstrumentsChip(Decks.Step step, TextBlock? extra)
     {
         var installing = model.PackInstalling == "instruments";
         var failed = model.PackFailed == "instruments";
         if (model.Packs is null || (model.MissingInstrumentPack is null && !installing))  // installed since this show started
-            return StepChip(step).Tooltip(model.Packs is null ? L("Instruments: Instrument analysis isn't installed") : L("Instrument analysis is installed: it takes effect at the next show"));
-        if (installing) return StepChip(step with { State = "running" }).Tooltip(L("Installing Instrument analysis…"));
+            return StepChip(step, extra).Tooltip(model.Packs is null ? L("Instruments: Instrument analysis isn't installed") : L("Instrument analysis is installed: it takes effect at the next show"));
+        if (installing) return StepChip(step with { State = "running" }, extra).Tooltip(L("Installing Instrument analysis…"));
         var b = new Button
         {
-            Content = StepChip(step), Padding = new Thickness(0), MinWidth = 0, MinHeight = 0, BorderThickness = new Thickness(0),
+            Content = StepChip(step, extra), Padding = new Thickness(0), MinWidth = 0, MinHeight = 0, BorderThickness = new Thickness(0),
             Background = Tint.Brush(Color.FromArgb(0, 0, 0, 0)), CornerRadius = new CornerRadius(6),
         };
         b.Click += async (_, _) =>
@@ -257,7 +312,7 @@ public sealed class DecksCard(AppModel model)
     }
 
     /// A preparation step as its icon (static: a spinning icon would redraw the window every frame), explained on hover.
-    static FrameworkElement StepChip(Decks.Step step) =>
-        ShowUI.Capsule(UI.HStack(3, UI.Icon(step.Icon, Theme.Size(Font.Caption2)), step.Extra is null ? null : UI.Text(step.Extra, Font.Caption2)).Foreground(ShowUI.Brush(step.Tone)),
+    static FrameworkElement StepChip(Decks.Step step, TextBlock? extra) =>
+        ShowUI.Capsule(UI.HStack(3, UI.Icon(step.Icon, Theme.Size(Font.Caption2)), extra).Foreground(ShowUI.Brush(step.Tone)),
                        ShowUI.Brush(step.Tone, 0.18), 6, 3).Tooltip(step.Hint);
 }

@@ -1,0 +1,101 @@
+{
+  "kind": "moving_head",
+  "manufacturer": "beamZ",
+  "model": "MHL-74 Wash 7x10W 4in1 RGBW",
+  "modes": {
+    "12ch": [
+      {
+        "attr": "pan"
+      },
+      {
+        "attr": "pan_fine"
+      },
+      {
+        "attr": "tilt"
+      },
+      {
+        "attr": "tilt_fine"
+      },
+      {
+        "attr": "dimmer"
+      },
+      {
+        "attr": "red"
+      },
+      {
+        "attr": "green"
+      },
+      {
+        "attr": "blue"
+      },
+      {
+        "attr": "white"
+      },
+      {
+        "attr": "color_macro",
+        "default": 0
+      },
+      {
+        "attr": "shutter",
+        "default": 4,
+        "strobe_range": [
+          10,
+          255
+        ]
+      },
+      {
+        "attr": "sound_mode",
+        "default": 0
+      }
+    ],
+    "7ch": [
+      {
+        "attr": "pan"
+      },
+      {
+        "attr": "tilt"
+      },
+      {
+        "attr": "dimmer"
+      },
+      {
+        "attr": "red"
+      },
+      {
+        "attr": "green"
+      },
+      {
+        "attr": "blue"
+      },
+      {
+        "attr": "white"
+      }
+    ]
+  },
+  "motion": {
+    "_note": "Estimated; measure with `amadeus motion`.",
+    "accel_dps2": 800,
+    "estimated": true,
+    "pan_speed_dps": 200,
+    "tilt_speed_dps": 160
+  },
+  "physical": {
+    "_lumens_note": "estimated from the power (20 lm/W)",
+    "beam_deg": 20.0,
+    "lumens": 1600,
+    "pan_deg": 540,
+    "size_mm": [
+      175,
+      175,
+      240
+    ],
+    "tilt_deg": 180,
+    "watts": 80
+  },
+  "qlc": {
+    "converter": 11,
+    "key": "beamZ/beamZ-MHL-74-Wash-7x10W-4in1-RGBW.qxf",
+    "type": "Moving Head"
+  },
+  "source": "QLC+ fixture library (beamZ/beamZ-MHL-74-Wash-7x10W-4in1-RGBW.qxf), converted automatically: check it once with `amadeus test`"
+}

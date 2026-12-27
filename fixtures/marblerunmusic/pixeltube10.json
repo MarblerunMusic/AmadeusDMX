@@ -1,0 +1,268 @@
+{
+  "manufacturer": "MarblerunMusic",
+  "model": "PixelTube10",
+  "kind": "par_bar",
+  "source": "Made from the template 'Start from nothing': check it channel by channel on the fixture (Set page, Check Channels)",
+  "physical": {
+    "beam_deg": 25.0
+  },
+  "modes": {
+    "30ch": [
+      {
+        "attr": "red",
+        "head": 1
+      },
+      {
+        "attr": "green",
+        "head": 1
+      },
+      {
+        "attr": "blue",
+        "head": 1
+      },
+      {
+        "attr": "red",
+        "head": 2
+      },
+      {
+        "attr": "green",
+        "head": 2
+      },
+      {
+        "attr": "blue",
+        "head": 2
+      },
+      {
+        "attr": "red",
+        "head": 3
+      },
+      {
+        "attr": "green",
+        "head": 3
+      },
+      {
+        "attr": "blue",
+        "head": 3
+      },
+      {
+        "attr": "red",
+        "head": 4
+      },
+      {
+        "attr": "green",
+        "head": 4
+      },
+      {
+        "attr": "blue",
+        "head": 4
+      },
+      {
+        "attr": "red",
+        "head": 5
+      },
+      {
+        "attr": "green",
+        "head": 5
+      },
+      {
+        "attr": "blue",
+        "head": 5
+      },
+      {
+        "attr": "red",
+        "head": 6
+      },
+      {
+        "attr": "green",
+        "head": 6
+      },
+      {
+        "attr": "blue",
+        "head": 6
+      },
+      {
+        "attr": "red",
+        "head": 7
+      },
+      {
+        "attr": "green",
+        "head": 7
+      },
+      {
+        "attr": "blue",
+        "head": 7
+      },
+      {
+        "attr": "red",
+        "head": 8
+      },
+      {
+        "attr": "green",
+        "head": 8
+      },
+      {
+        "attr": "blue",
+        "head": 8
+      },
+      {
+        "attr": "red",
+        "head": 9
+      },
+      {
+        "attr": "green",
+        "head": 9
+      },
+      {
+        "attr": "blue",
+        "head": 9
+      },
+      {
+        "attr": "red",
+        "head": 10
+      },
+      {
+        "attr": "green",
+        "head": 10
+      },
+      {
+        "attr": "blue",
+        "head": 10
+      }
+    ]
+  },
+  "made": {
+    "template": "blank",
+    "type": "par",
+    "checked": false,
+    "channels": {
+      "30ch": [
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        },
+        {
+          "name": "Red",
+          "ranges": []
+        },
+        {
+          "name": "Green",
+          "ranges": []
+        },
+        {
+          "name": "Blue",
+          "ranges": []
+        }
+      ]
+    }
+  },
+  "mapped": {
+    "modes": [
+      "30ch"
+    ],
+    "_note": "Channels mapped by hand in the DMX mapper (Set page)."
+  }
+}
