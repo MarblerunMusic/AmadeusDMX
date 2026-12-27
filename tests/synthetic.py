@@ -108,4 +108,6 @@ def synthetic_analysis(bpm: float = 128.0, seed: int = 7) -> Analysis:
         lead_tonal=np.full(n, 0.6, np.float32),
         stutter_gate=gate,
         stutter_strength=np.where(phrase_of == 5, 0.7, 0.05).astype(np.float32),
+        centroid=np.full(n, 1000, np.float32),
+        tempo_ramps=[],
     )

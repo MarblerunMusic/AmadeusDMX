@@ -3,10 +3,12 @@
 import copy
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+import soundfile as sf
 
-from amadeus import pipeline
-from amadeus.audio import analysis, edits, form, genre, halftime
+from amadeus import pipeline, system
+from amadeus.audio import analysis, edits, form, genre, halftime, ramps, stems
 from amadeus.director import RuleDirector, direct
 from amadeus.director.cinematic import CinematicDirector
 from amadeus.director.lightshow import LightshowDirector
@@ -198,3 +200,273 @@ def test_invalid_duration_is_reported_without_mutating_the_analysis():
     with pytest.raises(ValueError, match="duration"):
         edits.apply(a, edits.SongEdits(a.duration + 1, (edits.Section(0, 1, "intro"),)))
     assert a.phrases == before
+
+
+def test_split_spans_are_measured_from_their_own_audio():
+    a = synthetic_analysis()
+    p = a.phrases[2]
+    middle = (p.start + p.end) / 2
+    frames = np.arange(len(a.rms_db)) / a.fps
+    a.rms_db = np.where(frames < middle, -50.0, -10.0)
+    a.bands_db = {name: a.rms_db.copy() for name in a.bands_db}
+    a.stutter_strength = np.where(frames < middle, 0.1, 0.9)
+    a.lead_tonal = np.where(frames < middle, 0.2, 0.8)
+    kicks = a.beats[a.beats >= middle]
+    a.onsets["kick"] = (kicks, np.ones(len(kicks)))
+    p.vocal = 0.5
+    fps = 10.0
+    vocal_t = np.arange(int(a.duration * fps) + 1) / fps
+    sung = vocal_t >= middle
+    vocal = (sung, np.ones(len(sung), dtype=bool), fps)
+    a.instruments = {
+        "t": np.array([p.start + 1, middle + 1]),
+        "probs": np.array([[0.9, 0.05], [0.05, 0.9]]),
+        "names": ["synth", "guitar"],
+    }
+
+    edits.apply(a, edits.SongEdits(a.duration, (edits.Section(middle, p.end, "chorus"),)), vocal=vocal)
+    first = next(part for part in a.phrases if part.start == p.start)
+    second = next(part for part in a.phrases if part.start == middle)
+    assert first.loudness_pct < second.loudness_pct
+    assert first.low_pct < second.low_pct
+    assert (first.kick_ratio, second.kick_ratio) == (0.0, 1.0)
+    assert (first.stutter, second.stutter) == (0.1, 0.9)
+    assert (first.lead_presence, second.lead_presence) == (0.2, 0.8)
+    assert (first.vocal, second.vocal) == (0.0, 1.0)
+    assert (first.instruments, second.instruments) == ("synth 0.90", "guitar 0.90")
+
+
+def test_split_spans_measure_brightness_and_overlapping_ramps():
+    a = synthetic_analysis()
+    p = a.phrases[2]
+    middle = (p.start + p.end) / 2
+    t = np.arange(len(a.rms_db)) / a.fps
+    a.centroid = 1000 + np.where(t < middle, (t - p.start) * 80, (p.end - t) * 80)
+    a.tempo_ramps = [
+        ramps.RampSpan(p.start, p.start + 3, 80, 160),
+        ramps.RampSpan(middle, middle + 6, 160, 80),
+    ]
+    p.brightness_trend, p.ramp = 9999, 0.9
+
+    edits.apply(a, edits.SongEdits(a.duration, (edits.Section(middle, p.end, "verse"),)))
+    first = next(part for part in a.phrases if part.start == p.start)
+    second = next(part for part in a.phrases if part.start == middle)
+    assert first.brightness_trend == pytest.approx(450, abs=2)
+    assert second.brightness_trend == pytest.approx(-450, abs=2)
+    assert first.ramp == pytest.approx(0.4)
+    assert second.ramp == pytest.approx(-0.8)
+
+
+def test_brightness_trend_is_measured_inside_one_bar():
+    a = synthetic_analysis()
+    p = a.phrases[2]
+    start, end = p.start + 0.2, p.start + 1.2
+    a.centroid = np.arange(len(a.rms_db)) / a.fps * 100
+    edits.apply(a, edits.SongEdits(a.duration, (edits.Section(start, end, "verse"),)))
+    piece = next(p for p in a.phrases if p.start == start)
+    assert piece.brightness_trend == pytest.approx(50, abs=2)
+
+
+@pytest.mark.parametrize("missing", ["centroid", "tempo_ramps"])
+def test_split_reports_missing_source_detail_without_applying_edits(missing):
+    a = synthetic_analysis()
+    setattr(a, missing, None)
+    before = copy.deepcopy(a.phrases)
+    p = a.phrases[2]
+    with pytest.raises(ValueError, match="brightness frames|tempo-ramp boundaries"):
+        edits.apply(a, edits.SongEdits(a.duration, (edits.Section(p.start + 1, p.end, "verse"),)))
+    assert a.phrases == before
+
+
+def test_analysis_cache_preserves_ramp_intervals_and_brightness(tmp_path):
+    a = synthetic_analysis()
+    a.roll = np.zeros(0)
+    a.pauses = np.zeros((0, 2))
+    a.tempo_ramps = [ramps.RampSpan(1.25, 4.5, 120, 80)]
+    npz, meta = tmp_path / "analysis.npz", tmp_path / "analysis.json"
+    analysis._save(a, npz, meta)
+    loaded = analysis._load(npz, meta)
+    np.testing.assert_array_equal(loaded.centroid, a.centroid)
+    assert loaded.tempo_ramps == a.tempo_ramps
+    a.tempo_ramps = []
+    analysis._save(a, npz, meta)
+    assert analysis._load(npz, meta).tempo_ramps == []
+
+
+@pytest.mark.parametrize("tempo", [None, "half"])
+def test_legacy_cache_refreshes_only_when_an_edited_track_is_loaded(tmp_path, monkeypatch, tempo):
+    source = tmp_path / "song.wav"
+    sr, duration = 22050, 20
+    t = np.arange(sr * duration) / sr
+    audio = 0.5 * np.sin(2 * np.pi * 100 * t) * np.exp(-((t % 0.5) / 0.08))
+    sf.write(source, audio, sr)
+    monkeypatch.setattr(edits, "DIR", tmp_path / "saved")
+    monkeypatch.setattr(analysis, "_with_notes", lambda a, path: a)
+    monkeypatch.setattr(analysis, "_with_vocal_pickups", lambda a, path: None)
+    monkeypatch.setattr(form, "facts", lambda a, path: {"song": False})
+    monkeypatch.setattr(genre, "detect", lambda a, song: genre.GenreCall("techno", "you"))
+    monkeypatch.setattr(halftime, "heard", lambda a: False)
+    monkeypatch.setattr(analysis.hardcore, "heard", lambda facts: False)
+    monkeypatch.setattr(analysis.hardstyle, "heard", lambda facts: False)
+    monkeypatch.setattr(analysis, "attack_offset", lambda *args: 0.125)
+    grids = []
+
+    def find_ramp(flux, fps, grid):
+        grids.append(grid.copy())
+        return [ramps.Ramp(4.0, 7.0, 80, 140, np.arange(4.0, 7.0, 0.3))]
+
+    monkeypatch.setattr(ramps, "find", find_ramp)
+
+    automatic = analysis.analyze(source, cache_dir=tmp_path, verbose=False, tempo=tempo)
+    npz, meta = analysis.cache_paths(source, tmp_path, tempo)
+    assert analysis._load(npz, meta).tempo_ramps == [ramps.RampSpan(4.125, 7.125, 80, 140)]
+    with np.load(npz) as cache:
+        legacy = {key: cache[key] for key in cache.files if key not in {"centroid", "tempo_ramps"}}
+    system.save_npz(npz, **legacy)
+    assert analysis._load(npz, meta).tempo_ramps is None
+
+    calls = []
+    spectral_features = analysis.spectral_features
+
+    def count_features(path):
+        calls.append(path)
+        return spectral_features(path)
+
+    monkeypatch.setattr(analysis, "spectral_features", count_features)
+    unedited = analysis.analyze(source, cache_dir=tmp_path, verbose=False, tempo=tempo)
+    assert calls == []
+    assert unedited.phrases == automatic.phrases
+    assert analysis._load(npz, meta).centroid is None
+
+    p = automatic.phrases[0]
+    start, end = p.start + (p.end - p.start) / 3, p.start + 2 * (p.end - p.start) / 3
+    saved = edits.SongEdits(automatic.duration, (edits.Section(start, end, "verse"),))
+    edits.save(edits.identify(source), saved, scope="shared")
+
+    def fail_features(path):
+        raise RuntimeError("Cannot read the audio")
+
+    monkeypatch.setattr(analysis, "spectral_features", fail_features)
+    with pytest.raises(RuntimeError, match="Cannot read the audio"):
+        analysis.analyze(source, cache_dir=tmp_path, verbose=False, tempo=tempo)
+    assert analysis._load(npz, meta).centroid is None
+    assert edits.load_file(source).edits == saved
+
+    monkeypatch.setattr(analysis, "spectral_features", count_features)
+    updated = analysis.analyze(source, cache_dir=tmp_path, verbose=False, tempo=tempo)
+    assert calls == [source]
+    np.testing.assert_array_equal(grids[0], grids[1])
+    assert [(p.start, p.end) for p in updated.phrases if p.manual_section] == [(start, end)]
+    reloaded = analysis._load(npz, meta)
+    assert reloaded.centroid is not None
+    assert reloaded.tempo_ramps == [ramps.RampSpan(4.125, 7.125, 80, 140)]
+    assert edits.load_file(source).edits == saved
+    again = analysis.analyze(source, cache_dir=tmp_path, verbose=False, tempo=tempo)
+    assert calls == [source]
+    assert again.phrases == updated.phrases
+
+
+def test_label_only_changes_preserve_existing_measurements():
+    a = synthetic_analysis()
+    p = copy.deepcopy(a.phrases[2])
+    edits.apply(a, edits.SongEdits(a.duration, (edits.Section(p.start, p.end, "verse"),)))
+    result = a.phrases[2]
+    assert (result.bars, result.bpm, result.loudness_pct, result.kick_ratio, result.brightness_trend) == (
+        p.bars,
+        p.bpm,
+        p.loudness_pct,
+        p.kick_ratio,
+        p.brightness_trend,
+    )
+
+
+def test_split_uses_separated_vocals_after_reloading_analysis(cached_track, monkeypatch):
+    source, automatic = cached_track
+    p = automatic.phrases[2]
+    middle = (p.start + p.end) / 2
+    edits.save(
+        edits.identify(source),
+        edits.SongEdits(automatic.duration, (edits.Section(middle, p.end, "verse"),)),
+        scope="shared",
+    )
+    before = analysis.analyze(source, cache_dir=source.parent, verbose=False)
+    fps = 10.0
+    vocal_t = np.arange(int(automatic.duration * fps) + 1) / fps
+    sung = vocal_t >= middle
+    monkeypatch.setattr(stems, "vocal_presence", lambda path: (sung, np.ones(len(sung), bool), fps))
+
+    def facts(a, path):
+        a.phrases[2].vocal = 0.5
+        return {"song": False}
+
+    monkeypatch.setattr(form, "facts", facts)
+    a = analysis.analyze(source, cache_dir=source.parent, verbose=False)
+    assert next(part for part in a.phrases if part.start == p.start).vocal == 0.0
+    assert next(part for part in a.phrases if part.start == middle).vocal == 1.0
+    assert pipeline._sections_key(a) != pipeline._sections_key(before)
+
+
+def test_missing_vocal_data_does_not_partially_apply_edits():
+    a = synthetic_analysis()
+    a.phrases[2].vocal = 0.5
+    before = copy.deepcopy(a.phrases)
+    p = a.phrases[2]
+    with pytest.raises(ValueError, match="vocal analysis"):
+        edits.apply(a, edits.SongEdits(a.duration, (edits.Section(p.start + 1, p.end, "verse"),)))
+    assert a.phrases == before
+
+
+def test_subframe_section_at_the_end_has_finite_measurements():
+    a = synthetic_analysis()
+    start = a.duration - 0.001
+    edits.apply(a, edits.SongEdits(a.duration, (edits.Section(start, a.duration, "outro"),)))
+    p = a.phrases[-1]
+    assert p.start == start
+    assert np.isfinite([p.loudness_pct, p.low_pct, p.stutter, p.lead_presence]).all()
+
+
+def test_splitting_without_a_beatgrid_keeps_measurements_finite():
+    a = synthetic_analysis()
+    a.beats = np.array([])
+    a.downbeats = np.array([], dtype=int)
+    p = a.phrases[2]
+    middle = (p.start + p.end) / 2
+    edits.apply(a, edits.SongEdits(a.duration, (edits.Section(middle, p.end, "verse"),)))
+    split = next(part for part in a.phrases if part.start == middle)
+    assert np.isfinite([split.bpm, split.loudness_pct, split.kick_ratio, split.stutter]).all()
+
+
+def test_manual_plan_key_changes_when_stems_change_the_measured_music():
+    a = synthetic_analysis()
+    a.phrases[2].manual_section = "verse"
+    first = pipeline._sections_key(a)
+    a.phrases[2].vocal = 0.75
+    second = pipeline._sections_key(a)
+    a.synth_notes = (np.array([1.0]), np.array([0.5]), np.array([0.8]))
+    third = pipeline._sections_key(a)
+    assert len({first, second, third}) == 3
+
+
+def test_manual_plan_and_timecode_keys_include_split_brightness_and_ramps():
+    a = synthetic_analysis()
+    a.path = ""
+    a.phrases[2].manual_section = "verse"
+    engine = SimpleNamespace(
+        rig={"elements": []},
+        a=a,
+        tc_calm=False,
+        tc_feel=0,
+        tc_drive=0,
+        plan=direct(a, TimecodeDirector(), verbose=False),
+        head_pos=[],
+        tc_hz=1,
+        tc_gap=0,
+        lead_ids=(),
+    )
+    initial = pipeline._sections_key(a), TimecodeMixin.tc_key(engine)
+    a.phrases[2].brightness_trend += 1
+    brighter = pipeline._sections_key(a), TimecodeMixin.tc_key(engine)
+    a.phrases[2].ramp += 0.5
+    ramped = pipeline._sections_key(a), TimecodeMixin.tc_key(engine)
+    assert len({initial[0], brighter[0], ramped[0]}) == 3
+    assert len({initial[1], brighter[1], ramped[1]}) == 3

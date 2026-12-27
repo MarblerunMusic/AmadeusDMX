@@ -61,10 +61,12 @@ capabilities.
   editor remains to be done. Shared identity currently uses the entire file's bytes, so changing tags or audio
   creates a new identity; recovery for changed files is still needed.
 - [x] Apply saved section intervals on analysis and preserve them in rule, model and timecode plans, including
-  cache keys when a label changes. The first implementation carries the original phrase's audio measurements into
-  split pieces; it does not yet recalculate measurements for each new span.
-- [ ] Recalculate dependent audio measurements for manually split spans, and verify how automatic analysis handles
-  an edited track's changed boundaries and features after instrument separation.
+  cache keys when a label changes.
+- [x] Recalculate the available energy, rhythm, vocal and instrument measurements for manually split spans,
+  including after instrument separation; invalidate manual-form plans when their measured inputs change.
+- [x] Recalculate brightness trends and tempo-ramp shares for split spans. New analyses retain the source detail;
+  an older cached track with saved sections is reanalysed once on its next load to obtain it. Unedited tracks keep
+  their existing caches. This one-time refresh can take time and should eventually be surfaced in preparation UI.
 - [ ] Add recovery for independent copy edits when their file is moved or renamed. Until then, copy-specific edits
   remain tied to their original location; shared edits follow byte-identical files. Keep the original location in the
   independent record so a later recovery workflow can identify it.

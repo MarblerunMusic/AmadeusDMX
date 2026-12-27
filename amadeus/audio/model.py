@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from amadeus.audio.ramps import RampSpan
 
 
 @dataclass
@@ -65,6 +69,8 @@ class Analysis:
     lead_tonal: np.ndarray | None = None  # 0..1: how much the melodic range is one clear pitch class
     stutter_gate: np.ndarray | None = None  # 0..1 per frame: the synth's on/off chopping, at full speed
     stutter_strength: np.ndarray | None = None  # 0..1 per frame: how clearly the synths are chopped right now
+    centroid: np.ndarray | None = None  # spectral brightness in Hz, per frame
+    tempo_ramps: list[RampSpan] | None = None  # None: an older cache without ramp boundaries
     # the snare rolls into drops and fills into phrases (amadeus/audio/rolls.py): per beat the hits per beat it
     # plays (1, 2, 4, 8; 0: none), and its hits: (time, strength) per hit
     roll: np.ndarray | None = None

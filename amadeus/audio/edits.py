@@ -10,8 +10,10 @@ import hashlib
 import json
 import math
 import os
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+
+import numpy as np
 
 from amadeus import paths, system
 from amadeus.audio.model import DROP_THRESHOLD, Analysis
@@ -191,14 +193,38 @@ def director_section(name: str) -> str:
     return {"prechorus": "buildup", "instrumental": "groove"}.get(name, name)
 
 
-def apply(analysis: Analysis, edits: SongEdits) -> None:
+def plan_signature(analysis: Analysis) -> str:
+    """The manual form and its measured inputs, for plans and timecode shows."""
+    digest = hashlib.sha256()
+    values = (
+        "manual-measurements-2",
+        analysis.form,
+        analysis.form_facts,
+        analysis.genre,
+        analysis.genre_source,
+        analysis.genre_facts,
+        [asdict(p) for p in analysis.phrases],
+    )
+    digest.update(repr(values).encode())
+    for notes in analysis.synth_notes or ():
+        array = np.asarray(notes)
+        digest.update(repr((array.dtype.str, array.shape)).encode())
+        digest.update(array.tobytes())
+    return digest.hexdigest()[:16]
+
+
+def apply(analysis: Analysis, edits: SongEdits, *, vocal=None) -> None:
     """Overlay manual intervals on the analysed phrases, keeping automatic phrases in the gaps."""
+    from amadeus.audio.form import vocal_share
+    from amadeus.audio.phrases import SpanMeasurements, instruments_in_span
+
     _validate(edits)
     if not edits.sections:
         return
     if abs(edits.duration - analysis.duration) > 0.1 or edits.sections[-1].end > analysis.duration:
         raise ValueError("Song edit duration does not match the current analysis")
-    phrases = analysis.phrases
+    original_phrases = analysis.phrases
+    phrases = original_phrases
     if not phrases:
         raise ValueError("Cannot apply song edits without analysed phrases")
     for left, right in zip(phrases, phrases[1:]):
@@ -215,18 +241,45 @@ def apply(analysis: Analysis, edits: SongEdits) -> None:
 
     boundaries = sorted({t for section in edits.sections for t in (section.start, section.end)})
     result = []
+    measurer = None
+    measured_fields = (
+        "bars",
+        "bpm",
+        "loudness_pct",
+        "loudness_slope_db",
+        "low_pct",
+        "mid_pct",
+        "high_pct",
+        "kick_ratio",
+        "hat_density",
+        "snare_density",
+        "snare_trend",
+        "brightness_trend",
+        "ramp",
+        "lead_density",
+        "stutter",
+        "lead_presence",
+    )
     song_parts = {"intro", "verse", "prechorus", "chorus", "bridge", "instrumental", "drop", "outro"}
-    for phrase in phrases:
+    for original, phrase in zip(original_phrases, phrases):
         cuts = [phrase.start, *(t for t in boundaries if phrase.start < t < phrase.end), phrase.end]
         for start, end in zip(cuts, cuts[1:]):
             continued = start > phrase.start
-            piece = replace(
-                phrase,
-                index=len(result),
-                start=start,
-                end=end,
-                bars=max(1, round(phrase.bars * (end - start) / (phrase.end - phrase.start))),
-            )
+            piece = replace(phrase, index=len(result), start=start, end=end)
+            if start != original.start or end != original.end:
+                if measurer is None:
+                    measurer = SpanMeasurements(analysis)
+                measured = measurer.measure(start, end)
+                for field in measured_fields:
+                    setattr(piece, field, getattr(measured, field))
+                if not measured.bpm:
+                    piece.bpm = original.bpm
+                if original.vocal >= 0:
+                    if vocal is None:
+                        raise ValueError("Cannot measure split vocal sections without vocal analysis")
+                    piece.vocal = vocal_share(*vocal, start, end)
+                if analysis.instruments is not None:
+                    piece.instruments = instruments_in_span(analysis.instruments, start, end) or ""
             if continued:
                 piece.drop_score = piece.lift = 0.0
                 piece.pickup_beats, piece.pickup_kind, piece.pickup_start = 0, "", start

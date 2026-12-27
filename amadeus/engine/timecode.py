@@ -266,7 +266,9 @@ class TimecodeMixin(LightshowMixin):
             sorted(getattr(self, "lead_ids", ())),  # (the rig's main character: cast around it)
         ]
         if any(p.manual_section for p in self.a.phrases):
-            parts.append([(p.start, p.end, p.manual_section, p.drop_score) for p in self.a.phrases])
+            from amadeus.audio.edits import plan_signature
+
+            parts.append(plan_signature(self.a))
         return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:12]
 
     @property

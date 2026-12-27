@@ -4,22 +4,26 @@ from __future__ import annotations
 
 import numpy as np
 
+from amadeus.audio import ramps
 from amadeus.audio.model import DROP_THRESHOLD, Phrase
 
 
-def _bar_features(feats, fps, beat_times, downbeat_times):
+def _bar_features(feats, fps, beat_times, downbeat_times, *, clamp=False):
     rows = []
     for a, b in zip(downbeat_times[:-1], downbeat_times[1:]):
         s, e = int(a * fps), max(int(b * fps), int(a * fps) + 1)
-        rows.append(
-            [
-                feats["rms"][s:e].mean(),
-                np.maximum(feats["sub"][s:e], feats["bass"][s:e]).mean(),
-                feats["mid"][s:e].mean(),
-                np.maximum(feats["high"][s:e], feats["air"][s:e]).mean(),
-                feats["centroid"][s:e].mean(),
-            ]
-        )
+        if clamp:
+            s = max(0, min(s, len(feats["rms"]) - 1))
+            e = max(s + 1, min(e, len(feats["rms"])))
+        row = [
+            feats["rms"][s:e].mean(),
+            np.maximum(feats["sub"][s:e], feats["bass"][s:e]).mean(),
+            feats["mid"][s:e].mean(),
+            np.maximum(feats["high"][s:e], feats["air"][s:e]).mean(),
+        ]
+        if "centroid" in feats:
+            row.append(feats["centroid"][s:e].mean())
+        rows.append(row)
     return np.array(rows)
 
 
@@ -133,8 +137,18 @@ def _drop_bar(feats, fps, db_times, kicks, k0: int, full_kick: bool = False) -> 
 DROP_SLAM = 0.35  # low end (0..1 over the track) jumping in this much at a bar line: unmistakably the drop
 
 
-def _phrases_from(feats, fps, beat_times, db_times, bars, onsets, segments) -> list[Phrase]:
-    pct = lambda col, v: float((bars[:, col] < v).mean() * 100)  # noqa: E731
+def _frame_mean(feats, name, fps, start, end, clamp):
+    s, e = int(start * fps), max(int(end * fps), int(start * fps) + 1)
+    if clamp:
+        s = max(0, min(s, len(feats[name]) - 1))
+        e = max(s + 1, min(e, len(feats[name])))
+    return float(feats[name][s:e].mean())
+
+
+def _phrases_from(feats, fps, beat_times, db_times, bars, onsets, segments, *, reference_bars=None,
+                  brightness_trend=0.0, clamp_frames=False) -> list[Phrase]:  # fmt: skip
+    reference = bars if reference_bars is None else reference_bars
+    pct = lambda col, v: float((reference[:, col] < v).mean() * 100)  # noqa: E731
     phrases = []
     kicks = onsets["kick"][0]
     for i, (b0, b1) in enumerate(segments):
@@ -164,16 +178,12 @@ def _phrases_from(feats, fps, beat_times, db_times, bars, onsets, segments) -> l
                     - _density(onsets["snare"][0], t0, t0 + quarter, nb // 4),
                     2,
                 ),
-                brightness_trend=round(float(seg[-1, 4] - seg[0, 4]), 0),
+                brightness_trend=round(float(seg[-1, 4] - seg[0, 4]), 0) if seg.shape[1] > 4 else brightness_trend,
                 lead_density=round(_density(onsets["lead"][0], t0, t1, nb), 2) if "lead" in onsets else 0.0,
-                stutter=round(
-                    float(feats["stutter_strength"][int(t0 * fps) : max(int(t1 * fps), int(t0 * fps) + 1)].mean()), 2
-                )
+                stutter=round(_frame_mean(feats, "stutter_strength", fps, t0, t1, clamp_frames), 2)
                 if "stutter_strength" in feats
                 else 0.0,
-                lead_presence=round(
-                    float(feats["lead_tonal"][int(t0 * fps) : max(int(t1 * fps), int(t0 * fps) + 1)].mean()), 2
-                )
+                lead_presence=round(_frame_mean(feats, "lead_tonal", fps, t0, t1, clamp_frames), 2)
                 if "lead_tonal" in feats
                 else 0.0,
             )
@@ -181,6 +191,72 @@ def _phrases_from(feats, fps, beat_times, db_times, bars, onsets, segments) -> l
     for i, ph in enumerate(phrases):
         ph.drop_score = drop_score(ph, phrases[i - 1] if i else None)
     return phrases
+
+
+class SpanMeasurements:
+    """Re-measure edited spans using the cached audio frames and the original whole-track bars."""
+
+    def __init__(self, analysis):
+        self.analysis = analysis
+        self.feats = {"rms": analysis.rms_db, **analysis.bands_db}
+        if (
+            analysis.fps <= 0
+            or not len(analysis.rms_db)
+            or any(len(v) != len(analysis.rms_db) for v in self.feats.values())
+        ):
+            raise ValueError("Cannot measure song sections without matching audio frames")
+        if analysis.stutter_strength is not None:
+            if len(analysis.stutter_strength) != len(analysis.rms_db):
+                raise ValueError("Cannot measure song sections with mismatched stutter frames")
+            self.feats["stutter_strength"] = analysis.stutter_strength
+        if analysis.lead_tonal is not None:
+            if len(analysis.lead_tonal) != len(analysis.rms_db):
+                raise ValueError("Cannot measure song sections with mismatched tonal frames")
+            self.feats["lead_tonal"] = analysis.lead_tonal
+        if analysis.centroid is None or len(analysis.centroid) != len(analysis.rms_db):
+            raise ValueError("Cannot measure song sections without matching brightness frames")
+        if analysis.tempo_ramps is None:
+            raise ValueError("Cannot measure song sections without tempo-ramp boundaries")
+        self.feats["centroid"] = analysis.centroid
+        self.tempo_ramps = analysis.tempo_ramps
+        downbeats = analysis.downbeats
+        self.bars = (
+            downbeats
+            if len(downbeats) and downbeats.dtype.kind == "f"
+            else analysis.beats[downbeats]
+            if len(downbeats)
+            else analysis.beats[::4]
+        )
+        if len(self.bars) < 3:
+            self.bars = analysis.beats[::4]
+        if len(self.bars) < 2:
+            self.bars = np.array([0.0, analysis.duration])
+        self.reference = _bar_features(self.feats, analysis.fps, analysis.beats, self.bars, clamp=True)
+
+    def measure(self, start: float, end: float) -> Phrase:
+        a = self.analysis
+        boundaries = np.array([start, *(t for t in self.bars if start < t < end), end])
+        bars = _bar_features(self.feats, a.fps, a.beats, boundaries, clamp=True)
+        measured = _phrases_from(
+            self.feats, a.fps, a.beats, boundaries, bars, a.onsets, [(0, len(bars))],
+            reference_bars=self.reference, clamp_frames=True,
+        )[0]  # fmt: skip
+        if len(bars) == 1:  # A sub-bar piece has no distinct first and last bars to compare.
+            middle = (start + end) / 2
+            first = _frame_mean(self.feats, "centroid", a.fps, start, middle, True)
+            last = _frame_mean(self.feats, "centroid", a.fps, middle, end, True)
+            measured.brightness_trend = round(last - first, 0)
+        measured.ramp = ramps.share(self.tempo_ramps, start, end)
+        return measured
+
+
+def instruments_in_span(instruments: dict, start: float, end: float) -> str | None:
+    t, probs, names = instruments["t"], instruments["probs"], instruments["names"]
+    mask = (t >= start) & (t < end)
+    if not mask.any():
+        return None
+    mean = probs[mask].mean(0)
+    return ", ".join(f"{names[j]} {mean[j]:.2f}" for j in np.argsort(-mean)[:3] if mean[j] >= 0.15)
 
 
 BUILD_MIN_BARS, BUILD_MAX_BARS = 4, 16  # a build-up before a drop lasts this many bars
