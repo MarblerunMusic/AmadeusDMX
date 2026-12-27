@@ -321,6 +321,22 @@ public class ShowLogicTests
         DeckInfo D(double vol) => new() { Deck = 1, Track = "a", Vol = vol, Play = true, Status = s };
         Assert.Equal(Decks.Shape([D(0.2)], null), Decks.Shape([D(0.9)], null));
         Assert.NotEqual(Decks.Shape([D(0.2)], null), Decks.Shape([D(0.2) with { Play = false }], null));
+        Assert.Equal(Decks.Shape([D(0.2)], null), Decks.Shape([D(0.2) with { Status = null }], null));
+        Assert.Equal(Decks.Shape([D(0.2)], null), Decks.Shape([D(0.2) with { Status = s with { Elapsed = 76, AiDone = 4 } }], null));
+    }
+
+    [Fact]
+    public void DeckProgressUpdatesKeepTheExistingSteps()
+    {
+        var status = new TrackStatus { Analysis = "done", Stems = "running", Elapsed = 75, Ai = "running", AiDone = 3 };
+        var initial = Decks.Shown(status);
+        Assert.True(Decks.SameStepLayout(initial, Decks.Shown(status with { Elapsed = 76, AiDone = 4, AiTotal = 10 })));
+        Assert.False(Decks.SameStepLayout(initial, Decks.Shown(status with { Stems = "done" })));
+        Assert.False(Decks.SameStepLayout(initial, Decks.Shown(status with { Elapsed = null })));
+        Assert.False(Decks.SameStepLayout(initial, Decks.Shown(status with { Writing = true })));
+        var timecode = status with { Timecode = "running", TimecodeStep = 1, TimecodeSteps = 4 };
+        Assert.True(Decks.SameStepLayout(Decks.Shown(timecode), Decks.Shown(timecode with { TimecodeStep = 2, TimecodeSteps = 5 })));
+        Assert.False(Decks.SameStepLayout(Decks.Shown(timecode), Decks.Shown(timecode with { Timecode = "done", Lights = "timecode", TimecodeFrom = "saved" })));
     }
 
     [Fact]

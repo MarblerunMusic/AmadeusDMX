@@ -458,10 +458,16 @@ public static class Decks
         return GenreArt.Ready(all.Select(x => x.State)) ? [new(L("Ready"), "checkmark", "done"), .. all.Where(x => x.NeedsPack)] : all;
     }
 
-    /// What the card shows, without the volumes and the link's numbers (which move all the time): the card is rebuilt only when this changes.
+    /// The stable parts of the card; volumes, preparation steps and the link's numbers update separately.
     public static string Shape(IReadOnlyList<DeckInfo> decks, LinkStatus? link) =>
-        string.Join("|", decks.Select(d => $"{d.Deck}:{d.Track}:{d.Play}:{d.Genre}:{d.GenreSource}:{d.Style}:{d.Status}"))
+        string.Join("|", decks.Select(d => $"{d.Deck}:{d.Track}:{d.Play}:{d.Genre}:{d.GenreSource}:{d.Style}"))
         + (link is null ? "" : $"#{link.Name}:{link.Up}:{string.Join(",", link.Fetching)}");
+
+    /// A counter can change in place; a different chip or appearance needs a new steps panel.
+    public static bool SameStepLayout(IReadOnlyList<Step> a, IReadOnlyList<Step> b) =>
+        a.Count == b.Count && a.Zip(b).All(pair =>
+            (pair.First with { Extra = null }) == (pair.Second with { Extra = null })
+            && (pair.First.Extra is null) == (pair.Second.Extra is null));
 }
 
 // MARK: the director (DirectorInspector)
