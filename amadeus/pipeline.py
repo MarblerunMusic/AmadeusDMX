@@ -87,8 +87,9 @@ def _sections_key(a) -> str:
     import hashlib
 
     if any(p.manual_section for p in a.phrases):
-        sections = [(p.start, p.end, p.manual_section, p.part, p.drop_score) for p in a.phrases]
-        return "u" + hashlib.sha1(repr(sections).encode()).hexdigest()[:12]
+        from amadeus.audio.edits import plan_signature
+
+        return "u2" + plan_signature(a)
     starts = ",".join(f"{p.start:.2f}" for p in a.phrases)
     return "p" + hashlib.sha1(starts.encode()).hexdigest()[:6]
 

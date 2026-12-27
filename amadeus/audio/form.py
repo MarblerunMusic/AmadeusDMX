@@ -69,6 +69,12 @@ def _apart(x: np.ndarray, y: np.ndarray) -> float:
     return float(1 - (s.max(axis=1).mean() + s.max(axis=0).mean()) / 2)
 
 
+def vocal_share(sung: np.ndarray, alive: np.ndarray, fps: float, start: float, end: float) -> float:
+    s = slice(int(start * fps), max(int(end * fps), int(start * fps) + 1))
+    al = alive[s]
+    return round(float(sung[s][al].mean()), 2) if al.any() else 0.0
+
+
 def _vocals(a: Analysis, path: Path) -> bool:
     """Per phrase the share a voice sings the lead (Phrase.vocal); False when the track isn't separated."""
     from amadeus.audio import stems as stemlib
@@ -78,9 +84,7 @@ def _vocals(a: Analysis, path: Path) -> bool:
         return False
     sung, alive, fps = got
     for p in a.phrases:
-        s = slice(int(p.start * fps), max(int(p.end * fps), int(p.start * fps) + 1))
-        al = alive[s]
-        p.vocal = round(float(sung[s][al].mean()), 2) if al.any() else 0.0
+        p.vocal = vocal_share(sung, alive, fps, p.start, p.end)
     return True
 
 

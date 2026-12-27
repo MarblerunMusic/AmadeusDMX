@@ -333,7 +333,14 @@ def _finish(a: Analysis, path: Path, original: Path) -> Analysis:
     if edits.DIR.exists():
         saved = edits.load_file(original)
         if saved is not None:
-            edits.apply(a, saved.edits)
+            vocal = None
+            if any(p.vocal >= 0 for p in a.phrases):
+                from amadeus.audio import stems
+
+                vocal = stems.vocal_presence(path)
+                if vocal is None:
+                    raise ValueError(f"Vocal analysis disappeared while preparing {original.name}")
+            edits.apply(a, saved.edits, vocal=vocal)
     if call.program == "cinematic":
         a.hits = hits.aligned(hits.load_or_detect(path), a.onsets)
     return a
@@ -360,15 +367,13 @@ def _with_notes(a: Analysis, path: Path) -> Analysis:
         a.synth_notes = notes
         a.instruments = stemlib.load_instruments(path)
         if a.instruments is not None:
+            from amadeus.audio.phrases import instruments_in_span
+
             _split_on_melody(a)
-            t, probs, names = a.instruments["t"], a.instruments["probs"], a.instruments["names"]
             for ph in a.phrases:
-                m = (t >= ph.start) & (t < ph.end)
-                if m.any():
-                    mean = probs[m].mean(0)
-                    ph.instruments = ", ".join(
-                        f"{names[j]} {mean[j]:.2f}" for j in np.argsort(-mean)[:3] if mean[j] >= 0.15
-                    )
+                names = instruments_in_span(a.instruments, ph.start, ph.end)
+                if names is not None:
+                    ph.instruments = names
     return a
 
 

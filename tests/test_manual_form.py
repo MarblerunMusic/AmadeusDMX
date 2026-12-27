@@ -3,10 +3,11 @@
 import copy
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from amadeus import pipeline
-from amadeus.audio import analysis, edits, form, genre, halftime
+from amadeus.audio import analysis, edits, form, genre, halftime, stems
 from amadeus.director import RuleDirector, direct
 from amadeus.director.cinematic import CinematicDirector
 from amadeus.director.lightshow import LightshowDirector
@@ -198,3 +199,118 @@ def test_invalid_duration_is_reported_without_mutating_the_analysis():
     with pytest.raises(ValueError, match="duration"):
         edits.apply(a, edits.SongEdits(a.duration + 1, (edits.Section(0, 1, "intro"),)))
     assert a.phrases == before
+
+
+def test_split_spans_are_measured_from_their_own_audio():
+    a = synthetic_analysis()
+    p = a.phrases[2]
+    middle = (p.start + p.end) / 2
+    frames = np.arange(len(a.rms_db)) / a.fps
+    a.rms_db = np.where(frames < middle, -50.0, -10.0)
+    a.bands_db = {name: a.rms_db.copy() for name in a.bands_db}
+    a.stutter_strength = np.where(frames < middle, 0.1, 0.9)
+    a.lead_tonal = np.where(frames < middle, 0.2, 0.8)
+    kicks = a.beats[a.beats >= middle]
+    a.onsets["kick"] = (kicks, np.ones(len(kicks)))
+    p.vocal = 0.5
+    fps = 10.0
+    vocal_t = np.arange(int(a.duration * fps) + 1) / fps
+    sung = vocal_t >= middle
+    vocal = (sung, np.ones(len(sung), dtype=bool), fps)
+    a.instruments = {
+        "t": np.array([p.start + 1, middle + 1]),
+        "probs": np.array([[0.9, 0.05], [0.05, 0.9]]),
+        "names": ["synth", "guitar"],
+    }
+
+    edits.apply(a, edits.SongEdits(a.duration, (edits.Section(middle, p.end, "chorus"),)), vocal=vocal)
+    first = next(part for part in a.phrases if part.start == p.start)
+    second = next(part for part in a.phrases if part.start == middle)
+    assert first.loudness_pct < second.loudness_pct
+    assert first.low_pct < second.low_pct
+    assert (first.kick_ratio, second.kick_ratio) == (0.0, 1.0)
+    assert (first.stutter, second.stutter) == (0.1, 0.9)
+    assert (first.lead_presence, second.lead_presence) == (0.2, 0.8)
+    assert (first.vocal, second.vocal) == (0.0, 1.0)
+    assert (first.instruments, second.instruments) == ("synth 0.90", "guitar 0.90")
+
+
+def test_label_only_changes_preserve_existing_measurements():
+    a = synthetic_analysis()
+    p = copy.deepcopy(a.phrases[2])
+    edits.apply(a, edits.SongEdits(a.duration, (edits.Section(p.start, p.end, "verse"),)))
+    result = a.phrases[2]
+    assert (result.bars, result.bpm, result.loudness_pct, result.kick_ratio, result.brightness_trend) == (
+        p.bars,
+        p.bpm,
+        p.loudness_pct,
+        p.kick_ratio,
+        p.brightness_trend,
+    )
+
+
+def test_split_uses_separated_vocals_after_reloading_analysis(cached_track, monkeypatch):
+    source, automatic = cached_track
+    p = automatic.phrases[2]
+    middle = (p.start + p.end) / 2
+    edits.save(
+        edits.identify(source),
+        edits.SongEdits(automatic.duration, (edits.Section(middle, p.end, "verse"),)),
+        scope="shared",
+    )
+    before = analysis.analyze(source, cache_dir=source.parent, verbose=False)
+    fps = 10.0
+    vocal_t = np.arange(int(automatic.duration * fps) + 1) / fps
+    sung = vocal_t >= middle
+    monkeypatch.setattr(stems, "vocal_presence", lambda path: (sung, np.ones(len(sung), bool), fps))
+
+    def facts(a, path):
+        a.phrases[2].vocal = 0.5
+        return {"song": False}
+
+    monkeypatch.setattr(form, "facts", facts)
+    a = analysis.analyze(source, cache_dir=source.parent, verbose=False)
+    assert next(part for part in a.phrases if part.start == p.start).vocal == 0.0
+    assert next(part for part in a.phrases if part.start == middle).vocal == 1.0
+    assert pipeline._sections_key(a) != pipeline._sections_key(before)
+
+
+def test_missing_vocal_data_does_not_partially_apply_edits():
+    a = synthetic_analysis()
+    a.phrases[2].vocal = 0.5
+    before = copy.deepcopy(a.phrases)
+    p = a.phrases[2]
+    with pytest.raises(ValueError, match="vocal analysis"):
+        edits.apply(a, edits.SongEdits(a.duration, (edits.Section(p.start + 1, p.end, "verse"),)))
+    assert a.phrases == before
+
+
+def test_subframe_section_at_the_end_has_finite_measurements():
+    a = synthetic_analysis()
+    start = a.duration - 0.001
+    edits.apply(a, edits.SongEdits(a.duration, (edits.Section(start, a.duration, "outro"),)))
+    p = a.phrases[-1]
+    assert p.start == start
+    assert np.isfinite([p.loudness_pct, p.low_pct, p.stutter, p.lead_presence]).all()
+
+
+def test_splitting_without_a_beatgrid_keeps_measurements_finite():
+    a = synthetic_analysis()
+    a.beats = np.array([])
+    a.downbeats = np.array([], dtype=int)
+    p = a.phrases[2]
+    middle = (p.start + p.end) / 2
+    edits.apply(a, edits.SongEdits(a.duration, (edits.Section(middle, p.end, "verse"),)))
+    split = next(part for part in a.phrases if part.start == middle)
+    assert np.isfinite([split.bpm, split.loudness_pct, split.kick_ratio, split.stutter]).all()
+
+
+def test_manual_plan_key_changes_when_stems_change_the_measured_music():
+    a = synthetic_analysis()
+    a.phrases[2].manual_section = "verse"
+    first = pipeline._sections_key(a)
+    a.phrases[2].vocal = 0.75
+    second = pipeline._sections_key(a)
+    a.synth_notes = (np.array([1.0]), np.array([0.5]), np.array([0.8]))
+    third = pipeline._sections_key(a)
+    assert len({first, second, third}) == 3
