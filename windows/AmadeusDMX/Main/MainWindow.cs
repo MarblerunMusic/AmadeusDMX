@@ -5,6 +5,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using AmadeusLink;
+using Windows.System;
 
 namespace AmadeusDMX;
 
@@ -153,7 +154,41 @@ public sealed partial class MainWindow : Window
             new EngineButton(_model, this).Build(),
             inspector,
             UI.IconButton("arrow.down.to.line", L("Minimise to notification area (the show and LED wall keep running)"), MinimiseToTray)
-        ).Padding(16, 8);
+        );
+        var bar = new Grid { ColumnSpacing = 8, Padding = new Thickness(16, 8, 16, 8) };
+        // the title and the status share what is left; both cut their text short when the window is narrow
+        GridLength Star(double w) => new(w, GridUnitType.Star);
+        foreach (var width in new[] { Star(2), GridLength.Auto, Star(3), GridLength.Auto })
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+        bar.ColumnDefinitions[0].MinWidth = 140;  // (a star column ignores its content's MinWidth)
+        foreach (var (cell, column) in new (FrameworkElement, int)[] { (titles, 0), (showOnly, 1), (pill, 2), (tools, 3) })
+        {
+            Grid.SetColumn(cell, column);
+            bar.Children.Add(cell);
+        }
+        // short on room (a narrow window): the menus fold to their icons, so the tools on the right keep their place.
+        // What the bar needs is measured with the menus' names showing; folded, the last such measure decides when
+        // there is room to unfold again.
+        double full = 0;
+        void Fit()
+        {
+            if (!_model.CompactToolbar)
+            {
+                var inf = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
+                showOnly.Measure(inf);
+                tools.Measure(inf);
+                full = bar.Padding.Left + bar.Padding.Right + 3 * bar.ColumnSpacing
+                       + 140 + 170   // the title's least, and room for the status and its time
+                       + showOnly.DesiredSize.Width + tools.DesiredSize.Width;
+            }
+            var compact = bar.ActualWidth > 0 && bar.ActualWidth < full;
+            if (compact != _model.CompactToolbar) _model.CompactToolbar = compact;
+            // folded, the title gives way too (on the Show page the status beside it names the track as well)
+            bar.ColumnDefinitions[0].MinWidth = compact ? 48 : 140;
+        }
+        bar.SizeChanged += (_, _) => Fit();
+        tools.SizeChanged += (_, _) => Fit();      // Start becomes Stop, another mode's name
+        showOnly.SizeChanged += (_, _) => Fit();   // another set or rig, the Show page and back
         bar.BindAll(_model, Titles);
         bar.Bind(_model.Feed, nameof(LiveFeed.Hello), Titles);
         return bar;
@@ -180,6 +215,41 @@ public sealed partial class MainWindow : Window
         AppWindow.Show();
         Activate();
     }
+
+    /// View › Clean Stage for Recording, and back: to the Show page first.
+    public void ToggleCleanStage()
+    {
+        if (!_model.CleanStage) _model.Section = Section.Show;
+        _model.CleanStage = !_model.CleanStage;
+    }
+
+    AppWindowPresenterKind? _beforeClean;
+
+    /// Full screen on the display the window is on (a 16:9 screen gives a 16:9 picture), and out again; the pointer
+    /// hides until the mouse moves.
+    void CleanStageScreen(bool clean)
+    {
+        var kind = AppWindow.Presenter.Kind;
+        if (clean && kind != AppWindowPresenterKind.FullScreen)
+        {
+            _beforeClean = kind;
+            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            // after the switch to full screen has settled (it moves the window under the pointer, which shows it again)
+            var t = DispatcherQueue.CreateTimer();
+            t.Interval = TimeSpan.FromSeconds(0.6);
+            t.IsRepeating = false;
+            t.Tick += (_, _) => { if (_model.CleanStage) SetCursor(IntPtr.Zero); };
+            t.Start();
+        }
+        else if (!clean && _beforeClean is { } before)
+        {
+            _beforeClean = null;
+            AppWindow.SetPresenter(before == AppWindowPresenterKind.FullScreen ? AppWindowPresenterKind.Overlapped : before);
+        }
+    }
+
+    /// No pointer until the mouse moves (the next move sets the cursor again).
+    [DllImport("user32.dll")] static extern IntPtr SetCursor(IntPtr cursor);
 
     string Subtitle()
     {

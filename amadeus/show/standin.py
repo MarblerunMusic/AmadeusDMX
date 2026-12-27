@@ -139,9 +139,16 @@ def groove_analysis(bpm: float, duration: float, kind: str = "groove") -> Analys
 
 
 def build(
-    rig: dict, bpm: float, duration: float, style_genre: str = "", real_output: bool = False, wall_only: bool = False
+    rig: dict,
+    bpm: float,
+    duration: float,
+    style_genre: str = "",
+    real_output: bool = False,
+    kind: str = "groove",
+    wall_only: bool = False,
 ) -> tuple:
-    """(analysis, plan, engine, NAME): the stand-in show, in the same form as TrackShows' shows."""
+    """(analysis, plan, engine, NAME): the stand-in show, in the same form as TrackShows' shows. `kind` AMBIENCE: the
+    operator's slow light (engine/ambience.py), in one mood: the loop goes round without a seam."""
     from amadeus.director import RuleDirector, direct
     from amadeus.director.style import style_for
     from amadeus.engine import Engine
@@ -160,6 +167,8 @@ def build(
         bool(rig.get("stage", {}).get("outdoor")),
     )
     plan = direct(a, d, verbose=False)
+    if kind == prefs.AMBIENCE:
+        plan = [dataclasses.replace(p, palette=plan[0].palette) for p in prefs.ambience(plan, "on")]
     if wall_only:
         from amadeus.show.tracks import WallEngine
 
@@ -178,11 +187,23 @@ class StandIns:
     track's length. When the DJ software says which part of the track plays (djay: Buildup, Drop, Breakdown …), the
     groove plays as that part (KINDS); the part it says comes next is built ahead."""
 
-    def __init__(self, rig: dict, real_output: bool = False, style_genre=lambda: "", wall_only: bool = False):
-        self.rig, self.real_output, self.style_genre = rig, real_output, style_genre
+    def __init__(
+        self,
+        rig: dict,
+        real_output: bool = False,
+        style_genre=lambda: "",
+        wall_only: bool = False,
+        ambient=lambda: False,
+        helpers=None,
+    ):
+        self.helpers = helpers  # processes for the building, beside a running light loop (show/helper.py)
+        self.rig, self.real_output, self.style_genre, self.ambient = rig, real_output, style_genre, ambient
         self.wall_only = wall_only
-        self.shows: dict[tuple, tuple] = {}  # (deck, bpm, the set's style) → show (an engine per deck: it keeps state)
-        self.building: set[tuple] = set()
+        self.shows: dict[tuple, tuple] = {}  # (deck, bpm, style, kind) → show (an engine per deck: it keeps state)
+        self.playing: dict[int, tuple] = {}  # deck → (kind, show) it last got: kept while the next kind builds
+        self.wanted: dict[int, list] = {}  # deck → the stand-ins it asked for last, most needed first
+        self.builders: set[int] = set()  # decks with a build running: one at a time each, never a thread per ask
+        self.tempo: dict[int, tuple] = {}  # deck → (its tempo at the last ask, when it last moved a little)
         self.said: set[tuple] = set()  # (deck, file, bpm) already logged
         self.last_bpm = 0.0  # the tempo the night last played at: for a track whose own tempo nobody knows
         self.lock = threading.Lock()
@@ -244,10 +265,11 @@ class StandIns:
             pos = (round((b - bar_beat) / 4) * 4 + bar_beat) * beat
         return min(max(pos, 0.0) % show[0].duration, show[0].duration - 0.05)
 
-    def _build(self, key: tuple):
-        _, bpm, style = key
-        try:
-            show = build(self.rig, bpm, LOOP_PHRASES * BARS * 4 * 60.0 / bpm, style, self.real_output, self.wall_only)
+    def _builder(self, n: int):
+        """Deck n's stand-ins, one after another, always the one it asks for now: a tempo glide (an automix, a
+        pitch ride with no track tempo known) asks for a new tempo every frame, and a thread for each once piled
+        up hundreds, starving the analysis of the very track it stood in for."""
+        while True:
             with self.lock:
                 key = next((k for k in self.wanted.get(n, ()) if k not in self.shows), None)
                 if key is None:
@@ -259,8 +281,8 @@ class StandIns:
         n, bpm, style, kind = key
         try:
             what = (bpm, LOOP_PHRASES * BARS * 4 * 60.0 / bpm, style, self.real_output, kind)
-            show = self.helpers.groove(self.rig, *what) if self.helpers is not None else None
-            show = show or build(self.rig, *what)
+            show = self.helpers.groove(self.rig, *what) if self.helpers is not None and not self.wall_only else None
+            show = show or build(self.rig, *what, wall_only=self.wall_only)
         except BaseException as e:  # noqa: BLE001 - a stand-in must never stop the show
             print(f"  ⚠ no stand-in show at {bpm:.1f} BPM: {e}")
             show = None

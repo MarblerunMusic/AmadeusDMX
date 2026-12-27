@@ -1,6 +1,43 @@
 // The show: the stage edge to edge, glass panels floating over it, the night and the director in the side column.
 namespace AmadeusDMX;
 
+/// The show's side column: the night first (what the operator plays during the night), the director's reasoning
+/// as a second tab.
+public sealed class SidePanel(AppModel model)
+{
+    public FrameworkElement Build()
+    {
+        var feed = model.Feed;
+        var tabs = UI.Segmented([SideTab.Night, SideTab.Director], model.SideTab,
+            t => t == SideTab.Night ? L("Night") : L("Director"), t => model.SideTab = t).Padding(14, 10);
+        tabs.HorizontalAlignment = HorizontalAlignment.Center;
+        tabs.Width = 260;   // one compact switch at the top of the column, its two halves alike
+        tabs.Bind(model, nameof(AppModel.SideTab), s =>
+        {
+            // the Why on the track card switches it too
+            foreach (var b in s.Children.OfType<Microsoft.UI.Xaml.Controls.Primitives.ToggleButton>())
+                b.IsChecked = b.Tag is SideTab t && t == model.SideTab;
+        });
+        // each built once and kept: the scroll positions and the open folds stay put
+        var night = new NightCard(model, docked: true).Build();
+        var director = new DirectorInspector(model).Build();
+        var noShow = UI.Unavailable("moon.stars", L("No Show Running"), L("Start the show (Ctrl+R) for the night's controls."))
+            .Margin(0, 80, 0, 0).Align(VerticalAlignment.Top);
+        var host = new ContentControl
+        {
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, IsTabStop = false,
+        };
+        void Show(FrameworkElement _)
+        {
+            var shown = model.SideTab == SideTab.Director ? director
+                : feed.Arc is not null && feed.State == FeedState.Connected ? night : noShow;
+            if (!ReferenceEquals(host.Content, shown)) host.Content = shown;
+        }
+        host.Bind(model, nameof(AppModel.SideTab), Show).Bind(feed, [nameof(LiveFeed.Arc), nameof(LiveFeed.State)], Show);
+        return UI.VStack(0, tabs, host.Grow());
+    }
+}
+
 public sealed class ShowView(AppModel model, StageSettings stage)
 {
     /// The stage's camera, haze, LED wall… (Swift's StageController, a @StateObject of the window): kept while

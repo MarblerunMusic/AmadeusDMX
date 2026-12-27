@@ -48,9 +48,13 @@ def save_rig(req):
         name = store.safe_name(req.query["set"])
         if not problems:
             set_doc, _ = store.split(rig, name, {})
-            store.sets.save(name, set_doc)
+            try:
+                store.sets.save(name, set_doc, loaded=rig.get(store.LOADED))
+            except links.LinkError as e:
+                problems = [str(e)]
+        if not problems:
             keep_output(rig)
-        return {"saved": not problems, "problems": problems, "warnings": fxlib.overlaps(rig)}
+        return _saved(problems, rig, name)
     if req.query.get("structure") and req.query.get("rig"):  # the rig alone (no set placed on it)
         name = store.safe_name(req.query["rig"])
         doc = store.rigs.load(name)
@@ -63,9 +67,24 @@ def save_rig(req):
         return {"saved": True, "problems": []}
     problems = fxlib.validate(rig) + outputs.validate(rig)
     if not problems:
-        req.show.save(rig)
+        try:
+            req.show.save(rig)
+        except links.LinkError as e:
+            problems = [str(e)]
+    if not problems:
         keep_output(rig)
-    return {"saved": not problems, "problems": problems, "warnings": fxlib.overlaps(rig)}
+    return _saved(problems, rig, req.show.set if not req.show.file else None)
+
+
+def _saved(problems: list[str], rig: dict, set_name: str | None) -> dict:
+    """A save's answer: its overlaps, and those its linked lights now have in the other sets they are in."""
+    from amadeus.rig import links
+
+    out = {"saved": not problems, "problems": problems, "warnings": fxlib.overlaps(rig)}
+    if set_name and not problems:
+        out["warnings"] += links.overlaps_elsewhere(set_name)
+        out["linked_sets"] = links.linked_sets(set_name)
+    return out
 
 
 def ai_key(req=None) -> dict:
@@ -430,7 +449,7 @@ def _identify(rig: dict, ids: list[str]):
     from amadeus.engine.state import State
     from amadeus.rig.loader import load_rig_dict
 
-    rig = load_rig_dict(rig)
+    rig = load_rig_dict(rig, keep_unplaced=True, parts=False)  # a fixture waiting on the floor is still named
     steps = identify_steps(rig, ids)
     sender = usbshare.lease(rig)
     try:
@@ -651,6 +670,7 @@ def _wiring(rig: dict) -> str:
 
 def _test_loop():
     from amadeus.dmx import usbshare
+    from amadeus.dmx import lamps
     from amadeus.dmx.artnet import hold, release
     from amadeus.engine.state import State
 

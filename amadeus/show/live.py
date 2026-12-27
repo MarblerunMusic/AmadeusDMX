@@ -245,8 +245,9 @@ async def run(
 
     if wall_only and artnet_ip:
         raise ValueError("LED wall mode cannot be combined with DMX output")
-    if not isinstance(sys.stdout, _Tee):
-        sys.stdout = _Tee(sys.stdout, cache / "live.log")
+    runlog = None if isinstance(sys.stdout, Tee) else RunLog(cache)
+    if runlog and runlog.previous:
+        print(f"The last run's log: {runlog.previous}")
     show = show or store.current()
     listener = open_listener(remote, code, cache, source, source_opts)
     dj = getattr(listener, "label", "VirtualDJ")
@@ -257,11 +258,21 @@ async def run(
 
         rig = {**rig, "screen": rig.get("screen") or True}
     sender = open_output(rig, None if artnet_ip == "rig" else artnet_ip) if artnet_ip else None
-    shows = TrackShows(rig, director, cache, real_output=drives_real_lights(sender, rig), wall_only=wall_only)
+    helpers = Helpers()  # the tracks are prepared beside the light loop, not in it
+    shows = TrackShows(
+        rig, director, cache, real_output=drives_real_lights(sender, rig), wall_only=wall_only, helpers=helpers
+    )
     follower = DirectorFollower(show, shows) if follow_set else None
     if wall_only:
         rig = wall_rig(rig)
-    standins = StandIns(rig, shows.real_output, lambda: shows.named or shows.set_genre.current or "", wall_only)
+    standins = StandIns(
+        rig,
+        shows.real_output,
+        lambda: shows.named or shows.set_genre.current or "",
+        wall_only=wall_only,
+        ambient=lambda: not arc.lightshow and prefs.ambient(arc.prefs),
+        helpers=helpers,
+    )
     handover: dict[int, tuple] = {}  # per deck: (when its new show took over, the show it fades out of, a stand-in?)
     waiting: dict[int, tuple] = {}  # per deck: (its new plan's show, the track time it takes over, from when)
     own: dict[int, tuple] = {}  # per deck: (file, its own show last played)
@@ -498,6 +509,10 @@ async def run(
                     arc.observe(wall)
                 if not wall_only:
                     arc.haze(states, engine, t, period)  # the operator's haze push, with or without music
+                    arc.joe(states)  # Uncle Joe: the uplighting stays lit, whatever plays (or nothing)
+                    if engine is not None:
+                        engine._caps(states)  # (again: nothing the night adds may lift a group past its ceiling)
+                    dj_spots.light(states, wall)  # the DJ lit, whatever played or the night added (engine/djspot.py)
 
                 if sender:
                     unis: dict[int, bytearray] = {}

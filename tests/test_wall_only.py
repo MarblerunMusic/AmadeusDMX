@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -25,6 +25,7 @@ def test_wall_only_prepares_rules_then_selected_director_without_separating(tmp_
     shows = tracks.TrackShows(rig, "openai", tmp_path, wall_only=True)
     analysis = SimpleNamespace(genre="techno", style="", beats=[])
     calls = []
+    prepared = threading.Event()
 
     def get_plan(path, director, redo, **kwargs):
         calls.append((director, kwargs["rig"]))
@@ -32,12 +33,14 @@ def test_wall_only_prepares_rules_then_selected_director_without_separating(tmp_
 
     def install(file, a, plan, director):
         shows.shows[file] = (a, plan, None, director)
+        if director == "openai":
+            prepared.set()
 
     monkeypatch.setattr(pipeline, "get_plan", get_plan)
     monkeypatch.setattr(shows, "_install", install)
     monkeypatch.setattr(shows, "_separate", lambda file: pytest.fail("separation must not run"))
     shows._build(str(song))
-    shows.pool.shutdown()
+    assert prepared.wait(timeout=5)
     assert calls == [("rules", rig), ("openai", rig)]
     assert shows.progress(str(song))["stems"] == "n/a"
     assert shows.progress(str(song))["ai"] == "done"
@@ -86,7 +89,7 @@ def test_live_wall_only_sends_music_and_director_frames_without_dmx(tmp_path, mo
         def fixture_fields(self, states, lasers):
             return self.inner.fixture_fields(states, lasers)
 
-        def send(self, status, fixtures):
+        def send(self, status, fixtures, states):
             frames.append({**status, **fixtures()})
 
     class Server:
@@ -102,7 +105,7 @@ def test_live_wall_only_sends_music_and_director_frames_without_dmx(tmp_path, mo
     async def stop(_):
         raise StopLoop()
 
-    monkeypatch.setattr(live, "_Tee", type(sys.stdout))
+    monkeypatch.setattr(live, "RunLog", lambda cache: None)
     monkeypatch.setattr(live, "open_listener", lambda *args: listener)
     monkeypatch.setattr(live, "open_output", lambda *args: pytest.fail("DMX opened"))
     monkeypatch.setattr(live, "serve_http", lambda *args: SimpleNamespace(shutdown=lambda: None))

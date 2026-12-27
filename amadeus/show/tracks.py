@@ -12,6 +12,7 @@ from amadeus.director.style import SetGenre
 from amadeus.director.timecode import NAME as SHOW_PIECE
 from amadeus.engine import Engine
 from amadeus.engine.timing import TimingMixin
+from amadeus.show.jobs import PLAN, SHOW, STEMS, Jobs
 
 MOVES = ("calm", "moderate", "as directed")
 WRITING_S = 1.0  # a show takes longer than this to write: its deck and the log say so
@@ -26,10 +27,14 @@ class GiveWay(Exception):
 class TrackShows:
     """Analysis + plan + engine per track, built in the background the first time a track appears."""
 
-    def __init__(self, rig: dict, director: str, cache: Path, real_output: bool = False, wall_only: bool = False):
+    def __init__(
+        self, rig: dict, director: str, cache: Path, real_output: bool = False, wall_only: bool = False, helpers=None
+    ):
+        """`helpers` (show/helper.py): processes for the heavy work, beside a running light loop; None: done here."""
         self.rig, self.director, self.cache = rig, director, cache
         self.real_output = real_output
         self.wall_only = wall_only
+        self.helpers = helpers
         self.shows: dict[str, tuple] = {}  # file → (analysis, plan, engine, director used)
         self.pending: set[str] = set()
         self.reshaping: set[str] = set()  # tracks being planned again for a new shape (the night card says so)
@@ -223,68 +228,10 @@ class TrackShows:
             if not Path(file).exists():
                 print(f"  ⚠ {file} not found on disk")
                 return
-            if first:
-                self._step(file, analysis="running")
-                style = self._style_genre(file)
-                quick = SHOW_PIECE if self.lightshow else "rules"  # (the timecode show needs no model: at once)
-                a, plan = get_plan(Path(file), quick, False, rig=self.rig, style_genre=style)  # immediately usable
-                self._step(file, analysis="done")
-                self._install(file, a, plan, _label(a, quick))
-                if self.wall_only:
-                    self._step(file, stems="n/a")
-                elif self._separate(file):  # the lights run meanwhile; then the show gets the synth notes
-                    quick = SHOW_PIECE if self.lightshow else "rules"
-                    a, plan = get_plan(Path(file), quick, False, rig=self.rig, style_genre=style)
-                    self._install(file, a, plan, _label(a, quick))
-            done = quick if first else None
-            with self.lock:
-                showing = self.shows.get(file)
-            a = showing[0] if showing is not None else None
-            restyled = a is not None and not self._in_style(a)
-            if not first and not self.lightshow and showing is not None and (showing[3] == SHOW_PIECE or restyled):
-                # the timecode show switched off, or a named show on or off: the rules' show at once (a model's plan can
-                # take minutes, or fail), then on to the model's
-                a, plan = get_plan(Path(file), "rules", False, rig=self.rig, style_genre=self._style_genre(file))
-                if not self.lightshow:
-                    self._install(file, a, plan, _label(a, "rules"))
-                    done = "rules"
-            # (re)build until the plan of the CURRENT model, in the current named show, is installed
-            while self.wanted() != done or (a is not None and not self._in_style(a)):
-                director = self.wanted()
-                if director not in ("rules", SHOW_PIECE) and not _programmed(a):
-                    self._step(file, ai="running", ai_done=0, ai_total=0, ai_model=director)
-                try:
-                    a, plan = get_plan(
-                        Path(file),
-                        director,
-                        False,
-                        cancel=lambda d=director, n=self.named: self.wanted() != d or self.named != n,
-                        rig=self.rig,
-                        style_genre=self._style_genre(file),
-                        progress=lambda k, n, f=file: self.status[f].update(ai_done=k, ai_total=n),
-                    )
-                except Cancelled:
-                    print(f"  ✗ {Path(file).name}: stopped {director} (decision model or named show switched)")
-                    continue
-                if director == self.wanted() and _programmed(a) and director != SHOW_PIECE:
-                    # a cinematic track is lit by its own program, whichever model is chosen: the model is never
-                    # asked, so it didn't fail either
-                    self._install(file, a, plan, _label(a, director))
-                    self.stood_in.pop(file, None)
-                    if director != "rules":
-                        self._step(file, ai="n/a")
-                elif director == self.wanted():
-                    model = director == "openai" or director.startswith("ollama")
-                    refused = model and aikey.stood_in(plan, director)
-                    self._install(file, a, plan, "rules" if refused else director)
-                    if refused:
-                        self.stood_in[file] = time.monotonic()
-                        self._step(file, ai="failed")
-                    else:
-                        self.stood_in.pop(file, None)
-                        if director not in ("rules", SHOW_PIECE):
-                            self._step(file, ai="done", ai_done=len(plan), ai_total=len(plan))
-                done = director
+            then = fn(file, *args)
+            if then is not None:
+                step, fn, *args = then
+                self.pool.add(step, self._step_of, file, fn, *args)
         except BaseException as e:  # noqa: BLE001 - a bad track must never stop the show
             self.failed[file] = time.monotonic()  # not again for every packet: in RETRY_S, if it's still on a deck
             for step, state in list(self.status.get(file, {}).items()):
@@ -310,7 +257,11 @@ class TrackShows:
 
     def _first_show(self, file: str) -> tuple:
         self._step(file, analysis="running")
-        return STEMS, self._instruments, self._quick(file)
+        done = self._quick(file)
+        if self.wall_only:
+            self._step(file, stems="n/a")
+            return PLAN, self._direct, done
+        return STEMS, self._instruments, done
 
     def _instruments(self, file: str, done: str) -> tuple:
         try:
@@ -441,15 +392,49 @@ class TrackShows:
         the deck's status says which step it is at, and whether it was written now or played from the store."""
         if self.wall_only:
             return WallEngine(a, played)
-        rig = self.rig
+        options = {"real_output": self.real_output, "fog_carry": True, "level": self._level()}
+        name, t0 = Path(file).name, time.monotonic()
+
+        def writing():
+            self._step(file, writing=True)
+            print(f"  ⧗ {name}: writing its show for this rig …", flush=True)
+
+        def slow():
+            print(
+                f"  ⚠ {name}: still writing its show after {SLOW_S:.0f} s, the computer is busy (Perform Only, "
+                "without the 3D stage, leaves it more room)",
+                flush=True,
+            )
+
+        timers = [threading.Timer(WRITING_S, writing), threading.Timer(SLOW_S, slow)]
+        for t in timers:
+            t.daemon = True
+            t.start()
+        try:
+            return self._engine_of(file, a, played, director, options)
+        finally:
+            for t in timers:
+                t.cancel()
+                t.join()  # (one just going off says so before the show is ready, not after)
+            took = time.monotonic() - t0
+            if took >= WRITING_S:
+                print(f"  ⧗ {name}: written in {took:.1f} s", flush=True)
+            self._step(file, writing=False)
+
+    def _made(self, a, played, options: dict, step=None):
+        """The engine, by a helper process when there is one."""
+        engine = self.helpers.write(a, played, self.rig, options, step) if self.helpers is not None else None
+        return Engine(a, played, self.rig, **options) if engine is None else engine
+
+    def _engine_of(self, file: str, a, played, director: str, options: dict):
         if director != SHOW_PIECE:
-            return Engine(a, played, rig, real_output=self.real_output, fog_carry=True, level=self._level())
+            return self._made(a, played, options)
         from amadeus.engine import timecode as tc
 
         self._step(file, timecode="running", timecode_step=0, timecode_steps=tc.STEPS, timecode_text="")
         step = tc.progress.report = lambda k, text: self._step(file, timecode_step=k, timecode_text=text)
         try:
-            engine = Engine(a, played, rig, real_output=self.real_output, fog_carry=True, level=self._level())
+            engine = self._made(a, played, options, step)
         except BaseException:
             self._step(file, timecode="failed")
             raise

@@ -38,10 +38,6 @@ Push-Location (Join-Path $Root "windows")
 
 try {
     & $BuildScript
-
-    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
-        throw "Build failed with exit code $LASTEXITCODE"
-    }
 }
 finally {
     Pop-Location

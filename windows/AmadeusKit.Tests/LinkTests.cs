@@ -175,16 +175,19 @@ public class LinkTests(ITestOutputHelper output)
         psi.ArgumentList.Add(script);
         psi.ArgumentList.Add(cache.Root);
         psi.Environment["AMADEUS_DATA"] = cache.Root;
+        psi.Environment["PYTHONIOENCODING"] = "utf-8";
         using var p = Process.Start(psi)!;
         var stdout = p.StandardOutput;
         string? line;
         do line = await stdout.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30));  // the engine says more on the way
         while (line is not null && line != "paired");
-        if (line is null && (await p.StandardError.ReadToEndAsync()).Contains("ModuleNotFoundError"))
+        var stderr = line is null ? await p.StandardError.ReadToEndAsync() : "";
+        if (line is null && stderr.Contains("ModuleNotFoundError"))
         {
             output.WriteLine("the engine's Python lacks its packages: skipped");
             return;
         }
+        if (line is null) output.WriteLine(stderr);
         Assert.Equal("paired", line);
         var feeding = Task.Run(async () =>
         {

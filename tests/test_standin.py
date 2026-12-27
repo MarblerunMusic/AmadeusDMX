@@ -128,7 +128,7 @@ def test_a_tempo_glide_builds_one_at_a_time_and_keeps_few(monkeypatch):
     started = _no_threads(monkeypatch)
     built = []
 
-    def fake_build(rig, bpm, duration, style, real_output, kind):
+    def fake_build(rig, bpm, duration, style, real_output, kind, **kwargs):
         built.append((bpm, kind))
         return (type("A", (), {"bpm": bpm})(),)
 
@@ -183,7 +183,7 @@ def test_a_failed_build_is_not_retried_in_a_loop(monkeypatch):
     _no_threads(monkeypatch)
     calls = []
 
-    def broken(*a):
+    def broken(*a, **kwargs):
         calls.append(a)
         raise ValueError("no")
 

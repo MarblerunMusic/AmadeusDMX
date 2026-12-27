@@ -7,6 +7,8 @@ struct MainView: View {
     @Environment(\.openWindow) private var openWindow
     @StateObject private var stage = StageController()
     @StateObject private var os2l = Os2lController()
+    @State private var camBeforeClean: Bool?   // Show Cam before Clean Stage switched it on
+    @State private var sidebarShown = NavigationSplitViewVisibility.automatic
 
     var body: some View {
         @Bindable var model = model

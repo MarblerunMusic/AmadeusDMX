@@ -61,15 +61,18 @@ public class ReaderLinkTests(ITestOutputHelper output)
         psi.ArgumentList.Add(script);
         psi.ArgumentList.Add(w.Root);
         psi.Environment["AMADEUS_DATA"] = w.Root;
+        psi.Environment["PYTHONIOENCODING"] = "utf-8";
         using var p = Process.Start(psi)!;
         string? line;
         do line = await p.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30));
         while (line is not null && line != "paired");
-        if (line is null && (await p.StandardError.ReadToEndAsync()).Contains("ModuleNotFoundError"))
+        var stderr = line is null ? await p.StandardError.ReadToEndAsync() : "";
+        if (line is null && stderr.Contains("ModuleNotFoundError"))
         {
             output.WriteLine("the engine's Python lacks its packages: skipped");
             return;
         }
+        if (line is null) output.WriteLine(stderr);
         Assert.Equal("paired", line);
         // the pump Link runs (LinkServer.SetSoftware): Mixxx's script 50 times a second, the decks passed on
         var feeding = Task.Run(async () =>

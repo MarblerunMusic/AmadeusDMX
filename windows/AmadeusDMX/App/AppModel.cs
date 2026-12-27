@@ -550,8 +550,8 @@ public sealed class AppModel : Observable
     {
         Set(ref _notifiedShowState, (ShowState?)ShowState, nameof(ShowState));
         Set(ref _notifiedShowTitle, ShowTitle, nameof(ShowTitle));
-        Set(ref _notifiedEngineRunning, (bool?)EngineRunning, nameof(EngineRunning));
         Set(ref _notifiedDjWaiting, DjWaiting, nameof(DjWaiting));
+        Set(ref _notifiedEngineRunning, (bool?)EngineRunning, nameof(EngineRunning));
     }
 
     public ShowState ShowState => Engine.State.Kind switch
