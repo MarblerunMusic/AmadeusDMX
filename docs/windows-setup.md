@@ -70,16 +70,19 @@ stops: it plays with the rule-based director instead.
 
 ## 4. ⭐ Install the optional packs
 
-Two packs are left out of the download to keep it small. Install both: **Settings › General › Optional
+Three packs are left out of the download to keep it small. Install them all: **Settings › General › Optional
 packs** › **Install** next to each one.
 
-- **Instrument analysis** (about 1 GB) brings the **two extra models**:
+- **Genre recognition** (about 20 MB) hears what kind of music plays, so hardstyle, disco, cumbia and the rest get
+  their own show. Without it (and without an OpenAI key or a genre tag in the file) a track's genre is **unknown**
+  and it gets the everyday show. The Show page offers it too. Its models are free for **non-commercial use**.
+- **Instrument analysis** (about 1 GB) includes Genre recognition, and brings the **two extra models**:
   - **instrument separation** (Demucs) splits every track into drums, bass, vocals and the rest;
   - **instrument recognition** (the MTG-Jamendo models) names what plays: synth, piano, guitar, strings, voice…
 
   With them, the accents follow the instrument that leads (the piano in a piano intro, the guitar in a
   rock song), rock and metal play the **drum kit** (kick and snare, the snare ringing out with its reverb),
-  songs get proper **verses and choruses**, and **disco** is recognised by its sound. A track takes about half
+  and songs get proper **verses and choruses**. A track takes about half
   a minute extra to prepare, on your PC. The recognition models are free for **non-commercial use**.
 - **Streamed tracks** (about 20 MB) is what step 5 needs.
 
@@ -117,12 +120,12 @@ try yours at home before a gig. Each one step by step, with what to check when i
 1. Windows doesn't let a program make a MIDI port, so make one once: install **loopMIDI** (free, from
    tobias-erichsen.de) and add a port called exactly `Amadeus DMX`. **Settings › Integrations › Mixxx** then
    says it's ready.
-2. **Start › Start Live Show (Mixxx)** (this copies the mapping into Mixxx), then start Mixxx.
+2. **Start › Start Live Show (Mixxx)** (this copies the mapping into Mixxx), then start or restart Mixxx.
 3. In Mixxx: **Preferences › Controllers › Amadeus DMX**, load the mapping **Amadeus DMX**, tick **Enabled**.
 
 **djay Pro 6** (with a Pro subscription)
-1. In djay: the menu at the top left › **Advanced** › under OSC, click **Start Sending** (leave the target as
-   it is: this computer, port 10000).
+1. In djay: the menu at the top left › **Advanced** › under OSC, switch it on, and start it if
+   its status says it's stopped (leave the target as it is: this computer, port 10000).
 2. **Start › Start Live Show (djay Pro)**.
 
 **DJ on another laptop?** Install **Amadeus Link** on the DJ laptop (Windows or Mac). It shows a 4-digit code

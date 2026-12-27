@@ -69,6 +69,7 @@ picture or words). Frames point into this list.
 | `link` | Amadeus Link: the link's health (offset, jitter, lost packets) |
 | `guard` | what the laser guard did this frame (laser id → note) |
 | `ai_key` | OpenAI refuses the key: the warning to show (only then) |
+| `dj` | what the DJ software does while the show waits, when the integration knows (djay): `silent` (open, sends nothing), `sending` (only then) |
 | `arc` | live mode: the show arc (below) |
 | `limit` | only while the brightness limiter is on: its ceiling, 0.05..1 (the lights get at most this; `fx` shows the show unlimited) |
 
@@ -139,6 +140,8 @@ extrapolated from the moment they were sent.
 `← {"ok": true, "size": n, "mtime": t, "sha256": h}` followed by `n` bytes. Only files the plugin has
 reported are served. The engine checks the SHA-256 and caches the file in `.cache/remote/`.
 
+The code stays the same from one start of Amadeus Link to the next, until *New Code*; after a wrong one an address
+waits 3 seconds before its next try.
 The code protects against accidental and casual misuse on a shared network (a wrong code can't pair, and
 packets can't be forged without the key); it is not meant to stand up to an attacker who can watch the
 pairing.

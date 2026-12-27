@@ -27,6 +27,12 @@ public interface StageEditing
     void DropEnded() { }
     /// The pointer moved over the stage (no button down).
     void Hover(System.Numerics.Vector3 origin, System.Numerics.Vector3 dir) { }
+    /// A selection rectangle drawn over the stage: select what `inside` says is in it (`extend`: Shift held, add to
+    /// what was selected when the rectangle started). `BandEnded` when the button goes up.
+    void Band(Func<System.Numerics.Vector3, bool> inside, bool extend) { }
+    void BandEnded() { }
+    /// Whether a press here may start a selection rectangle instead of picking (nothing there but a zone).
+    bool BandStarts(System.Numerics.Vector3 origin, System.Numerics.Vector3 dir) => false;
 }
 
 public sealed class StageController : Observable
@@ -52,6 +58,10 @@ public sealed class StageController : Observable
 
     bool _autoOrbit;
     public bool AutoOrbit { get => _autoOrbit; set { if (Set(ref _autoOrbit, value) && Renderer is { } r) r.AutoOrbit = value; } }
+
+    bool _showCam;
+    /// Show Cam: the camera moves from shot to shot by itself, for filming the show.
+    public bool ShowCam { get => _showCam; set { if (Set(ref _showCam, value) && Renderer is { } r && r.ShowCam != value) r.ShowCam = value; } }
 
     bool _fly;
     /// Fly through the room: you are the camera.
@@ -102,6 +112,8 @@ public sealed class StageController : Observable
         r.Haze = (float)Haze;
         r.Exposure = (float)Exposure;
         r.AutoOrbit = AutoOrbit;
+        r.ShowCam = ShowCam;
+        r.OnShowCamEnd = () => ShowCam = false;   // (the stage draws on the UI thread)
         r.Fly = Fly;
         r.FollowsRoom = FollowsRoom;
         r.InRoom = FollowsRoom && StageRoom.Shared.On;

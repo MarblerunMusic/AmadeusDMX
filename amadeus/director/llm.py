@@ -21,10 +21,10 @@ from amadeus.director.decision import (
     SPECIAL_NAMES,
     Decision,
 )
-from amadeus.director.prompt import build_prompt, questions_for, synth_riff
+from amadeus.director.prompt import build_prompt, questions_for, shuffled_for_track, synth_riff
 from amadeus.director.rules import PART_SECTION, PER_BEAT, RuleDirector
 from amadeus.director.style import Style
-from amadeus.director.vocabulary import SONG_SECTIONS
+from amadeus.director.vocabulary import SONG_SECTIONS, VOICED
 
 CLUB_SECTION = {"verse": "groove", "chorus": "groove", "bridge": "breakdown"}  # song parts in a club track
 
@@ -34,7 +34,10 @@ MODEL = "gpt-6-luna"
 HOLD_CONFIDENCE = 0.35  # mean look confidence below this, in an unchanged section → keep the previous look
 
 
-PROMPT_VERSION = 27
+PROMPT_VERSION = (
+    33  # 28: interleave; 29: rule looks per track; 30: whole repertoire; 31: a song keeps few looks (night repertoire);
+    # 32: the heads' clock (move_clock: glide or land on the beat); 33: afrobeats/amapiano, a genre's own palette
+)
 
 
 class KeyRefused(Exception):
@@ -60,7 +63,9 @@ class OpenAIDirector:
     ):
         from openai import OpenAI  # imported lazily so the rules mode works without a key
 
-        self.client = OpenAI()
+        self.client = None if aikey.missing() else OpenAI()  # (without a key OpenAI() raises)
+        if self.client is None:
+            aikey.note_missing()  # the rules decide every phrase (KeyRefused)
         self.model = model
         self.cache_file = cache_file
         self.cache = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.exists() else {}
@@ -89,6 +94,9 @@ class OpenAIDirector:
         prompt = build_prompt(
             a, i, history, self.groups, self.lasers, self.screen, self.style, self.theme, self.fog, self.outdoor
         )
+        if not hasattr(self, "base_questions"):
+            self.base_questions = self.questions
+        self.questions = shuffled_for_track(self.base_questions, a.path)  # the movements in this track's own order
         d = self.fallback.decide(a, i, history)  # supplies any refused or failed answer
         d.prompt = prompt
         try:
@@ -123,8 +131,9 @@ class OpenAIDirector:
             d.dynamics, guarded = "impact", True
         if d.section == "drop":  # a drop is where everything energizes
             d.intensity = max(d.intensity, 2)
-            if d.movement in ("still", "nod", "sweep"):
-                d.movement, guarded = ("bounce" if d.head_light in ("flick", "beat") else "step_on_beat"), True
+            if d.movement in ("still", "nod", "sweep"):  # (gliding: a lively loop, not a step)
+                lively = "bounce" if d.head_light in ("flick", "beat") else "step_on_beat"
+                d.movement, guarded = ("circle" if d.move_clock.startswith("flow") else lively), True
             if d.head_light == "off":
                 d.head_light, guarded = "steady", True
             if d.par_accent == "none":
@@ -153,27 +162,21 @@ class OpenAIDirector:
         # High energy keeps moving: loud with a running kick (e.g. the phrases right after a drop).
         ph = a.phrases[i]
         if ph.loudness_pct >= 65 and ph.kick_ratio >= 0.8 and d.movement in ("still", "nod"):
-            d.movement, guarded = ("step_on_beat" if d.formation in ("sync", "fan", "wave") else "circle"), True
+            step = d.formation in ("sync", "fan", "wave") and not d.move_clock.startswith("flow")
+            d.movement, guarded = ("step_on_beat" if step else "circle"), True
 
         # A synth trigger without a riff has nothing to follow.
         if d.trigger == "synth" and synth_riff(a, ph) < 0.4:
             d.trigger, guarded = "eighths", True
         # No beat: percussive triggers have nothing to follow; no robotic note/vocal-following either.
         no_beat = min(0.3, self.style.break_kick) if self.style else 0.3  # (cumbia: its percussion is the beat)
-        if ph.kick_ratio < no_beat and d.trigger in (
-            "kick",
-            "backbeat",
-            "hats",
-            "lead",
-            "dembow",
-            "cumbia",
-            "drums",
-            "dubstep",
-        ):
+        if ph.kick_ratio < no_beat and d.trigger in ("kick", "backbeat", "hats", "lead", *VOICED):
             d.trigger, guarded = "accents", True
         elif self.style and self.style.keep_beat(d):  # the genre's own beat (reggaeton: boom-tac)
             guarded = True
         if self.style and self.style.own_look(d, history):  # the genre's own look (disco: the mirror ball)
+            guarded = True
+        if self.style and self.style.own_colours(d):  # the genre's own palette in its body (amapiano: jozi)
             guarded = True
         # The heads' strobe is for energy: a drop, a peak, the top of a build; elsewhere they play the kick.
         strobing = d.head_light in ("strobe", "hammer")

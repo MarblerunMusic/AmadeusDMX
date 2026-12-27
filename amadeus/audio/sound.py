@@ -11,17 +11,20 @@ import hashlib
 import json
 from pathlib import Path
 
-from amadeus import paths
-from amadeus.audio import cumbia, disco, dubstep, hardcore, hardstyle
+from amadeus import paths, system
+from amadeus.audio import afro, cumbia, disco, dubstep, families, hardcore, hardstyle
+from amadeus.audio import styles as stylelib
 
 CACHE = paths.CACHE / "styles"
-VERSION = 5  # (3: hardstyle and hardcore, heard in the same pass; 4: cumbia; 5: dubstep)
+# 3: hardstyle and hardcore, heard in the same pass; 4: cumbia; 5: dubstep; 6: amapiano, families; 7: the genre the
+# whole sound reads as
+VERSION = 7
 
 
 def _cached(path: Path) -> Path:
     st = path.stat()
     key = hashlib.sha1(f"{path.resolve()}|{st.st_size}|{st.st_mtime}|{VERSION}".encode()).hexdigest()[:12]
-    return CACHE / f"{path.stem}.{key}.json"
+    return system.fit(CACHE, path.stem, f".{key}.json")
 
 
 def facts(path: str | Path) -> dict:
@@ -51,6 +54,9 @@ def facts(path: str | Path) -> dict:
         **hardcore.judge(styles, names),
         **cumbia.judge(styles, names),
         **dubstep.judge(styles, names),
+        **afro.judge(styles, names),
+        **families.facts(styles, names),  # (the world's sounds: amadeus/audio/families.py)
+        **stylelib.facts(styles, names),
     }
     CACHE.mkdir(parents=True, exist_ok=True)
     cached.write_text(json.dumps(out), encoding="utf-8")

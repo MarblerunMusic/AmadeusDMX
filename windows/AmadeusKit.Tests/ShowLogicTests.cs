@@ -79,6 +79,14 @@ public class ShowLogicTests
         Assert.Null(Night.StartedNotice(false, started));
         Assert.Null(Night.StartedNotice(true, waiting));
         Assert.Null(Night.StartedNotice(true, older));  // an older engine never stood by
+
+        // the operator's pick: the arc carries on from there; the music moving on is said, a pick is not
+        var picked = started with { Stage = "build", Picked = true, Closed = ["warmup"] };
+        Assert.Equal("Your pick: the arc carries on from here", Night.StageNote(picked));
+        Assert.Null(Night.MovedOnNotice(started, picked));
+        var moved = picked with { Stage = "peak", Picked = false, Closed = [] };
+        Assert.StartsWith("The arc moved on to ", Night.MovedOnNotice(picked, moved));
+        Assert.Null(Night.MovedOnNotice(waiting, started));  // (the night's start has its own notice)
     }
 
     [Fact]
@@ -151,6 +159,22 @@ public class ShowLogicTests
         Assert.Equal("""{"type":"arc","lightshow":true}""", ArcMessage.Json(ArcMessage.Lightshow(true)));
         Assert.Equal("""{"type":"arc","named":"prydz"}""", ArcMessage.Json(ArcMessage.Named("prydz")));
         Assert.Equal("""{"type":"arc","named":""}""", ArcMessage.Json(ArcMessage.Named("")));
+    }
+
+    [Fact]
+    public void TheNightCardsFoldsSayWhatTheyAreSetTo()
+    {
+        var arc = Arc(ArcJson);
+        Assert.Equal("Club Night · 5:00", Night.NightSummary(arc));
+        Assert.Equal("Club Night · 5:00 · arc off", Night.NightSummary(Arc(ArcJson.Replace("\"on\": true", "\"on\": false"))));
+        Assert.Equal("the show hazes by itself", Night.HazeSummary(arc));
+        Assert.Equal("pushing 60 %, 12 s", Night.HazeSummary(Arc(ArcJson.Replace("\"hold\": 4}",
+            "\"hold\": 4, \"haze\": {\"level\": 0.6, \"seconds\": 30, \"mode\": \"push\", \"left\": 12.2}}"))));
+        Assert.Equal("holding at 40 %", Night.HazeSummary(Arc(ArcJson.Replace("\"hold\": 4}",
+            "\"hold\": 4, \"haze\": {\"level\": 0.4, \"seconds\": 30, \"every\": 20, \"mode\": \"hold\", \"left\": 0}}"))));
+        var prefs = Arc(ArcJson.Replace("\"hold\": 4}", "\"hold\": 4, \"prefs\": [{\"name\": \"movement\", \"steps\": [\"auto\", \"flowing\", \"beat\"], \"value\": \"auto\"}, "
+            + "{\"name\": \"sequencing\", \"steps\": [\"auto\", \"boost\"], \"value\": \"boost\"}]}"));
+        Assert.Equal(["auto", "boost"], prefs.Prefs!.Select(p => p.Value));
     }
 
     [Fact]
@@ -269,12 +293,26 @@ public class ShowLogicTests
     {
         var s = new TrackStatus { Analysis = "done", Stems = "running", Elapsed = 75, Ai = "running", AiDone = 3, Stream = "spotify", Copy = "waiting", Lights = "rules" };
         var steps = Decks.Steps(s);
-        Assert.Equal(["Spotify copy", "Analysis", "Instruments 1:15", "AI 3/…"], steps.Select(x => x.Text));
+        Assert.Equal(["Spotify copy", "Analysis", "Instruments", "AI"], steps.Select(x => x.Title));
+        Assert.Equal([null, null, "1:15", "3/…"], steps.Select(x => x.Extra));
+        Assert.Equal(["arrow.down.circle", "waveform", "slider.vertical.3", "sparkles"], steps.Select(x => x.Icon));
         Assert.Equal(["running", "done", "running", "running"], steps.Select(x => x.State));
         Assert.Equal(Tone.Green, steps[1].Tone);
-        Assert.Equal("checkmark", steps[1].Symbol);
-        Assert.Equal("circle.dotted", new Decks.Step("AI", null).Symbol);
-        Assert.Equal(Tone.Secondary, new Decks.Step("AI", "n/a").Tone);
+        Assert.Equal("Analysis: done", steps[1].Hint);
+        // the AI has decided every phrase, its show is being written: said, not a counter that stands still
+        var writing = Decks.Steps(s with { Stems = "done", AiDone = 9, AiTotal = 9, Writing = true });
+        Assert.Equal([null, null, null, null, "Writing the show"], writing.Select(x => x.Extra));
+        Assert.Equal(["done", "running"], writing.Skip(3).Select(x => x.State));
+        Assert.Equal(["Ready"], Decks.Shown(new TrackStatus { Analysis = "done", Stems = "done", Ai = "done" }).Select(x => x.Title));
+        Assert.Equal(4, Decks.Shown(new TrackStatus { Analysis = "done", Stems = "done", Ai = "done", Writing = true }).Count);
+        Assert.Equal("AI: waiting", new Decks.Step("AI", "sparkles", null).Hint);
+        Assert.Equal(Tone.Secondary, new Decks.Step("AI", "sparkles", "n/a").Tone);
+        // the instruments' pack isn't installed: said, also once the rest is ready
+        var bare = new TrackStatus { Analysis = "done", Stems = "n/a", Ai = "done", Lights = "openai" };
+        Assert.Equal(["Ready", "Instruments"], Decks.Shown(bare).Select(x => x.Title));
+        Assert.Contains("isn't installed", Decks.Shown(bare)[1].Hint);
+        Assert.Equal(["Ready"], Decks.Shown(bare with { Stems = "done", Ai = "n/a" }).Select(x => x.Title));
+        Assert.Equal(4, Decks.Shown(s).Count);
         Assert.Equal("quick plan", Decks.Lights("rules"));
         Assert.Equal("cinematic show", Decks.Lights("cinematic"));
         Assert.Equal("±4 ms · 2 lost", Decks.LinkLine(new LinkStatus { Name = "DJ", Up = true, JitterMs = 3.6, Lost = 2 }));
@@ -309,15 +347,50 @@ public class ShowLogicTests
     }
 
     [Fact]
+    public void EveryDirectorDecisionOnlyWhenItApplies()
+    {
+        static Decision D(string json) => Decision.From(System.Text.Json.JsonDocument.Parse(json).RootElement);
+        var plain = D("""{"phrase": 0, "drop_score": 0.03, "head_trigger": "same", "special": "off", "sequence": "", "wall_cells": "auto", "brightness": -1}""");
+        Assert.False(Director.Has(plain, "head_trigger", "same"));
+        Assert.False(Director.Has(plain, "special", "off"));
+        Assert.False(Director.Has(plain, "sequence", ""));
+        Assert.False(Director.Has(plain, "fog", ""));
+        Assert.Null(Director.Drop(plain));
+        Assert.Null(Director.Pace(plain));
+        Assert.Null(Director.Brightness(plain));
+        Assert.False(Director.Ambience(plain));
+        Assert.False(Director.ShowsWallCells(plain, null));
+        Assert.True(Director.ShowsWallCells(plain, Arc(ArcJson.Replace("\"hold\": 4}", "\"hold\": 4, \"uplighters\": 4}"))));
+        var full = D("""
+            {"phrase": 1, "drop_score": 0.82, "head_trigger": "snare", "special": "confetti", "sequence": "chase",
+             "wall_cells": "halves", "brightness": 2, "pace": 1.5, "ambience": true}
+            """);
+        Assert.True(Director.Has(full, "head_trigger", "same"));
+        Assert.True(Director.Has(full, "sequence", ""));
+        Assert.Equal("82%", Director.Drop(full));
+        Assert.Equal($"{Number(1.5)}×", Director.Pace(full));   // the decimal as the language writes it
+        Assert.Equal(2, Director.Brightness(full));
+        Assert.True(Director.Ambience(full));
+        Assert.True(Director.ShowsWallCells(full, null));
+        Assert.Equal("glide", Director.Clock("flow"));
+        Assert.Equal("2× glide", Director.Clock("flow_fast"));
+        Assert.Equal("on the beat", Director.Clock("beat"));
+        Assert.Equal("half time", Director.Clock("half_time"));
+    }
+
+    [Fact]
     public void GenreChips()
     {
         Assert.Equal("TECHNO", Genre.Chip("techno", ""));
+        Assert.True(Genre.Unknown("", "unknown"));
+        Assert.False(Genre.Unknown("", ""));  // (not analysed yet)
         Assert.Equal("POP → HOUSE", Genre.Chip("pop", "house"));
         Assert.Equal("POP", Genre.Chip("pop", "pop"));
         Assert.Equal("Genre: pop. From the file's genre tag. Lit in the set's house style, so the set looks like one show.", Genre.ChipHelp("pop", "tag", "house"));
         Assert.Equal("guitars", Genre.Symbol("metal"));
         Assert.Equal("waveform", Genre.Symbol("techno"));
         Assert.Equal("figure.dance", Genre.Symbol("cumbia"));
+        Assert.Equal("figure.dance", Genre.Symbol("amapiano"));
         Assert.Equal("waveform.path", Genre.Symbol("dubstep"));
     }
 
@@ -360,9 +433,15 @@ public class ShowLogicTests
         Assert.False(PairingCode.CanConnect(null, "1234"));
         Assert.False(PairingCode.CanConnect("DJ", "123"));
         Assert.True(PairingCode.CanConnect("DJ", "1234"));
-        Assert.Equal("DJ", PairingCode.AutoChoose(null, [new LinkBrowser.DJ("DJ")]));
-        Assert.Null(PairingCode.AutoChoose(null, [new LinkBrowser.DJ("A"), new LinkBrowser.DJ("B")]));
-        Assert.Equal("A", PairingCode.AutoChoose("A", [new LinkBrowser.DJ("B")]));
+        var known = new KnownDJs(new Defaults(null, []));
+        LinkBrowser.DJ a = new("A"), b = new("B");
+        Assert.Equal("A", known.Pick([a]));
+        Assert.Null(known.Pick([a, b]));
+        Assert.Null(known.Code("A"));
+        known.Remember("A", "1234");
+        known.Remember("B", "0001");
+        Assert.Equal("B", known.Pick([a, b]));
+        Assert.Equal(("1234", "0001"), (known.Code("A"), known.Code("B")));
     }
 }
 

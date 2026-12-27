@@ -4,6 +4,32 @@ import SwiftUI
 
 struct NowPlayingCard: View {
     @Environment(AppModel.self) private var model
+    /// Turn Off pressed: on which program, when (it says so until the program has gone, or for a while)
+    @State private var turningOff: (program: String, at: Date)?
+
+    /// What the banner says after Turn Off while the program still plays: the new plan waiting for the next phrase,
+    /// or being made (nil: not pressed, or long ago: the button again)
+    private func offNote(_ program: String) -> String? {
+        guard let t = turningOff, t.program == program, Date().timeIntervalSince(t.at) < 60 else { return nil }
+        if let r = model.feed.arc?.replan, r.state == "waiting", let s = r.inSeconds { return "Off in \(Int(s.rounded(.up))) s" }
+        if model.feed.arc?.replan?.state == "waiting" { return "Off with the next track" }
+        return "Turning off…"
+    }
+
+    /// The banner's off button: the program switched on by hand, switched off where it was switched on
+    private func programOff(_ program: String, playing: Bool) -> (() -> Void)? {
+        switch program {
+        case "ambience":
+            return { model.feed.send(["type": "arc", "prefs": ["ambience": "off"]]) }
+        case "sequencing":   // (the show of looks with the operator's Boost: back to the show's own way)
+            return { model.feed.send(["type": "arc", "prefs": ["sequencing": "auto"]]) }
+        case "timecode", "lightshow":
+            if playing { return { model.setPlayProgram(.looks) } }   // a track on its own
+            return { model.feed.send(["type": "arc", "lightshow": false]) }   // the night card's Timecode Show
+        default:
+            return nil
+        }
+    }
 
     var body: some View {
         let state = model.showState
@@ -13,7 +39,11 @@ struct NowPlayingCard: View {
                 let d = h.plan.indices.contains(i) ? h.plan[i] : nil
                 let next = h.plan.indices.contains(i + 1) ? h.plan[i + 1] : nil
                 VStack(alignment: .leading, spacing: 8) {
-                    ProgramBanner(program: h.program)
+                    let program = h.program.isEmpty && model.feed.arc?.sequencingBoost == true ? "sequencing" : h.program
+                    ProgramBanner(program: program, off: programOff(program, playing: state == .playing).map { off in
+                        { turningOff = (program, Date()); off() }
+                    }, turningOff: offNote(program))
+                    .onChange(of: program) { turningOff = nil }   // gone (or another one now): switched on again, the button
                     HStack(spacing: 8) {
                         Image(systemName: state == .playing ? "music.note" : "dot.radiowaves.left.and.right")
                             .foregroundStyle(.secondary)
@@ -30,7 +60,7 @@ struct NowPlayingCard: View {
                                    label: "→ \(next.section)")
                         }
                     }
-                    if let d { IntensityPips(level: d.intensity) }
+                    if let d { MomentLine(decision: d, phrase: i, phrases: h.plan.count) }
                     PadsCard()  // a timecode show playing live: the feel dial and the expressive pads
                     if state == .playing {  // a track on its own: the timecode show here (a live show: the night card)
                         Toggle(isOn: Binding(get: { model.playingAs == .timecode },
@@ -94,14 +124,44 @@ struct Metric: View {
     }
 }
 
+/// The moment the director is lighting (it used to head the inspector): intensity, palette, which phrase, and Why,
+/// which opens the director's reasoning for it.
+struct MomentLine: View {
+    @Environment(AppModel.self) private var model
+    var decision: Decision
+    var phrase: Int
+    var phrases: Int
+
+    var body: some View {
+        HStack(spacing: 10) {
+            IntensityPips(level: decision.intensity)
+            HStack(spacing: 3) {
+                ForEach(Array(Palettes.colors(decision.palette).enumerated()), id: \.offset) { _, c in
+                    RoundedRectangle(cornerRadius: 2).fill(Color(simd: c)).frame(width: 9, height: 9)
+                }
+            }
+            .help("Palette: \(decision.palette.capitalized)")
+            Text("phrase \(phrase + 1)/\(phrases)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            let showing = model.showInspector && model.sideTab == .director
+            Button(showing ? "Why ‹" : "Why ›") {
+                if showing { model.sideTab = .night } else { model.sideTab = .director; model.showInspector = true }
+            }
+            .buttonStyle(.borderless).font(.caption)
+            .help(showing ? "Back to the night's controls" : "What the director decided for this phrase, and how sure it was")
+        }
+    }
+}
+
 struct IntensityPips: View {
     var level: Int
+    var caption: String? = "intensity"
     var body: some View {
         HStack(spacing: 3) {
             ForEach(0..<4) { k in
                 Capsule().fill(k <= level ? Color.orange : Color.secondary.opacity(0.25)).frame(width: 18, height: 4)
             }
-            Text("intensity").font(.caption2).foregroundStyle(.secondary).padding(.leading, 4)
+            if let caption { Text(caption).font(.caption2).foregroundStyle(.secondary).padding(.leading, 4) }
         }
     }
 }

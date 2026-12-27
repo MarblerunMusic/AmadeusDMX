@@ -60,19 +60,19 @@ public sealed partial class StageRenderer
         }
 
         // the light over the width, as HeadBeam: in the haze where it is halfway, on the surface where it lands
-        void GoboBeam(Vector3 p, Vector3 d, float spreadDeg, Vector3 color, float intensity, Vector4 wheel, Vector4 axis)
+        void GoboBeam(Vector3 p, Vector3 d, float spreadDeg, Vector3 color, float intensity, Vector4 wheel, Vector4 axis, Vector4 layer)
         {
             var (len, surf) = room.Hit(p, d, 30);
             float r0 = wheel.W, R = MathF.Max(r0 + 0.01f, len * MathF.Tan(spreadDeg * MathF.PI / 360));
             float haze = BeamLight.Gain((r0 + R) / 2), spot = BeamLight.Gain(R);
-            goboBeams.Add(new GoboBeamInstance(new(p, len), new(d, R), new(color, intensity * haze), wheel, axis));
+            goboBeams.Add(new GoboBeamInstance(new(p, len), new(d, R), new(color, intensity * haze), wheel, axis, layer));
             if (Lands(surf))
             {
                 var n = Room.Normal(surf);
                 var squash = MathF.Max(1, MathF.Min(3, 1 / MathF.Max(0.25f, MathF.Abs(Vector3.Dot(d, n)))));
                 goboDecals.Add(new GoboDecalInstance(new(p + d * len, MathF.Max(0.12f, R * 1.15f)), new(n, squash),
                                                      new(color, intensity * 0.75f * spot), new(p, len),
-                                                     new(d, (R - r0) / MathF.Max(len, 1e-3f)), wheel, axis));
+                                                     new(d, (R - r0) / MathF.Max(len, 1e-3f)), wheel, axis, layer));
             }
         }
 
@@ -226,11 +226,18 @@ public sealed partial class StageRenderer
                         float Slot(int k) => k >= 0 && k < slices ? k : -1;
                         var wheel = new Vector4(Slot(g.Picture), Slot(g.Next), MathF.Min(1, MathF.Max(0, g.Slide + wobble * 0.06f)), 0.05f);
                         var rot = (prism ? 0 : turn) + wobble * 0.25f;
+                        // over it: a second wheel's gobo (its wheel scrolling), an animation wheel turning; on our clock
+                        var scroll = (LayerScroll.GetValueOrDefault(fx.Id) + g.LayerScroll * gdt) % 64;
+                        var spin = (AnimationTurn.GetValueOrDefault(fx.Id) + g.AnimationTurn * 2 * MathF.PI * gdt) % (2 * MathF.PI);
+                        LayerScroll[fx.Id] = scroll;
+                        AnimationTurn[fx.Id] = spin;
+                        var second = g.LayerPicture >= 0 ? Slot(g.LayerPicture) : g.LayerPicture == -2 ? -2 : -1;
+                        var layer = new Vector4(second, scroll, g.Animation ? 1 : 0, spin);
                         // a gobo is projected with the lens as it is (the haze cone's extra width would blur the pattern); its
                         // shafts a little brighter than a plain beam's haze, as the metal between them takes most of the light
                         for (var k = 0; k < nRays; k++)
                             GoboBeam(p, rays[k], spreadDeg: MathF.Max(lens, 1), color: col, intensity: a0 * 1.1f, wheel: wheel,
-                                     axis: new Vector4(across, rot));
+                                     axis: new Vector4(across, rot), layer: layer);
                     }
                     else
                     {
@@ -269,6 +276,13 @@ public sealed partial class StageRenderer
                     Beam(p, Vector3.Normalize(sd), spreadDeg: 100, color: Vector3.One, intensity: dim * 0.4f, maxLen: 8);
                     sprites.Add(new SpriteInstance(new(p, 0.3f * (1 + 0.6f * dim)), new(0.9f, 0.95f, 1, dim * 1.2f), new(1, 0, 0, 0)));
                     lightSum += new Vector3(dim * 2);   // the room lights up
+                    break;
+                }
+                case FixtureKind.Par when fx.Body == "tube":
+                {
+                    // an LED tube glows all round, no beam: a soft halo along each cell, the size of the cell
+                    var pitch = (float)(fx.Length ?? 1) / Math.Max(1, fx.Cells ?? 1);
+                    sprites.Add(new SpriteInstance(new(p, MathF.Max(0.07f, pitch * 1.5f)), new(col, dim * 0.45f), Vector4.Zero));
                     break;
                 }
                 default:  // par, smoke, other

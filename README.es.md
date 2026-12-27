@@ -21,7 +21,7 @@ desde un warm-up tranquilo hasta los últimos temazos de la fiesta, exacto al be
 
 ![macOS 26](https://img.shields.io/badge/macOS-26%2B-555?style=flat-square)
 ![Windows 10 22H2 · 11](https://img.shields.io/badge/Windows-10_22H2_·_11-555?style=flat-square)
-![Libre y de código abierto](https://img.shields.io/badge/libre_y_de_c%C3%B3digo_abierto-MIT-2ea44f?style=flat-square)
+![Gratis, código disponible](https://img.shields.io/badge/gratis,_c%C3%B3digo_disponible-PolyForm_Shield-2ea44f?style=flat-square)
 ![Art-Net · sACN · USB DMX](https://img.shields.io/badge/Art--Net_·_sACN_·_USB_DMX-555?style=flat-square)
 ![Estado: beta](https://img.shields.io/badge/estado-beta-orange?style=flat-square)
 
@@ -272,8 +272,9 @@ formularios están en inglés.
 3. **Adjunta lo que nos ayude a verlo.** Un video corto con el celular de las luces, con la música audible, vale
    oro. Agrega la versión de la app (Configuración › General), tus fixtures y tu interfaz DMX y, cuando importe,
    los archivos de tu carpeta de datos: tu set y tu rig (`config/sets/`, `config/rigs/`) y el log del show en vivo
-   (`.cache/live.log`). La carpeta de datos es `~/Library/Application Support/Amadeus DMX` en una Mac y
-   `%LOCALAPPDATA%\Amadeus DMX` en Windows. Arrastra los archivos al issue.
+   (`.cache/live.log`; las ejecuciones anteriores, después de reiniciar, están en `.cache/logs/`). La carpeta de
+   datos es `~/Library/Application Support/Amadeus DMX` en una Mac y `%LOCALAPPDATA%\Amadeus DMX` en Windows.
+   Arrastra los archivos al issue.
 4. **Respondemos en el issue**, le ponemos una etiqueta (`fixture`, `sync`, `windows`, `safety`, …) y puede que
    te pidamos probar algo. Las correcciones salen en la siguiente versión y la app se actualiza sola; cuando está
    corregido, cerramos el issue con la versión que lo trae.
@@ -289,7 +290,9 @@ una idea también son bienvenidas como issue.
 Compilar desde el código, cómo funciona por dentro, la documentación, la estructura del proyecto y cómo
 contribuir: todo eso está en inglés, en el [README en inglés](README.md#for-developers).
 
-Amadeus DMX tiene licencia MIT ([LICENSE](LICENSE)); las definiciones de fixtures y los modelos opcionales tienen
+Amadeus DMX es gratis, también para eventos pagados, bajo la [licencia PolyForm Shield 1.0.0](LICENSE): puedes
+usarlo, cambiarlo y compartirlo, pero no ofrecer un producto que compita con él (las versiones hasta la 1.12.1
+siguen bajo MIT); las definiciones de fixtures y los modelos opcionales tienen
 sus propias licencias, ver [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 La iluminación puede lastimar a las personas: los strobes y los flashes pueden provocar convulsiones, y los

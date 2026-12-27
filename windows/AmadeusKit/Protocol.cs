@@ -318,6 +318,8 @@ public sealed record FixtureInfo
     public string? Truss { get; set; }
     /// A bee eye's lenses: a honeycomb on its front, a narrow beam each (null: one lens).
     public int? Lenses { get; set; }
+    /// One light of a fixture made of several (a GigBAR's par, derby, mover): the set's fixture it belongs to.
+    public string? PartOf { get; set; }
 
     public FixtureInfo(string id, FixtureKind kind, string label, Vec3 pos, string mount, double beamDeg, double? beamWide = null)
     {
@@ -348,6 +350,7 @@ public sealed record FixtureInfo
             Up = Vector(c, "up"),
             Truss = J.Ref(c, "truss", J.String),
             Lenses = J.Val(c, "lenses", J.Int),
+            PartOf = J.Ref(c, "part_of", J.String),
         };
     }
 
@@ -499,6 +502,8 @@ public sealed record TrackStatus
     public int? AiTotal { get; init; }
     public string? Lights { get; init; }
     public int? Elapsed { get; init; }
+    /// Its show is being written for this rig (the plan is there).
+    public bool? Writing { get; init; }
     public string? Stream { get; init; }  // a streamed track ("spotify"): its local copy is fetched first
     public string? Copy { get; init; }
     /// The timecode show (the night card's switch): "running" while it is written, "done", "failed"; the step it
@@ -516,7 +521,7 @@ public sealed record TrackStatus
         Elapsed = J.Val(c, "elapsed", J.Int), Stream = J.Ref(c, "stream", J.String), Copy = J.Ref(c, "copy", J.String),
         Timecode = J.Ref(c, "timecode", J.String), TimecodeStep = J.Val(c, "timecode_step", J.Int),
         TimecodeSteps = J.Val(c, "timecode_steps", J.Int), TimecodeText = J.Ref(c, "timecode_text", J.String),
-        TimecodeFrom = J.Ref(c, "timecode_from", J.String),
+        TimecodeFrom = J.Ref(c, "timecode_from", J.String), Writing = J.Val(c, "writing", J.Bool),
     };
 }
 
@@ -529,6 +534,8 @@ public sealed record DeckInfo
     public bool Ready { get; init; }
     public TrackStatus? Status { get; init; }
     public string? Genre { get; init; }
+    /// "unknown": nothing but its tempo to go by (Genre is empty then).
+    public string? GenreSource { get; init; }
     public string? Style { get; init; }
     public int Id => Deck;
 
@@ -536,7 +543,7 @@ public sealed record DeckInfo
     {
         Deck = J.Req(c, "deck", J.Int), Track = J.Req(c, "track", J.String), Vol = J.Req(c, "vol", J.Double),
         Play = J.Req(c, "play", J.Bool), Ready = J.Req(c, "ready", J.Bool), Status = J.Ref(c, "status", TrackStatus.From),
-        Genre = J.Ref(c, "genre", J.String), Style = J.Ref(c, "style", J.String),
+        Genre = J.Ref(c, "genre", J.String), GenreSource = J.Try(() => J.Ref(c, "genre_source", J.String)), Style = J.Ref(c, "style", J.String),
     };
 }
 
@@ -560,8 +567,11 @@ public sealed record GoboPicture
 /// hole). Slide: how far the wheel has turned towards the next picture, 0..1. Turn: the gobo turning in its slot,
 /// turns per second, minus the other way. Shake: wobbles per second (0: still). Prism: a prism splits the gobo beam
 /// into three.
+/// Over it: a second wheel's gobo (LayerPicture -1 none, -2 one without a picture; LayerScroll gobos per second, ±)
+/// and an animation wheel turning in front (AnimationTurn turns per second, ±).
 public readonly record struct GoboState(int Picture, int Next = -1, float Slide = 0, float Turn = 0, float Shake = 0,
-                                        bool Prism = false);
+                                        bool Prism = false, int LayerPicture = -1, float LayerScroll = 0, bool Animation = false,
+                                        float AnimationTurn = 0);
 
 /// One laser beam: direction from the laser, colour and brightness.
 public readonly record struct LaserBeam(Vector3 Dir, Vector3 Color, float Bright);
@@ -584,6 +594,10 @@ public sealed record ArcStatus
     /// [key, title] per event type.
     public IReadOnlyList<IReadOnlyList<string>> Events { get; init; } = [];
     public bool Locked { get; init; }
+    /// The operator picked the stage the night is in (the arc carries on from there; null: an older engine).
+    public bool? Picked { get; init; }
+    /// The stages the arc won't go back to now: the ones before the operator's pick (null: an older engine).
+    public IReadOnlyList<string>? Closed { get; init; }
     public double Heat { get; init; }
     public double Trend { get; init; }
     public double? Bpm { get; init; }
@@ -609,11 +623,27 @@ public sealed record ArcStatus
     /// The operator's intensity level, 1 … `Levels` (2: the show as designed; null: an engine without levels).
     public int? Level { get; init; }
     public int? Levels { get; init; }
+    /// Uncle Joe: the uplighting never goes dark (null: an engine without it).
+    public bool? UncleJoe { get; init; }
+    /// How many wall uplighters the rig has (Uncle Joe is offered when it has any).
+    public int? Uplighters { get; init; }
+    /// The operator's show preferences, in order (amadeus/show/prefs.py; null: an engine without them).
+    public IReadOnlyList<ShowPref>? Prefs { get; init; }
+    /// The tracks being planned again after a change, or the playing track's new plan waiting for the next phrase
+    /// (null: nothing on its way).
+    public Replan? Replan { get; init; }
+
+    /// The operator's Ambience (amadeus/engine/ambience.py) is on: slow light, whatever the intensity level.
+    public bool Ambience => (Prefs ?? []).Any(p => p.Name == "ambience" && p.Value == "on");
+    /// The operator's Sequencing at Boost: lights taking turns in every energetic part (Ambience rests it).
+    public bool SequencingBoost => !Ambience && (Prefs ?? []).Any(p => p.Name == "sequencing" && p.Value == "boost");
 
     public string StageName => Stages.FirstOrDefault(s => s.Count > 0 && s[0] == Stage) is { Count: > 0 } s ? s[^1] : Stage;
     public double? Remaining => Elapsed is { } e ? Length - e : null;
     /// The night waits for the operator: the stage stays where it is until Start Night.
     public bool StandingBy => Running == false;
+    /// The stage is the operator's pick (the music hasn't moved the night on from it yet).
+    public bool IsPicked => Picked == true;
     /// The named show that plays, if any.
     public NamedShow? NamedShow => NamedShows?.FirstOrDefault(s => s.Key == Named);
 
@@ -625,7 +655,8 @@ public sealed record ArcStatus
             On = J.Req(c, "on", J.Bool), Length = J.Req(c, "length", J.Double), Elapsed = J.Val(c, "elapsed", J.Double),
             Running = J.Val(c, "running", J.Bool),
             Stage = J.Req(c, "stage", J.String), Stages = J.Req(c, "stages", pairs), Event = J.Req(c, "event", J.String),
-            Events = J.Req(c, "events", pairs), Locked = J.Req(c, "locked", J.Bool), Heat = J.Req(c, "heat", J.Double),
+            Events = J.Req(c, "events", pairs), Locked = J.Req(c, "locked", J.Bool),
+            Picked = J.Val(c, "picked", J.Bool), Closed = J.Ref(c, "closed", J.ArrayOf(J.String)), Heat = J.Req(c, "heat", J.Double),
             Trend = J.Req(c, "trend", J.Double), Bpm = J.Val(c, "bpm", J.Double), BaseBpm = J.Val(c, "base_bpm", J.Double),
             Values = J.Req(c, "values", J.DictOf(J.Double)), Manual = J.Req(c, "manual", J.ArrayOf(J.String)),
             Groups = J.Req(c, "groups", J.Int), Playing = J.Req(c, "playing", J.Int),
@@ -634,6 +665,9 @@ public sealed record ArcStatus
             Lightshow = J.Val(c, "lightshow", J.Bool),
             Named = J.Ref(c, "named", J.String), NamedShows = J.Ref(c, "named_shows", J.ArrayOf(AmadeusKit.NamedShow.From)),
             Level = J.Val(c, "level", J.Int), Levels = J.Val(c, "levels", J.Int),
+            UncleJoe = J.Val(c, "uncle_joe", J.Bool), Uplighters = J.Val(c, "uplighters", J.Int),
+            Prefs = J.Ref(c, "prefs", J.ArrayOf(ShowPref.From)),
+            Replan = J.Ref(c, "replan", AmadeusKit.Replan.From),
         };
     }
 
@@ -641,14 +675,48 @@ public sealed record ArcStatus
         o is not null && On == o.On && Length == o.Length && Elapsed == o.Elapsed && Stage == o.Stage
         && Stages.Count == o.Stages.Count && Stages.Zip(o.Stages).All(p => p.First.SequenceEqual(p.Second))
         && Event == o.Event && Events.Count == o.Events.Count && Events.Zip(o.Events).All(p => p.First.SequenceEqual(p.Second))
-        && Locked == o.Locked && Heat == o.Heat && Trend == o.Trend && Bpm == o.Bpm && BaseBpm == o.BaseBpm
+        && Locked == o.Locked && Picked == o.Picked
+        && (Closed is null ? o.Closed is null : o.Closed is not null && Closed.SequenceEqual(o.Closed)) && Heat == o.Heat && Trend == o.Trend && Bpm == o.Bpm && BaseBpm == o.BaseBpm
         && Values.Count == o.Values.Count && Values.All(p => o.Values.TryGetValue(p.Key, out var v) && v == p.Value)
         && Manual.SequenceEqual(o.Manual) && Groups == o.Groups && Playing == o.Playing
         && MovementLevel == o.MovementLevel && Hold == o.Hold && Hazers == o.Hazers && Equals(Haze, o.Haze)
         && Lightshow == o.Lightshow && Named == o.Named && Level == o.Level && Levels == o.Levels
+        && UncleJoe == o.UncleJoe && Uplighters == o.Uplighters
+        && (Prefs is null ? o.Prefs is null : o.Prefs is not null && Prefs.SequenceEqual(o.Prefs)) && Replan == o.Replan
         && (NamedShows is null ? o.NamedShows is null : o.NamedShows is not null && NamedShows.SequenceEqual(o.NamedShows));
 
     public override int GetHashCode() => HashCode.Combine(Stage, Heat, Elapsed, Manual.Count, Values.Count);
+}
+
+/// A change on its way to the lights (amadeus/show/live.py, replan_status): "planning" (the tracks planned again),
+/// or "waiting" (the playing track's new plan takes over as the next phrase starts, `In` seconds from now; null: in
+/// its last phrase, the next track brings it).
+public sealed record Replan
+{
+    public string State { get; init; } = "planning";
+    public double? In { get; init; }
+
+    public static Replan From(JsonElement c) => new() { State = J.Req(c, "state", J.String), In = J.Val(c, "in", J.Double) };
+}
+
+/// One of the operator's show preferences (amadeus/show/prefs.py): its steps (the first: the show's own way) and where
+/// it stands, for the whole night.
+public sealed record ShowPref
+{
+    public string Name { get; init; } = "";
+    public IReadOnlyList<string> Steps { get; init; } = [];
+    public string Value { get; init; } = "auto";
+    /// The show's own way: its first step.
+    public string Default => Steps.Count > 0 ? Steps[0] : "auto";
+    public bool IsDefault => Value == Default;
+
+    public static ShowPref From(JsonElement c) => new()
+    {
+        Name = J.Req(c, "name", J.String), Steps = J.Req(c, "steps", J.ArrayOf(J.String)), Value = J.Req(c, "value", J.String),
+    };
+
+    public bool Equals(ShowPref? o) => o is not null && Name == o.Name && Value == o.Value && Steps.SequenceEqual(o.Steps);
+    public override int GetHashCode() => HashCode.Combine(Name, Value);
 }
 
 /// A named show (amadeus/director/style.py, NAMED): a style of its own within a genre, for a DJ's whole set.
@@ -715,6 +783,8 @@ public sealed class Frame
     public LinkStatus? Link { get; init; }
     /// OpenAI refuses the key: the warning to show.
     public string? AiKey { get; init; }
+    /// While the show waits: what the DJ software does, when the engine knows ("silent": open, sends nothing; "sending").
+    public string? Dj { get; init; }
     /// A timecode show playing live: the expressive pads and the song's feel dial (amadeus/show/padlive.py).
     public PadStatus? Pads { get; init; }
     /// A status frame (Perform mode): time, phrase, decks; no fixtures.
@@ -756,7 +826,10 @@ public sealed class Frame
     {
         if (e.ValueKind == JsonValueKind.Null) return null;
         var g = J.Array(e, J.Float);
-        return g.Length >= 6 ? new GoboState((int)g[0], (int)g[1], g[2], g[3], g[4], g[5] > 0.5f) : null;
+        if (g.Length < 6) return null;
+        var more = g.Length >= 10;   // (an engine before the second wheel and the animation wheel sends six)
+        return new GoboState((int)g[0], (int)g[1], g[2], g[3], g[4], g[5] > 0.5f, more ? (int)g[6] : -1, more ? g[7] : 0,
+                             more && g[8] > 0.5f, more ? g[9] : 0);
     }
 
     static Vector3? RingOf(JsonElement e) => Direction(e);   // [r, g, b]: three numbers, read like a direction
@@ -798,6 +871,7 @@ public sealed class Frame
         LaserGuard = J.Try(() => J.Ref(c, "guard", J.DictOf(J.String))),
         Link = J.Try(() => J.Ref(c, "link", LinkStatus.From)),
         AiKey = J.Try(() => J.Ref(c, "ai_key", J.String)),
+        Dj = J.Try(() => J.Ref(c, "dj", J.String)),
         Lite = J.Val(c, "lite", J.Bool) ?? false,
         Fog = J.Try(() => J.Ref(c, "fog", J.DictOf(J.Float))) ?? new Dictionary<string, float>(),
         Arc = J.Try(() => J.Ref(c, "arc", ArcStatus.From)),
@@ -847,6 +921,7 @@ public abstract record FeedMessage
             {
                 "hello" => J.Try(() => Hello.From(root)) is { } h ? new HelloMessage(h) : null,
                 "frame" => J.Try(() => Frame.From(root)) is { } f ? new FrameMessage(f) : null,
+                "glow" => J.Ref(root, "fx", J.ArrayOf(J.ArrayOf(J.Float))) is { } g ? new GlowMessage(g) : null,
                 _ => null,
             };
         }
@@ -859,3 +934,5 @@ public abstract record FeedMessage
 public sealed record HelloMessage(Hello Hello) : FeedMessage;
 
 public sealed record FrameMessage(Frame Frame) : FeedMessage;
+/// Perform Only: the lights in short, per half of the rig [level, r, g, b] (amadeus/show/feed.py Feed.glow).
+public sealed record GlowMessage(float[][] Fx) : FeedMessage;

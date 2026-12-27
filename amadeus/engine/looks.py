@@ -8,7 +8,7 @@ import math
 import numpy as np
 
 from amadeus.director import Decision
-from amadeus.director.vocabulary import PALETTES
+from amadeus.director.vocabulary import PALETTES, VOICED
 from amadeus.engine import strobing
 from amadeus.engine.state import State
 from amadeus.engine.timing import (
@@ -26,10 +26,11 @@ from amadeus.engine.timing import (
     note_env,
     ring_env,
     stab_env,
+    strike_scale,
 )
 from amadeus.library import fixtures as fxlib
-from amadeus.library import strobe
-from amadeus.rig import sections
+from amadeus.library import gobos, strobe
+from amadeus.rig import geometry, sections
 
 XFADE = 0.6  # seconds of crossfade between scenes at phrase boundaries
 
@@ -45,8 +46,8 @@ KICK_LED = {"hats", "eighths", "sixteenths", "synth", "roll"}
 
 # How a group plays the kicks, a different way per phrase (left to right by position): all together, taking
 # turns (odd/even), left against right, or a rotation through three or four sub-groups. Drops lean tutti.
-KICK_PATTERNS = ("all", "alternate", "sides", "rotate")
-DROP_PATTERNS = ("all", "all", "sides", "rotate")
+KICK_PATTERNS = ("alternate", "sides", "rotate")  # (the whole rig on every kick: only in a big drop, below)
+DROP_PATTERNS = ("all", "alternate", "sides", "rotate")
 
 
 # Boom-tac (the dembow trigger, reggaeton): the rig plays kick and snare as two voices, whole groups each.
@@ -67,7 +68,7 @@ KICK_RUN_LEAD_S = 0.03
 
 # The kit (the drums trigger, rock): the same two voices by whole groups, the kick and the snare, the snare's light
 # ringing out with its reverb; the guitar's strums on the accent lights.
-TWO_VOICES = ("dembow", "drums", "cumbia", "dubstep")  # (dubstep: and the growl, engine/growl.py)
+TWO_VOICES = VOICED  # (dubstep: and the growl, engine/growl.py)
 # Cumbia's swing (the cumbia trigger): boom-tac's two voices on the beat and its "and" (the cha), each section in its
 # own colour of the palette, every voice a step apart, all of them moving on to the next colour every bar (with little
 # colour variety, every DANCE_SLOW_BARS): a fiesta of colours that changes as the lights hit, never while they glow.
@@ -91,6 +92,14 @@ HEAD_BURST_SECTIONS = ("drop", "chorus", "groove")
 HEAD_STROBE_ON_S = 0.05  # a flash: two DMX frames
 HAMMER_BARS = 4  # the hammer (head light): this many bars of beams punching on the kick, then as many strobing. A
 # strobe is dark most of the time: alone it would chop a moving shape into dots, and a long climax needs its turns
+
+
+TEXTURE_SECTIONS = ("intro", "breakdown", "bridge", "outro")  # a gobo gets a second wheel's texture over it here
+# …the textures a head can lay over it (fixtures.textures), one a phrase; none it has: the second wheel as before
+CALM_TEXTURES = ("gobo2", "animation", "animation+gobo2", "gobo2_scroll")
+CALM_TEXTURE_SPEED = 0.12  # an animation wheel or the second wheel turning slowly
+GOBO_FX = ("gobo", "gobo_rotate", "gobo_shake")  # a gobo in the beam
+BUILD_TEXTURE_SPEED = (0.1, 0.75)  # a build-up's animation wheel in front of the gobo: faster as it builds
 
 
 def kick_turn(pattern: str, k: int, n: int, hit: int) -> bool:
@@ -133,7 +142,7 @@ PAR_BASE_LEVEL = {"off": 0.0, "dim": 0.22, "full": 0.75, "fade": 0.5, "sides": 0
 STROBE_WASH = 0.8  # an LED strobe with colour holds the pars' glow, a little under them (it is far brighter)
 
 
-INTENSITY_MASTER = [0.55, 0.7, 0.85, 1.0]  # "Subtle" must still be clearly visible
+INTENSITY_MASTER = [0.55, 0.7, 0.85, 1.0]  # "Subtle" must still be clearly visible (the glow: strikes stay full)
 
 
 # Colour variety (the show arc's knob, 0..1; None: as designed, which is what 0.5..0.85 gives):
@@ -182,6 +191,8 @@ def _chance(head: int, slot: int) -> bool:
 class LooksMixin:
     """Per-phrase looks: which fixtures light, in which colours, on which hits."""
 
+    on_grid = False  # simple four-on-the-floor music (a style on the grid: disco, pop): every light on the beat
+
     def _blinder_states(self, d: Decision, t: float, out: dict, acc_env: float):
         """Blinders: dark but for the song's heaviest moments (engine/blinders.py)."""
         self._blinders(t, out)
@@ -210,7 +221,7 @@ class LooksMixin:
         wash = self._strobe_wash(d, t) if base is not None and hz == 0.0 else 0.0
         for e in strobes:
             if wash > 0 and e["id"] in self._strobe_rgb:  # the wash, the flash white on top of it
-                col = base if d.par_base != "sides" or float(e.get("x", 0.5)) <= 0.5 else accent
+                col = base if d.par_base != "sides" or abs(float(e.get("x", 0.5)) - 0.5) >= 0.25 else accent
                 lvl = max(wash, dim)
                 w = dim / lvl if lvl > 0 else 0.0
                 r, g, b = _lerp(col, (1.0, 1.0, 1.0), w)
@@ -385,29 +396,87 @@ class LooksMixin:
 
     # ------------------------------------------------------------ scenes
 
+    def _gobo_turn(self, j: int, style: str) -> list[int]:
+        """Head j's gobos for a style, in the order a look steps through them, the favourites more often."""
+        turns = getattr(self, "_gobo_turns", None)
+        if turns is None:
+            turns = self._gobo_turns = {}
+        key = (j, style)
+        if key not in turns:
+            group = self.gobo_groups[j].get(style) or self.gobo_all[j]
+            favs = getattr(self, "gobo_favs", None)
+            turns[key] = gobos.rotation(group, favs[j] if favs else [])
+        return turns[key]
+
     def _colours(self, d: Decision):
         return PALETTES.get(self._palette_of(d), PALETTES["cool"])[1]
 
     def _palette_of(self, d: Decision) -> str:
         """The phrase's palette; with little colour variety (the show arc's knob) one palette is kept for two or
-        four phrases, but a drop still brings its own."""
+        four phrases, but a drop still brings its own. Leaning to the user's favourite colours (_favourite_palette)."""
         v = getattr(self, "colour_variety", None)
         if v is None or v >= COLOUR_HOLD[-1][0]:
-            return d.palette
+            return self._favourite_palette(d.phrase, d.palette)
         hold = next(n for below, n in COLOUR_HOLD if v < below)
         i = d.phrase
         anchor = max([i - i % hold, *(k for k in self.drop_idx if i - i % hold < k <= i)])
-        return self.plan[anchor].palette if 0 <= anchor < len(self.plan) else d.palette
+        if not 0 <= anchor < len(self.plan):
+            return self._favourite_palette(i, d.palette)
+        return self._favourite_palette(anchor, self.plan[anchor].palette)
+
+    def _favourite_palette(self, i: int, palette: str) -> str:
+        """Phrase i's palette, leaning to the favourite colours marked on the rig's colour wheels: a phrase whose
+        palette shows none of them takes the nearest phrase's palette that does, two phrases in three, if the
+        director chose one for this track (so the genre's colours stay; a track without one plays as planned). A
+        drop keeps its own."""
+        shows = getattr(self, "_fav_palettes", None)
+        if shows is None:
+            shows = self._fav_palettes = self._palettes_with_favourites()
+        if not shows or palette in shows or i in self.drop_idx or i % 3 == 2:
+            return palette
+        near = min(
+            (k for k, p in enumerate(self.plan) if p.palette in shows), key=lambda k: (abs(k - i), k), default=None
+        )
+        return self.plan[near].palette if near is not None else palette
+
+    def _palettes_with_favourites(self) -> set[str]:
+        """The palettes of this track's plan in which a rig's colour wheel turns to one of its favourite slots."""
+        wheels = [
+            defn
+            for defn in {id(x): x for x in getattr(self, "wheels", {}).values()}.values()
+            if fxlib.favorites(defn, "color")
+        ]
+        out = set()
+        for name in {p.palette for p in getattr(self, "plan", [])}:
+            for defn in wheels:
+                slots, fav = defn["color_wheel"]["slots"], set(fxlib.favorites(defn, "color"))
+                if any(slots.index(fxlib.nearest_slot(defn, c)) in fav for c in PALETTES.get(name, ("", []))[1]):
+                    out.add(name)
+                    break
+        return out
 
     def _colour_swap(self, d: Decision, t: float, progress: float) -> bool:
         """Base and accent change places: halfway through a long phrase (as designed); with a lot of colour
         variety every eight bars, with little never."""
         v = getattr(self, "colour_variety", None)
         if v is not None and v >= COLOUR_BUSY:
-            return (self.bar_info(t) // 8) % 2 == 1
+            bar = self.bar_info(t)
+            on = (bar // 8) % 2 == 1
+            block = self.downbeat_times[bar - bar % 8] if len(self.downbeat_times) else t
+            return on if self._hit_since(d, float(block), t) else not on
         if v is not None and v < COLOUR_HOLD[-1][0]:
             return False
-        return progress >= 0.5 and (d.end - d.start) > 20
+        half = d.start + 0.5 * (d.end - d.start)
+        return progress >= 0.5 and (d.end - d.start) > 20 and self._hit_since(d, half, t)
+
+    def _hit_since(self, d: Decision, since: float, t: float) -> bool:
+        """For a phrase played as two voices: has either voice hit in [since, t]? A light holding its note keeps its
+        colour until the next hit (changed while it glows, a wheel's colour goes dark for a moment: a blink). For the
+        other triggers: always."""
+        if d.trigger not in VOICED or d.trigger in ("drums", "dubstep"):
+            return True
+        bt, _, tt, _ = self._voices_of(d.trigger)
+        return any(bisect.bisect_right(x, t) > bisect.bisect_left(x, since) for x in (bt, tt))
 
     def _trigger(self, name: str, d: Decision | None = None, t: float = 0.0):
         return {
@@ -521,10 +590,12 @@ class LooksMixin:
         return envelope_release(dt, 1.0, RUN_HOLD_S, RUN_RELEASE_S) if lit else 0.0
 
     def _voices_of(self, trigger: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """The two voices' hits (boom times, strengths, tac times, strengths): reggaeton's boom-tac, or cumbia's
-        boom and cha."""
+        """The two voices' hits (boom times, strengths, tac times, strengths): reggaeton's boom-tac, cumbia's boom
+        and cha, Afrobeats' kick and percussion, or amapiano's log drum and claps."""
         if trigger == "cumbia":
             return (*self.dance_boom, *self.dance_cha)
+        if trigger in getattr(self, "afro_voices", {}):  # Afrobeats' groove, amapiano's log drum
+            return self.afro_voices[trigger]
         return self.boom_t, self.boom_s, self.tac_t, self.tac_s
 
     def _boom_tac(self, t: float, trigger: str = "dembow") -> tuple[float, float, float]:
@@ -537,10 +608,14 @@ class LooksMixin:
         tac, ti = note_env(tac_t, tac_s, t)
         last_boom = float(boom_t[bi]) if bi >= 0 else -1e9
         last_tac = float(tac_t[ti]) if ti >= 0 else -1e9
+        # the voice that hit last takes over: the other lets go from the first hit that took over (timed from the
+        # latest, every new kick would bring back for a moment a tac that had already let go: a blip)
         if last_tac > last_boom:
-            boom *= _release(t - last_tac, 1.0, 0.0, BOOM_TAC_HANDOVER_S)
+            took = tac_t[bisect.bisect_right(tac_t, last_boom)] if bi >= 0 else last_tac
+            boom *= _release(t - float(took), 1.0, 0.0, BOOM_TAC_HANDOVER_S)
         else:
-            tac *= _release(t - last_boom, 1.0, 0.0, BOOM_TAC_HANDOVER_S)
+            took = boom_t[bisect.bisect_right(boom_t, last_tac)] if ti >= 0 else last_boom
+            tac *= _release(t - float(took), 1.0, 0.0, BOOM_TAC_HANDOVER_S)
         k = bisect.bisect_right(self._breather_starts, t) - 1
         pause = 0.0
         if k >= 0 and t < self.breathers[k][1]:
@@ -701,7 +776,7 @@ class LooksMixin:
         if not players and not solo:
             return
         fam = self.accent_family[d.phrase] if 0 <= d.phrase < len(self.accent_family) else ""
-        if fam == "guitar":  # a strum rings a little longer than a stab
+        if fam in ("guitar", "snare"):  # a strum (or the snare's tak) rings a little longer than a stab
             v = stab_env(self.stab_t, self.stab_s, t, STRUM_HOLD_S, STRUM_RELEASE_S)
         else:
             v = stab_env(self.stab_t, self.stab_s, t)
@@ -713,7 +788,7 @@ class LooksMixin:
             if eid in dark:
                 continue
             s = out[eid]
-            if solo:
+            if solo or eid in self.seq_played:  # (a sequence's light: the stabs over its turns, not instead)
                 if v > s.dimmer:
                     s.dimmer, (s.r, s.g, s.b) = v, col
             else:
@@ -725,9 +800,15 @@ class LooksMixin:
             return set()
         if d.head_light == "off" and self.pars:
             return {e["id"] for e in self.heads}
+        # an interleave's heads play their own ping-pong: the dark half stays dark (a row of bars: its line)
+        own = {
+            e["id"]
+            for j, e in enumerate(self.heads)
+            if j not in self.row_cell and self._role(d, j)["movement"] == "interleave"
+        }
         if self._grouping(d) == "solo":
-            return {e["id"] for j, e in enumerate(self.heads) if not self._featured(d, j)}
-        return set()
+            return own | {e["id"] for j, e in enumerate(self.heads) if not self._featured(d, j)}
+        return own
 
     def _break_at(self, t: float):
         """The kick break t falls in, if any: (start, end, kick_returns)."""
@@ -782,11 +863,8 @@ class LooksMixin:
         sections or mirrored pairs, so a model plays as one and left and right stay alike; of two lights one),
         shifting per phrase. None in calm parts or where the synth has no stabs; a single light plays both (_scene
         layers the stabs over its rhythm)."""
-        if d.section not in ACCENT_SECTIONS or d.trigger in (
-            "dembow",
-            "cumbia",
-            "dubstep",
-        ):  # boom-tac: the tac is the accent
+        if d.section not in ACCENT_SECTIONS or (d.trigger in VOICED and d.trigger != "drums"):  # boom-tac: the tac
+            # is the accent
             return set()
         if d.par_accent == "run" or d.head_light == "run":  # the run plays the accents (two rhythms on a light:
             return set()  # flicker)
@@ -824,8 +902,8 @@ class LooksMixin:
         return set(shares[(share // 2 - shift) % share])
 
     def _kick_pattern(self, d: Decision, t: float | None = None) -> str:
-        """How the group plays the kicks: varied per phrase, and every 4 bars where the music moves fast; mostly
-        tutti in the big drops."""
+        """How the group plays the kicks: varied per phrase, and every 4 bars where the music moves fast; taking
+        turns, the whole group together only now and then in a big drop."""
         options = DROP_PATTERNS if d.section == "drop" and d.intensity >= 3 else KICK_PATTERNS
         return options[int(_hash(d.phrase, self._block(d, t), 5) * len(options))]
 
@@ -845,13 +923,30 @@ class LooksMixin:
         base = sections.share_out(units, 2)[1] if len(units) >= 2 else []
         self.layer_base = {eid: eid in base for eid in heads} if base else {}
         self.head_pairs = sections.parts(self.sections, math.inf, heads)  # mirrored pairs of heads (solos)
+        # the "sides" colours: a section's outer pairs in the base colour, its inner ones in the accent, so left and
+        # right stay mirror images (a section of one pair is outer)
+        self.outer = {
+            eid: p * 2 < len(s["pairs"]) for s in self.sections for p, u in enumerate(s["pairs"]) for eid in u
+        }
+        # the `sides` kick pattern: left against right by where a light really stands (its rank among all the
+        # lights would put a truss head and the floor heads under it on different halves)
+        mid = geometry.stage(rig)["width_m"] / 2
+        fixtures = {f["id"]: f for f in rig["fixtures"]}
+        lights = set(heads) | set(pars)
+        self.stage_right = {
+            e["id"]: geometry.position(rig, e, fixtures[e["fixture"]])[0] > mid
+            for e in rig["elements"]
+            if e["id"] in lights
+        }
         at = {eid: j for j, eid in enumerate(heads)}
         self.camera_parts = [[at[eid] for eid in u] for u in sections.parts(self.sections, CAMERA_UNITS, heads)]
 
     def _turn(self, pattern: str, eid: str, k: int, n: int) -> tuple[int, int]:
         """A light's place in a kick pattern: its section's or pair's slot, so a pattern splits the rig by sections
         with left and right alike; `sides` plays left against right, by where it stands."""
-        return (k, n) if pattern == "sides" else self.turn.get(eid, (k, n))
+        if pattern == "sides":
+            return (int(self.stage_right[eid]), 2) if eid in self.stage_right else (k, n)
+        return self.turn.get(eid, (k, n))
 
     def _colour_wave(self, t: float, rank: int, n: int) -> float:
         """How much of the wave's colour a head shows (0..1): the crest starts on the downbeat at the stage-left end
@@ -975,7 +1070,9 @@ class LooksMixin:
             slot = self.turn.get(f["id"], (k, n))[0]
             col = _mix(cols, ((beat + phase) / 32 + pair / pairs) % 1.0) if d.par_base == "fade" else base
             acc = accent
-            if d.par_base == "sides" and float(f.get("x", 0.5)) > 0.5:  # stage right in the accent, hits in the base
+            if d.par_base == "sides" and not self.outer.get(
+                f["id"], True
+            ):  # inner pairs in the accent, hits in the base
                 col, acc = accent, base
             dim = base_level
             a = d.par_accent
@@ -1007,8 +1104,9 @@ class LooksMixin:
             elif a in ("pulse", "stutter"):  # on its turn in the phrase's pattern ("stutter": older plans)
                 on = kick_turn(pattern, *self._turn(pattern, f["id"], k, n), hit)
                 dim = base_level + (1 - base_level) * (env if on else 0.0)
-            elif a == "color_pop":
-                col, dim = _lerp(col, acc, env), max(base_level, env)
+            elif a == "color_pop":  # on its turn in the phrase's pattern: never the whole rig on every hit
+                if kick_turn(pattern, *self._turn(pattern, f["id"], k, n), hit):
+                    col, dim = _lerp(col, acc, env), max(base_level, env)
             elif a == "run":  # a short shot stepping across the pairs (one pair: the kick)
                 v = self.run(d, t, f["id"], "par")
                 v = env if v is None else v
@@ -1065,7 +1163,7 @@ class LooksMixin:
             step = bar // 4 if cv is not None and cv < 0.5 else bar  # little colour variety: a slower cycle
             slot = self.turn.get(f["id"], (j, nh))[0]  # a section plays as one, left and right alike
             cycle = cols[(slot + step) % len(cols)]
-            side = base if self.head_pos[j][0] <= self.stage["width_m"] / 2 else accent  # stage left | stage right
+            side = base if self.outer.get(f["id"], True) else accent  # outer pairs | inner pairs, mirrored
             wave = None  # a colour wave's crest at this head (0..1)
             if hc in ("wave", "wave_accent"):  # the base colour, the wave's colour passing through
                 wave = self._colour_wave(t, rank[f["id"]], nh)
@@ -1091,8 +1189,14 @@ class LooksMixin:
             on = kick_turn(head_pattern, *self._turn(head_pattern, f["id"], rank[f["id"]], nh), hit)
             mine = env if on else 0.0  # this head's kick
             gate = None  # strobing: the flash, applied last (the beam's level is worked out first)
+            # the pour and the interleave play their own light (an interleave on a row of bars: the row's line)
+            own_light = {"pour": "pour", "interleave": "" if j in self.row_cell else "interleave"}.get(
+                role["movement"], ""
+            )
             if role["movement"] == "pour" and hl != "off":  # the pour plays its own light: lit falling, dark rising
                 dim = self.pour_light(d, t, j, role)
+            elif own_light == "interleave" and hl != "off":  # odd and even heads take turns (interleave.py)
+                dim = self.interleave_light(d, t, j, role)
             elif hl == "strobe":  # white flashes on the beat grid; strobe-free: a pulse on the kick
                 gate = self.head_strobe(d, t)
                 if gate is not None and rest:
@@ -1100,6 +1204,8 @@ class LooksMixin:
                 dim, col = (1.0, (1.0, 1.0, 1.0)) if gate is not None else (0.25 + 0.75 * mine, col)
             elif hl == "flick":  # on around the beat, when the head arrives and turns; dark while travelling
                 dim = 1.0 if (phase < 0.22 or phase > 0.85) else 0.0
+                if self.on_grid:  # (simple four-on-the-floor music: on at the beat itself, never just before)
+                    dim = 1.0 if phase < 0.37 else 0.0
             elif hl == "beat":  # on with the kick, held, let go: on/off (the phrase's pattern splits the group)
                 dim = mine
             elif hl == "run":  # a short shot stepping across the heads' pairs (one pair: the kick)
@@ -1125,7 +1231,7 @@ class LooksMixin:
                 trig = d.trigger if head_trig == "same" else head_trig
                 line = self._row_light(d, t, j, hl, trig, hit, head_pattern, rank[f["id"]])
                 dim, lined = (dim, False) if line is None else (line, True)
-            layer = self._layer(d, j)
+            layer = self._layer(d, j) if own_light != "interleave" else None  # (its halves are its layers)
             if layer == "base":  # a soft carpet of light in the base colour, under the accents
                 glow = getattr(d, "base_glow", "low")
                 dim = {"low": 0.18, "medium": 0.35}.get(glow, 0.1 + 0.35 * float(self.breath[self._frame(t)]))
@@ -1163,8 +1269,8 @@ class LooksMixin:
                 st.strobe_hz, st.gate = self.head_strobe_rate(d, t), gate
             if d.dynamics == "impact" and d.head_light != "off" and voice not in ("tac", "growl") and not strobing:
                 st.white = (
-                    0.0 if lined else flash * (dim if role["movement"] == "pour" else 1.0)
-                )  # (a pour waits dark at the floor)
+                    0.0 if lined else flash * (dim if own_light else 1.0)
+                )  # (a pour waits dark at the floor, an interleave's other half dark)
                 if run is not None and f["id"] in run[0]:  # a kick run: only the group on its kick flashes
                     st.white *= run[0][f["id"]]
             st.fx = "open" if bed else d.beam_fx  # (plain shafts of light, like a laser's)
@@ -1173,14 +1279,31 @@ class LooksMixin:
                 st.fx = "gobo"
             featured = self._featured(d, j) if grouping in ("split", "solo") else None
             st.zoom = self._head_zoom(d, f["id"], role, layer, featured, progress)
-            group = self.gobo_groups[j].get(d.gobo_style) or self.gobo_all[j]
+            group = self._gobo_turn(j, d.gobo_style)
             st.gobo = group[(d.phrase + bar // 4) % len(group)] - 1  # next gobo of the style every four bars
             if needles:  # one for the whole phrase: a wheel turning would tear the sheet
                 st.gobo = needles[(self._path_var(d, "bed") // 4) % len(needles)] - 1
+            if bed:  # needles: an iris narrows each shaft further
+                st.iris = 1.0
+            elif d.beam_fx in ("gobo", "gobo_rotate") and d.section in TEXTURE_SECTIONS:
+                # calm: a second wheel's gobo over it, an animation wheel, … when the head has one (fixtures.patch)
+                has = self.head_textures[j]
+                options = [x for x in CALM_TEXTURES if set(x.split("+")) <= has] or ["gobo2"]
+                st.layer = options[d.phrase % len(options)]
+                if "animation" in st.layer:
+                    st.layer_gobo = d.phrase  # (one place of the animation wheel, a phrase long)
+                if st.layer != "gobo2":
+                    st.layer_speed = CALM_TEXTURE_SPEED
+            elif d.beam_fx in GOBO_FX and d.section == "buildup" and "animation" in self.head_textures[j]:
+                st.layer = "animation"  # the animation wheel turning ever faster in front of the gobo
+                st.layer_gobo = d.phrase
+                lo, hi = BUILD_TEXTURE_SPEED
+                st.layer_speed = lo + (hi - lo) * progress
             st.fx_speed = 0.3 + 0.2 * max(0, min(3, d.intensity))  # calm: slow rotation, drops: fast
             st.fx_reverse = role["formation"] == "mirror" and role["side"] > 0  # mirrored heads turn opposite ways
             out[f["id"]] = st
 
+        self._sequence_states(d, t, out, cols)  # neighbours taking turns (engine/sequence.py); under the accents
         self._laser_states(d, t, out, env, acc_env, beat, phase, cols, base, accent, bar)
         self._blinder_states(d, t, out, acc_env)
         self._strobe_states(d, t, out, acc_env, base, accent)
@@ -1189,9 +1312,14 @@ class LooksMixin:
         self._accents(d, t, out, accent)
         self._uplight_states(d, t, out)  # (engine/uplights.py: their level is the phrase's, set just below)
         level = d.intensity if getattr(d, "brightness", -1) < 0 else d.brightness
-        master = INTENSITY_MASTER[max(0, min(3, level))] * self.rig["safety"]["master"]
-        for st in out.values():
-            st.dimmer *= master
+        safe = self.rig["safety"]["master"]
+        master = INTENSITY_MASTER[max(0, min(3, level))]
+        joe = set(self.uplight_ids) if getattr(self, "uncle_joe", False) else ()
+        for fid, st in out.items():
+            if fid in joe:  # Uncle Joe: the phrase scales only the run above the uplighting's floor
+                st.dimmer = self._joe_dimmer(st.dimmer, master, safe)
+            else:  # a calmer phrase: a lower glow, never a dimmer strike
+                st.dimmer = strike_scale(st.dimmer, master) * safe
         return out
 
     def _star_lights(self) -> list[str]:
@@ -1202,7 +1330,7 @@ class LooksMixin:
             model = {f["id"]: f["fixture"] for f in self.rig["fixtures"]}
             kinds: dict[str, list[str]] = {}
             for e in self.rig["elements"]:
-                if "offset_m" in e and e["kind"] in ("par", "head") and not e.get("uplight"):
+                if "offset_m" in e and e["kind"] in ("par", "head") and not e.get("uplight") and not e.get("part_of"):
                     kinds.setdefault(model.get(e["fixture"], e["fixture"]), []).append(e["id"])
             cells: list[str] = []
             for ids in sorted(kinds.values(), key=len, reverse=True):

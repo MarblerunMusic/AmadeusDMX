@@ -25,7 +25,7 @@ the Music folder Windows knows, and `;` between folders). For Windows, see [On W
 |---|---|---|---|---|
 | **VirtualDJ** | our plugin (`vdj/`), UDP | exact, from VirtualDJ | the plugin as master effect | verified, live on a real rig |
 | **Mixxx** | its official controller scripting, over a virtual MIDI port | p95 10 ms from Mixxx's playhead, 51 readings/s | the "Amadeus DMX" controller mapping (copied for you), `python-rtmidi` | verified, Mixxx 2.5.6 (macOS) |
-| **djay Pro** | djay Pro 6's OSC output (UDP 10000) when it sends; else its window, read through macOS Accessibility, plus Ableton Link | OSC: djay's own playhead, 50 a second; window on SYNC: within 6 ms (sd) of Link's beat; without SYNC: sd 12–17 ms, up to ~70 ms | OSC: Start Sending in djay (Pro); window: the Accessibility permission, `pyobjc-framework-ApplicationServices`, `aalink` | verified, djay Pro 5.6.8 and 6.0 (macOS); OSC on 6.0.1 (macOS) |
+| **djay Pro** | djay Pro 6's OSC output (UDP 10000) when it sends; else its window, read through macOS Accessibility, plus Ableton Link when run from source | OSC: djay's own playhead, 50 a second; window on SYNC: within 6 ms (sd) of Link's beat; without SYNC: sd 12–17 ms, up to ~70 ms | OSC: switched on in djay's Advanced settings (Pro); window: the Accessibility permission, `pyobjc-framework-ApplicationServices`, `aalink` (GPL: from source only, not in the app) | verified, djay Pro 5.6.8 and 6.0 (macOS); OSC on 6.0.1 (macOS) |
 | **Serato DJ Pro** | the protocol of its Serato Remote app (OSC over TCP, Bonjour) | exact, from Serato (per its protocol notes) | nothing in Serato | branch `integrations/serato`, tested against a simulated Serato only |
 | **Engine DJ / Denon** | StageLinQ (community-documented) | exact, per the protocol | a Denon player on the network | not started: needs hardware |
 | **rekordbox / Pioneer** | PRO DJ LINK (Beat Link, community-documented) | exact on CDJ-3000, beat-precise on older players | Pioneer players on the network | not started: needs hardware |
@@ -46,6 +46,9 @@ a track's title or file, so the track is found in Mixxx's own library (read only
 
 - Mixxx looks for MIDI devices only when it starts: start the live show first, then Mixxx. With macOS's
   IAC bus switched on (Audio MIDI Setup) and `--opt port="IAC Driver Bus 1"`, the order no longer matters.
+- **Position:** Mixxx moves a deck's position 15 times a second at most (steps of some 85 ms); read 50 times a
+  second, most readings repeat an old one. Each move sets a clock that runs on at the deck's speed in between, so
+  the lights' time doesn't jitter or step back. Seeks and loops are followed at Mixxx's next move.
 - What you hear comes slightly after Mixxx's playhead (its audio buffer, ~10–25 ms): `--opt latency=15`
   (milliseconds, any integration) compensates.
 
@@ -55,8 +58,9 @@ a track's title or file, so the track is found in Mixxx's own library (read only
 
 djay Pro 6 (a Pro feature, macOS and Windows) sends its decks itself as OSC over UDP: macOS djay Pro ▸
 Settings ▸ Advanced, Windows the menu at the top left ▸ Advanced, at the bottom. Its default target is this
-computer, port 10000, which is where Amadeus DMX listens: **Start Sending** is all it takes (it starts again by
-itself with djay). For djay on another computer, type this computer's address as the target.
+computer, port 10000, which is where Amadeus DMX listens: switching it on is all it takes. On macOS that is
+the switch **Enable OSC**; if **Status** then says *Stopped*, click **Start** (it starts again by itself with djay). For djay on another computer, type
+the address of the computer with Amadeus DMX in **IP address**.
 
 - **What it sends** (measured on 6.0.1): 50 times a second per deck the position in seconds, bar, beat and beat
   phase, and the level; on change the track (title, artist, album, exact length, tempo, key), play/pause, the
@@ -70,6 +74,8 @@ itself with djay). For djay on another computer, type this computer's address as
   requests unless a listen port is typed into djay (then 10001: Amadeus DMX asks it to send everything again
   with `/djay/request/dumpAll`). Until then a deck's title comes from djay's window (macOS), or with its next
   track (Windows). Play state also follows from the position moving.
+- **Amadeus Link** on a DJ laptop follows the same output (djay's default target, this computer): no permission
+  needed there either. Code: `mac/Sources/AmadeusLink/DJ/DjayOsc.swift`, `windows/AmadeusKit/DJ/DjayOsc.cs`.
 - Options (rarely needed): `--opt osc=PORT` (0: don't listen), `--opt osc_reply=PORT`.
 
 ### djay's window (djay 5, and djay 6 without OSC)
@@ -93,7 +99,8 @@ labels, about 200 times a second, through the macOS Accessibility API.
   only tempo and beat phase, so it can't say where in a track a deck is; but djay's own position says which
   beat it is, and Link says exactly when. Live mode locks the deck there (`PhaseLock` in
   `sources/base.py`); the fixed offset between the two (about 145 ms here, djay's audio latency) is learnt as
-  it plays. Any DJ software that syncs to Link can use the same lock.
+  it plays. Any DJ software that syncs to Link can use the same lock. **Only from source:** Link comes
+  through aalink, which is GPL, so the apps don't include it (the project is PolyForm Shield, see `LICENSE`).
 - **Files:** djay's library (`~/Music/djay/…/MediaLibrary.db`, read only) gives the file of a local track.
   djay only records a newly added file there once it *plays*, so a track loaded for the first time is looked
   up by its title in the folders of the tracks djay already knows (and the music folders): its show is
@@ -125,7 +132,13 @@ labels, about 200 times a second, through the macOS Accessibility API.
   a whole number of seconds before it has played the stream, isn't used). `amadeus/show/vdj.py`.
 - **Through Amadeus Link** (djay Pro or VirtualDJ on a DJ laptop): Link reads which recording a deck streams
   (djay's library, VirtualDJ's database) and sends it along (`"stream"` in the packet, `"file": ""`); the
-  lighting computer fetches the copy itself, when its own switch is on. Nothing is downloaded on the DJ laptop.
+  lighting computer fetches the copy itself, when its own switch is on (or Link does, see below).
+- **Copies fetched by Amadeus Link:** with *Light streamed tracks* switched on in Link (off by default, the same
+  warning), the DJ laptop fetches the copy and serves it like any other file, so the lighting computer needs no
+  yt-dlp, no setting and no internet. While it is on its way the deck carries `"copy": "running"` and the lighting
+  computer doesn't look for one itself; when Link finds none, it still may. Link downloads yt-dlp's own program once
+  (one fixed version, checked by its SHA-256). Copies: `~/Library/Application Support/Amadeus Link/copies`,
+  `%LOCALAPPDATA%\Amadeus Link\copies`. Code: `StreamCopies.swift`, `StreamCopies.cs`.
 - Copies are M4A (AAC): macOS decodes them itself (`afconvert`); ffmpeg is used when it's there (also
   Homebrew's, which an app's PATH doesn't include), and only needed for the few videos that only come as WebM.
 
@@ -174,7 +187,7 @@ each entry's `"windows"` block, which the engine applies there and the Windows a
 |---|---|---|
 | **VirtualDJ** | the same plugin as a 64-bit DLL: `vdj\build.ps1` (Visual Studio's C++ tools) builds `vdj\build\AmadeusLink.dll`; `-Install` copies it into `Documents\VirtualDJ\Plugins64\SoundEffect` | streamed tracks: `database.xml` in VirtualDJ's home, `Documents\VirtualDJ` (also when Documents moved into OneDrive), else `%LOCALAPPDATA%\VirtualDJ` or `%APPDATA%\VirtualDJ` |
 | **Mixxx** | the same mapping and script, over an existing MIDI port called **Amadeus DMX** (WinMM, through ctypes) | the mapping is copied into `%LOCALAPPDATA%\Mixxx\controllers`; the library is `%LOCALAPPDATA%\Mixxx\mixxxdb.sqlite` |
-| **djay Pro for Windows** | its window through UI Automation (what Narrator reads), `comtypes`; plus Ableton Link (`aalink`) | `Music\djay\djay Media Library\MediaLibrary.db` (or the macOS bundle name), read only |
+| **djay Pro for Windows** | its window through UI Automation (what Narrator reads), `comtypes`; plus Ableton Link (`aalink`, GPL: from source only, not in the app) | `Music\djay\djay Media Library\MediaLibrary.db` (or the macOS bundle name), read only |
 
 ### Mixxx's MIDI port
 
@@ -182,6 +195,8 @@ Windows has no way for a program to make a MIDI port of its own on the fly (pyth
 are macOS and Linux only), so the engine opens a port that is already there, by its name, and says how to get
 one when there is none:
 
+- **loopMIDI** (Tobias Erichsen, free): make a port called `Amadeus DMX`; it loops back the same way. Tried with
+  Mixxx 2.6.1 on Windows 11: the port is found and shown as ready.
 - **Windows MIDI Services** (in the box from Windows 11 24H2, with the service and its SDK runtime): a *basic
   loopback* endpoint (`MidiBasicLoopbackManager` in the SDK, or MIDI Settings ▸ loopbacks) named
   `Amadeus DMX` gives one input and one output port of that name; what Mixxx sends to the output arrives on
@@ -189,7 +204,6 @@ one when there is none:
   ports would otherwise share a name, at most 31 characters. Programs using WinMM (Mixxx through PortMidi,
   and this integration) see these ports, and several programs can open the same port at once. A *paired*
   loopback (A/B) works too, Mixxx on one side and `--opt port="…"` naming the other.
-- **loopMIDI** (Tobias Erichsen, free): make a port called `Amadeus DMX`; it loops back the same way.
 
 The engine matches the name exactly or with what Windows adds at the end (`Amadeus DMX 1`, `Amadeus DMX
 group 1`). The port must exist before Mixxx starts (Mixxx looks for devices only then); unlike on macOS, the

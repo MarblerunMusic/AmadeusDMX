@@ -40,6 +40,9 @@ public sealed class LiveFeed : Observable, IDisposable
     public LinkStatus? Link { get => _link; private set => Set(ref _link, value); }
     /// The running show found that OpenAI refuses the key: the warning, else nil.
     public string? AiKey { get => _aiKey; private set => Set(ref _aiKey, value); }
+    string? _dj;
+    /// What the DJ software does while the show waits for it (Frame.Dj).
+    public string? Dj { get => _dj; private set => Set(ref _dj, value); }
     /// Frames per second actually received.
     public double Fps { get => _fps; private set => Set(ref _fps, value); }
     /// Live mode: the show arc (the night's stage and knobs), else nil.
@@ -53,6 +56,10 @@ public sealed class LiveFeed : Observable, IDisposable
     DateTime _arrival = DateTime.MinValue;
     public Frame? LatestFrame { get { lock (_box) return _latest; } }
     public DateTime LatestFrameArrival { get { lock (_box) return _arrival; } }
+    /// Perform Only: the lights in short (the track card's glow), and when they came.
+    public (float[][]? Fx, DateTime Arrival) LatestGlow { get { lock (_box) return (_glow, _glowArrival); } }
+    float[][]? _glow;
+    DateTime _glowArrival = DateTime.MinValue;
 
     /// The newest frame, when it carries the fixtures (not a lite status frame).
     public Frame? LatestFullFrame => LatestFrame is { Lite: false } f ? f : null;
@@ -99,7 +106,7 @@ public sealed class LiveFeed : Observable, IDisposable
         {
             while (!cts.IsCancellationRequested)
             {
-                await Receive(url, cts.Token);
+                await Receive(url, cts);
                 try { await Task.Delay(TimeSpan.FromSeconds(1), cts.Token); }
                 catch (OperationCanceledException) { }
             }
@@ -111,6 +118,7 @@ public sealed class LiveFeed : Observable, IDisposable
         _loop?.Cancel();
         _loop = null;
         State = FeedState.Idle;
+        Decks = [];  // (the show they were on is over, or this feed no longer follows it)
     }
 
     public void Dispose() => Stop();
@@ -132,9 +140,12 @@ public sealed class LiveFeed : Observable, IDisposable
     }
 
     /// One connection: receive until it drops. Runs off the UI thread.
-    async Task Receive(Uri url, CancellationToken ct)
+    /// `loop`: this loop's token. A stopped loop (the lite switch reconnects) may finish after the new one has
+    /// connected: only the current one may say how the feed is.
+    async Task Receive(Uri url, CancellationTokenSource loop)
     {
-        _ui.Post(() => { if (_loop is not null) State = FeedState.Connecting; });
+        var ct = loop.Token;
+        _ui.Post(() => { if (_loop == loop) State = FeedState.Connecting; });
         using var socket = new ClientWebSocket();
         var buffer = ArrayPool<byte>.Shared.Rent(1 << 16);
         var message = new MemoryStream();
@@ -160,15 +171,19 @@ public sealed class LiveFeed : Observable, IDisposable
                 if (!connected)
                 {
                     connected = true;
-                    _ui.Post(() => { if (_loop is not null) State = FeedState.Connected; });
+                    _ui.Post(() => { if (_loop == loop) State = FeedState.Connected; });
                 }
                 switch (FeedMessage.Decode(message.GetBuffer().AsSpan(0, (int)message.Length)))
                 {
                     case HelloMessage { Hello: var h }:
-                        _ui.Post(() => Hello = h);
+                        _ui.Post(() => { if (_loop == loop) Hello = h; });
+                        break;
+                    case GlowMessage { Fx: var g }:
+                        lock (_box) { _glow = g; _glowArrival = DateTime.UtcNow; }
                         break;
                     case FrameMessage { Frame: var f }:
-                        if (first) _ui.Post(() => Hello = null);  // the engine greets with its track: it has none, this is the last one's
+                        if (first) _ui.Post(() => { if (_loop == loop) Hello = null; });  // the engine greets with its track: it has none, this is the last one's
+                        if (ct.IsCancellationRequested) return;  // stopped: the current loop owns the newest frame
                         var now = DateTime.UtcNow;
                         lock (_box) { _latest = f; _arrival = now; }
                         count++;
@@ -186,7 +201,7 @@ public sealed class LiveFeed : Observable, IDisposable
                         {
                             lastUI = now; lastPhrase = f.Phrase;
                             // hand the UI its update without waiting: a busy UI thread must never hold up the frames
-                            _ui.Post(() => Update(f, fps));
+                            _ui.Post(() => { if (_loop == loop) Update(f, fps); });
                         }
                         break;
                 }
@@ -203,7 +218,7 @@ public sealed class LiveFeed : Observable, IDisposable
             if (socket.State == WebSocketState.Open)
                 try { await socket.CloseOutputAsync(WebSocketCloseStatus.EndpointUnavailable, null, CancellationToken.None); }
                 catch (Exception e) when (e is WebSocketException or ObjectDisposedException) { }
-            _ui.Post(() => { if (_loop is not null) State = FeedState.Connecting; });
+            _ui.Post(() => { if (_loop == loop) { State = FeedState.Connecting; Dj = null; Decks = []; } });
         }
     }
 
@@ -211,6 +226,7 @@ public sealed class LiveFeed : Observable, IDisposable
     {
         if (f.Link != Link) Link = f.Link;
         if (f.AiKey != AiKey) AiKey = f.AiKey;
+        if (f.Dj != Dj) Dj = f.Dj;
         if (f.Arc != Arc) Arc = f.Arc;
         if (f.Pads != Pads) Pads = f.Pads;
         Time = f.T;

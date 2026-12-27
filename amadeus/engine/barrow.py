@@ -30,7 +30,7 @@ import numpy as np
 
 from amadeus.director.style import BEAT_SECTIONS
 from amadeus.engine.motion import DEFAULT_MOTION, RIG_CLEAR_M, plan_motion
-from amadeus.engine.timing import MIN_GAP_S, _release
+from amadeus.engine.timing import MIN_GAP_S, STRIKE, _release
 from amadeus.rig import barrows
 
 SWING_DEG = (20.0, 26.0, 32.0, 36.0)  # how far a bar tilts either side of its aim, by the phrase's intensity
@@ -123,6 +123,8 @@ RULE_LINES = {  # by section, one after the other as the section's phrases come 
     ],  # fmt: skip
 }
 GENTLE_LINES = ["whole", "open", "whole", "wipe", "tips", "whole", "roll"]  # under intensity 2
+# simple four-on-the-floor music (a style on the grid: disco, pop): only the lines whose cells all land on the beat
+ON_BEAT_LINES = {"whole", "steps", "fill", "split", "halves", "checker"}
 
 
 def line_for(d, n_before: int) -> str:
@@ -151,7 +153,7 @@ def _widest(els: np.ndarray, blocked: np.ndarray) -> tuple[float, float] | None:
 
 def figure_for(movement: str, formation: str, var: int) -> str:
     """The tilt figure a row of bars plays for a phrase's movement and formation (`var`: its path's variant)."""
-    if movement == "scissor":
+    if movement in ("scissor", "interleave"):  # (the interleave's halves: every other bar the other way)
         return "scissor"
     if movement in ("tilt_wave", "twister", "bed"):
         return "open" if formation == "mirror" else "wave"
@@ -339,7 +341,11 @@ class BarRowMixin:
         if name is None:
             i = d.phrase if 0 <= d.phrase < len(self.plan) and self.plan[d.phrase] is d else 0
             n = sum(1 for p in self.plan[:i] if p.section == d.section)
-            name = self._row_lines[id(d)] = line_for(d, n)
+            name = line_for(d, n)
+            if getattr(self, "on_grid", False) and name not in ON_BEAT_LINES:  # a sweep within the beat: no
+                on_beat = [x for x in RULE_LINES.get(d.section, ()) if x in ON_BEAT_LINES] or ["whole"]
+                name = on_beat[n % len(on_beat)]
+            self._row_lines[id(d)] = name
         return name
 
     def _row_lines_cut(self, last, d) -> set[str]:
@@ -360,7 +366,7 @@ class BarRowMixin:
         name = self._row_line(d)
         if name == "whole":
             return None
-        times, strengths = self._note_times(trigger)
+        times, _ = self._note_times(trigger)
         lag_of = LINES[name]
         hold_max, release_max = self._hit_shape()
         release = COMET_RELEASE if name == "comet" else CELL_RELEASE
@@ -382,7 +388,6 @@ class BarRowMixin:
             dt = t - float(times[h]) - lag * max(min(SPREAD * gap, gap - MIN_GAP_S - LINE_MARGIN_S), 0.0)
             if dt < 0:
                 continue
-            level = round((0.6 + 0.4 * min(1.0, float(strengths[h]))) * 5) / 5
-            v = max(v, _release(dt, level, min(CELL_HOLD * gap, hold_max), min(release * gap, release_max)))
+            v = max(v, _release(dt, STRIKE, min(CELL_HOLD * gap, hold_max), min(release * gap, release_max)))
         glow = GLOW.get(light, 0.0)
         return glow + (1 - glow) * v

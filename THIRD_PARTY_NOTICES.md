@@ -1,6 +1,7 @@
 # Third-party notices
 
-Amadeus DMX is MIT licensed (see `LICENSE`). It includes or uses the following.
+Amadeus DMX is licensed under the PolyForm Shield License 1.0.0 (see `LICENSE`; versions up to 1.12.1 are
+MIT). It includes or uses the following.
 
 ## Included in this repository
 
@@ -36,7 +37,7 @@ license text in `licenses/CC-BY-SA-4.0.txt`): every DMXControl 3 device definiti
 project's format and modified (channel roles mapped, safe defaults added, lasers and fixtures without a dimmable
 light kept dark, smoke machines' output channels mapped). Each fixture names its DDF ids and authors (`"ddf"`,
 `"source"`). This data file, and any fixture copied from it into your library, stays under CC BY-SA 4.0: share
-changes to it under the same licence. The project's code stays MIT. `tools/build_catalog.py` rebuilds it.
+changes to it under the same licence. The project's own code stays under its own license. `tools/build_catalog.py` rebuilds it.
 
 **Gobo pictures** (`fixtures/catalog/gobos.json.gz`): the gobo images of the QLC+ fixture library
 (`resources/gobos/`, Apache License 2.0, © the QLC+ authors) and of the Open Fixture Library

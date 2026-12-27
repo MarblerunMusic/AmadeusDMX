@@ -69,7 +69,7 @@ def _key(path: Path) -> str:
 def stems(path: str | Path, verbose: bool = True) -> dict[str, np.ndarray] | None:
     """{name: mono float32 at STEM_SR} for the track, separated and cached on first use."""
     path = Path(path)
-    out = STEMS_DIR / f"{path.stem}.{_key(path)}"
+    out = _dir(path)
     if all((out / f"{n}.npy").exists() for n in NAMES):
         return {n: np.load(out / f"{n}.npy").astype(np.float32) for n in NAMES}
     if not available():
@@ -107,7 +107,9 @@ def stems(path: str | Path, verbose: bool = True) -> dict[str, np.ndarray] | Non
     for name in NAMES:
         mono = parts[name].mean(0).cpu().numpy()
         mono = resample_poly(mono, STEM_SR, _separator.samplerate).astype(np.float32)
-        np.save(out / f"{name}.npy", mono.astype(np.float16))
+        part = out / f"{name}.part.npy"  # whole or not there: a separation can be stopped at any moment
+        np.save(part, mono.astype(np.float16))
+        part.replace(out / f"{name}.npy")
         result[name] = mono
     return result
 
@@ -155,8 +157,11 @@ def notes(x: np.ndarray, sr: int = STEM_SR, band=(150.0, 8000.0)) -> tuple[np.nd
 # ---------------------------------------------------------------- background separation
 
 
+IN_DIR = 45  # characters for the files in a track's folder (also while they are written)
+
+
 def _dir(path: Path) -> Path:
-    return STEMS_DIR / f"{path.stem}.{_key(path)}"
+    return system.fit(STEMS_DIR, path.stem, f".{_key(path)}", name_room=5, path_room=IN_DIR)
 
 
 def separated(path: str | Path) -> bool:
@@ -274,7 +279,8 @@ def separate_and_save(path: str | Path, verbose: bool = True) -> tuple | None:
 
 
 def _lock(path: Path) -> Path:
-    return STEMS_DIR / f"{path.stem}.{_key(path)}.lock"
+    folder = _dir(path)
+    return folder.with_name(folder.name + ".lock")
 
 
 def running(path: str | Path) -> int | None:
@@ -306,6 +312,13 @@ def start_background(path: str | Path, beside_show: bool = False):
     STEMS_DIR.mkdir(parents=True, exist_ok=True)
     _lock(path).write_text(str(proc.pid), encoding="utf-8")
     return proc
+
+
+def stop(proc, path: str | Path):
+    """Stop a separation under way (start_background's process): it starts over when asked for again."""
+    proc.terminate()
+    proc.wait()
+    _lock(Path(path)).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":  # python -m amadeus.audio.stems TRACK: separate it (used as a background process)

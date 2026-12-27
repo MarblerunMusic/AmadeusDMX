@@ -63,6 +63,19 @@ public class RigModelTests
     }
 
     [Fact]
+    public void ADjSpotIsSavedOnTheRigAndCanPlayInTheShowAgain()
+    {
+        var d = Document();
+        Assert.False(d.DjSpot("a"));
+        d.SetDjSpot(["a"], true);
+        var saved = new RigDocument("r", "s", d.Json());
+        Assert.True(saved.DjSpot("a") && !saved.DjSpot("b"));
+        Assert.Contains("dj_spot", RigDocument.PlacementKeys);  // (on the rig, not in the set)
+        saved.SetDjSpot(["a"], false);
+        Assert.False(Fixture(saved.Json(), "a").ContainsKey("dj_spot"));
+    }
+
+    [Fact]
     public void HeadsGroupedByHandAreSavedAndCanGoBackToAutomatic()
     {
         var d = Document();
@@ -235,6 +248,55 @@ public class RigModelTests
         Assert.Equal(new Vec3(0, 0, -1), els[2].Up);
         Assert.Equal(-1.0, els[2].Pos.Y);  // hang: 1 m behind the stage edge by default
         Assert.Equal(3, els[2].BeamDeg);
+    }
+
+    [Fact]
+    public void AGigbarIsDrawnAsItsLights()
+    {
+        // a fixture made of several lights (amadeus/library/parts.py): one element per light, along the bar, picked as the bar
+        var gig = FixtureDefinition.From(J.ParseElement("""
+            {"kind": "moving_head", "manufacturer": "Chauvet", "model": "GigBAR Move", "physical": {"size_mm": [1100, 144, 449]},
+             "modes": {"m": [{"attr": "red"}, {"attr": "color_macro", "default": 0}, {"attr": "pan"}, {"attr": "tilt"}]},
+             "parts": {"m": [{"name": "Par 1", "kind": "par", "channels": [0], "at": -0.3},
+                             {"name": "Derby 1", "kind": "effect", "channels": [1], "at": 0},
+                             {"name": "Mover 1", "kind": "moving_head", "channels": [2, 3], "at": 0.4}]}}
+            """u8));
+        var doc = new RigDocument("r", "s", """
+            {"stage": {"width_m": 8}, "fixtures": [{"id": "gig", "fixture": "chauvet/gigbar-move", "mode": "m", "x": 0.5, "y_m": 0, "z_m": 2, "mount": "stand"}]}
+            """u8);
+        var els = RigElements.Elements(doc, _ => gig);
+        Assert.Equal(["gig/par-1", "gig/derby-1", "gig/mover-1"], els.Select(e => e.Id));
+        Assert.Equal([FixtureKind.Par, FixtureKind.Par, FixtureKind.Head], els.Select(e => e.Kind));
+        Assert.Equal(["par", "effect", "moving_head"], els.Select(e => e.Body));
+        Assert.All(els, e => Assert.Equal("gig", e.PartOf));
+        Assert.Equal(4 - 0.33, els[0].Pos.X, 9);  // along its 1.1 m bar
+        Assert.Equal(4 + 0.44, els[2].Pos.X, 9);
+    }
+
+    [Fact]
+    public void AStandingTubeStandsUprightAHungOneLiesAlongItsTruss()
+    {
+        // LED tubes (amadeus/library/fixtures.py tube): known by name or by a slender pixel bar
+        var stick = FixtureDefinition.From(J.ParseElement("""
+            {"kind": "par_bar", "model": "Freedom Stick", "physical": {"size_mm": [161, 1550, 161]}, "modes": {"m": [{"attr": "red", "head": 1}, {"attr": "red", "head": 2}]}}
+            """u8));
+        Assert.True(stick.IsTube);
+        Assert.Equal("tube", stick.Look);
+        Assert.Equal(1.55, stick.BarLength, 9);
+        Assert.True(FixtureDefinition.From(J.ParseElement("""{"kind": "par_bar", "model": "Pixel Line", "physical": {"size_mm": [1000, 40, 45]}, "modes": {}}"""u8)).IsTube);
+        Assert.False(FixtureDefinition.From(J.ParseElement("""{"kind": "par_bar", "model": "Batten", "physical": {"size_mm": [1000, 100, 100]}, "modes": {}}"""u8)).IsTube);
+        var doc = new RigDocument("r", "s", """
+            {"stage": {"width_m": 8}, "fixtures": [{"id": "t", "fixture": "x/stick", "mode": "m", "x": 0.25, "y_m": 1, "z_m": 0, "mount": "floor"},
+                                                   {"id": "h", "fixture": "x/stick", "mode": "m", "x": 0.5, "y_m": -1, "z_m": 4, "mount": "hang"}]}
+            """u8);
+        var els = RigElements.Elements(doc, _ => stick);
+        Assert.Equal(2, els[0].Pos.X, 9);
+        Assert.Equal(2, els[1].Pos.X, 9);
+        Assert.Equal(0.3875, els[0].Pos.Z, 9);
+        Assert.Equal(1.1625, els[1].Pos.Z, 9);
+        Assert.Equal("tube", els[0].Body);
+        Assert.Equal(4, els[2].Pos.Z, 9);
+        Assert.NotEqual(els[2].Pos.X, els[3].Pos.X);
     }
 
     [Fact]

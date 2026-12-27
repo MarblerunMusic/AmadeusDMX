@@ -117,6 +117,37 @@ public class ReadersTests
         Assert.Equal(77, m["seq"]);
     }
 
+    /// The same numbers as tests/test_mixxx.py test_the_clocks_numbers.
+    [Fact]
+    public void MixxxClockIsSteady()
+    {
+        var head = new MixxxPlayhead();
+        var want = new Dictionary<int, double> { [0] = 10.0, [3] = 10.0612, [4] = 10.0816, [7] = 10.1328, [30] = 10.5970928, [99] = 11.979434811, [100] = 41.955, [101] = 41.9754, [120] = 42.39224, [149] = 42.977263841, [150] = 47.025, [153] = 46.94, [170] = 46.6, [199] = 46.09, [204] = 64.0783, [230] = 64.59711552, [249] = 64.978741077, [256] = 65.117632862, [270] = 65.0, [289] = 65.0, [295] = 65.0 };
+        for (var i = 0; i < 300; i++)
+        {
+            var k = i * 20 / 85 * 85;
+            var raw = i < 100 ? 10000 + k : i < 150 ? 40000 + k : i < 200 ? 50000 - k : 60000 + Math.Min(k, 5000);
+            var pos = head.At(raw / 1000.0, 5 + i * 0.02, i < 290, 1.02);
+            if (want.TryGetValue(i, out var w)) Assert.True(Near(pos, w, 1e-6), $"{i}: {pos}, not {w}");
+        }
+    }
+
+    [Fact]
+    public void MixxxSetup()
+    {
+        using var w = new TempWorkspace();
+        var place = Path.Combine(w.Root, "Local", "Mixxx");
+        Assert.Null(MixxxReader.SettingsToUse([place], windows: false));
+        Assert.Equal(place, MixxxReader.SettingsToUse([place], windows: true));  // before Mixxx ever ran
+        w.Write("mapping/Amadeus-DMX.midi.xml", "<x/>");
+        Assert.NotNull(MixxxReader.InstallMapping(Path.Combine(w.Root, "mapping"), place));
+        Assert.True(File.Exists(Path.Combine(place, "controllers", "Amadeus-DMX.midi.xml")));
+        Assert.True(MixxxHelp.NeedsPort([]) && MixxxHelp.NeedsPort(["Some keyboard"]));
+        Assert.False(MixxxHelp.NeedsPort(["Some keyboard", "Amadeus DMX 1"]));
+        Assert.False(MixxxHelp.NeedsPort(["Bus"], "Bus"));
+        Assert.Contains("“Amadeus DMX”", MixxxHelp.Port);
+    }
+
     [Fact]
     public void MixxxCrossfader()
     {
@@ -272,6 +303,37 @@ public class ReadersTests
         Assert.Equal("""{"service":"spotify","id":"1fI4E7jeOiyfa3LmwNnD0o","isrc":""}""", decks[1].GetProperty("stream").GetRawText());
         var plain = """{"decks":[{"deck":1,"file":"/x.mp3"}]}"""u8.ToArray();
         Assert.Same(plain, new VirtualDJStreams(path).Enrich(plain));  // nothing streams: untouched
+    }
+
+    [Fact]
+    public void VirtualDJDeckNamesAStreamTheDatabaseDoesNotKnowYet()
+    {
+        using var w = new TempWorkspace();
+        w.Write("database.xml", VdjDatabase);
+        var path = Path.Combine(w.Root, "database.xml");
+        var packet = Encoding.UTF8.GetBytes("""
+            {"decks":[{"deck":1,"pos":1,"len":422.7,"play":1,"bpm":113,"bpm0":113,"vol":1,"file":"netsearch://sp6pxjskMHpE4QBmxoOX6O5H","title":"Pusher","artist":"Justice"},{"deck":2,"pos":0,"len":200,"play":0,"bpm":0,"bpm0":0,"vol":1,"file":"netsearch://spNoTitle"}]}
+            """);
+        var decks = J.ParseElement(new VirtualDJStreams(path).Enrich(packet)).GetProperty("decks");
+        Assert.True(decks[0].GetProperty("file").GetString() == "" && decks[0].GetProperty("title").GetString() == "Pusher" && decks[0].GetProperty("artist").GetString() == "Justice");
+        Assert.Equal("""{"service":"spotify","id":"6pxjskMHpE4QBmxoOX6O5H","isrc":""}""", decks[0].GetProperty("stream").GetRawText());
+        Assert.Equal(422.7, decks[0].GetProperty("len").GetDouble());  // the deck's own
+        Assert.True(decks[1].GetProperty("file").GetString() == "" && !decks[1].TryGetProperty("stream", out _));  // nothing names it: listed, dark
+    }
+
+    [Fact]
+    public void VirtualDJDatabaseReadMidWriteIsTriedAgain()
+    {
+        using var w = new TempWorkspace();
+        var path = Path.Combine(w.Root, "database.xml");
+        w.Write("database.xml", VdjDatabase);
+        var when = File.GetLastWriteTimeUtc(path);
+        var streams = new VirtualDJStreams(path);
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))  // VirtualDJ writing it
+            Assert.Null(streams.Find("netsearch://sp1fI4E7jeOiyfa3LmwNnD0o"));
+        File.SetLastWriteTimeUtc(path, when);  // finished within the same timestamp
+        Thread.Sleep(2100);
+        Assert.Equal("DIE TROMPETEN VON BERLIN", streams.Find("netsearch://sp1fI4E7jeOiyfa3LmwNnD0o")?.Title);
     }
 
     // MARK: the readers end to end (beyond the Mac's tests): what they read becomes the plugin's packet

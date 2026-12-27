@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from amadeus.audio import families
 from amadeus.audio.model import DROP_THRESHOLD, Analysis
 
 FAMILY = ("Electronic---Hardstyle", "Electronic---Jumpstyle", "Electronic---Gabber", "Electronic---Hardcore",
@@ -28,6 +29,8 @@ RIVALS = ("Electronic---Happy Hardcore", "Electronic---Makina", "Electronic---Ha
           "Electronic---Goa Trance", "Electronic---Techno", "Electronic---Hard Techno", "Electronic---Schranz",
           "Electronic---Trance")  # fmt: skip
 
+BPM = (135.0, 200.0)  # its tempo: euphoric ~150, raw ~155, hard dance ~160, gabber up to 190 (a kick on every
+# beat scores as well at half: NLCK's "Can Can", Jebroer's "Flitsmeister" counted 80, TDH's "Subsonic" 82.5)
 SOUND, LEAD = 0.55, 0.5  # a track this much in the family, leading its rivals for this share of it, sounds like
 # hardstyle (measured: hardstyle 0.65–0.89 leading ≥ 0.59; the nearest others 0.48 at 0.18, 0.43 at 0.37)
 CLIMAX_LOUD, CLIMAX_LOW = 65, 70  # a climax: at least this loud and this low, in percentiles of the track
@@ -44,9 +47,7 @@ def heard(f: dict) -> bool:
 
 def judge(styles: np.ndarray, names: list[str]) -> dict:
     """From the Discogs style probabilities per judgement ((n, 400)): {"hardstyle", "hardstyle_lead"}."""
-    mass = styles[:, [names.index(c) for c in FAMILY]].sum(1)
-    rivals = styles[:, [names.index(c) for c in RIVALS]].sum(1)
-    return {"hardstyle": round(float(mass.mean()), 2), "hardstyle_lead": round(float((mass > rivals).mean()), 2)}
+    return families.judge(styles, names, "hardstyle", FAMILY, RIVALS)
 
 
 def climax(p) -> bool:

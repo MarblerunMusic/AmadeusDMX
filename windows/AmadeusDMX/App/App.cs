@@ -21,6 +21,9 @@ public sealed partial class App : Application
             _model?.Shutdown();
             e.Handled = false;
         };
+        // a view's `_ = Load()` that threw: nothing shows it, the view just stops (the mapper's endless spinner);
+        // at least the crash log says what (written when the task is collected)
+        TaskScheduler.UnobservedTaskException += (_, e) => CrashLog.Write("Amadeus DMX", e.Exception, "unobserved task");
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -36,11 +39,14 @@ public sealed partial class App : Application
     void Launch()
     {
         Resources.MergedDictionaries.Add(new XamlControlsResources());
+        // no settings saved yet: a first start, nothing is "new" to this person (What's New stays away)
+        var isNewUser = !File.Exists(Defaults.FileFor("Amadeus DMX"));
         Defaults.Standard = new Defaults(Defaults.FileFor("Amadeus DMX"), Environment.GetCommandLineArgs());
         Strings.Start(Defaults.Standard.String(Strings.SettingKey));  // before any view: they take their words as they are built
         var updater = Updater.Create();  // NetSparkle, for a release with a feed (Settings/Updater.cs); nil in a development build
         _model = new AppModel(updater);
         _window = new MainWindow(_model);
+        _window.AppWindow.Closing += AskBeforeClosing;  // during a show: ask first, the lights go dark
         _window.Closed += (_, _) => _model.Shutdown();  // the last window: the app quits, the lights black out
         _model.WallOutput.Attach(_window);  // the LED wall output never covers the monitor this window is on
         updater?.Attach(_model, _window);  // after Shutdown: a background download installs once the engine is stopped
@@ -54,6 +60,33 @@ public sealed partial class App : Application
         var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         AppInstance.GetCurrent().Activated += (_, _) => queue.TryEnqueue(() => _window.RestoreFromTray());
         _window.Activate();
+        // the first start after an update: what changed (not over a show started from the command line)
+        if (ReleaseNotes.Bundled() is { } notes
+            && WhatsNewLaunch.ReleasesToShow(notes, _model.Updates.Version, Defaults.Standard, isNewUser) is { Count: > 0 } news
+            && !Defaults.Standard.Bool("startLive") && Defaults.Standard.String("play") is null)
+            WhatsNewWindow.Open(_model, news);
+    }
+
+    bool _asking;
+
+    /// Closing the window (its ✕, Alt+F4, the taskbar) while a show runs asks first: the lights go dark the moment the
+    /// engine stops. Only a person's close comes here; the updater's own Close() to install does not.
+    async void AskBeforeClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs e)
+    {
+        if (_model is null || _window is null || !_model.EngineRunning) return;
+        e.Cancel = true;
+        if (_asking) return;  // a second Alt+F4 while the question is up
+        _asking = true;
+        try
+        {
+            var playing = _model.PlayingFile is not null;
+            var quit = await Dialogs.Confirm(_window.Root,
+                playing ? L("Quit Amadeus DMX while a track plays?") : L("Quit Amadeus DMX during the live show?"),
+                playing ? L("The track stops and the lights go dark.") : L("The show stops and the lights go dark until you start it again."),
+                L("Quit Anyway"), destructive: true);
+            if (quit) _window.Close();
+        }
+        finally { _asking = false; }
     }
 }
 
@@ -85,7 +118,7 @@ public static class AppCommands
         bar.Items.Add(file);
 
         var show = new MenuBarItem { Title = L("Show") };
-        show.Items.Add(Command(L("Start Live Show"), () => { if (model.EngineRunning) model.StopShow(); else { model.TakeEdited(); model.StartLive(); } }, VirtualKey.R)
+        show.Items.Add(Command(L("Start Live Show"), () => { if (model.EngineRunning) model.StopShow(); else _ = model.AskAndStartLive(window.Content?.XamlRoot); }, VirtualKey.R)
             .Follow(model, [nameof(AppModel.EngineRunning), nameof(AppModel.Workspace)], i =>
             {
                 i.Text = model.EngineRunning ? L("Stop Show") : L("Start Live Show");
@@ -113,14 +146,22 @@ public static class AppCommands
             view.Items.Add(Command(s.Title(), () => model.Section = s, VirtualKey.Number0 + n++));
         view.Items.Add(Command(L("Edit Rig Layout"), model.EditLayout, VirtualKey.E));
         view.Items.Add(new MenuFlyoutSeparator());
-        view.Items.Add(Command(L("Hide Director"), () => model.ShowInspector = !model.ShowInspector, VirtualKey.I, Ctrl | Alt)
-            .Follow(model, [nameof(AppModel.ShowInspector)], i => i.Text = model.ShowInspector ? L("Hide Director") : L("Show Director")));
+        view.Items.Add(Command(L("Hide Night Panel"), () => model.ShowInspector = !model.ShowInspector, VirtualKey.I, Ctrl | Alt)
+            .Follow(model, [nameof(AppModel.ShowInspector)], i => i.Text = model.ShowInspector ? L("Hide Night Panel") : L("Show Night Panel")));
+        // (its Ctrl+Shift+C is the window's own: the menu is hidden on a Clean Stage)
+        var clean = Command(L("Clean Stage for Recording"), window.ToggleCleanStage);
+        clean.KeyboardAcceleratorTextOverride = "Ctrl+Shift+C";
+        view.Items.Add(clean.Follow(model, [nameof(AppModel.CleanStage)],
+            i => i.Text = model.CleanStage ? L("Leave Clean Stage") : L("Clean Stage for Recording")));
         bar.Items.Add(view);
 
         var help = new MenuBarItem { Title = L("Help") };
         help.Items.Add(Command(L("Amadeus DMX Help"), () => Dialogs.OpenURL(HelpLinks.Documentation), VirtualKey.F1, VirtualKeyModifiers.None));
         help.Items.Add(Command(L("System Requirements"), () => Dialogs.OpenURL(HelpLinks.SystemRequirements)));
-        help.Items.Add(Command(L("Release Notes"), () => Dialogs.OpenURL(HelpLinks.ReleaseNotes)));
+        help.Items.Add(new MenuFlyoutSeparator());
+        help.Items.Add(Command(L("What's New in Amadeus DMX"), () => WhatsNewWindow.OpenAll(model)));
+        help.Items.Add(Command(L("Send Feedback…"), () => FeedbackWindow.Open(model)));
+        help.Items.Add(Command(L("All Release Notes"), () => Dialogs.OpenURL(HelpLinks.ReleaseNotes)));
         help.Items.Add(new MenuFlyoutSeparator());
         if (model.Updates.IsAvailable)
             help.Items.Add(Command(L("Check for Updates…"), model.Updates.CheckForUpdates)

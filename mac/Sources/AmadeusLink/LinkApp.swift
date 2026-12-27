@@ -91,14 +91,20 @@ struct LinkMenu: View {
                 Text(link.readerNote).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 if link.software == .djay && link.readerNote.contains("Accessibility") {
                     Button("Open Accessibility Settings") {
+                        Djay.askToReadWindow()  // lists Amadeus Link there
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
                     }
                     .font(.callout)
                 }
             }
             if link.djConnected && !link.deckSummary.isEmpty {
-                Text(link.deckSummary).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(4)
+                VStack(alignment: .leading, spacing: 4) {  // every deck its own two lines: a long title never hides the next deck
+                    ForEach(link.deckSummary.split(separator: "\n").map(String.init), id: \.self) { Text($0).lineLimit(2) }
+                }
+                .font(.caption.monospaced()).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+
+            if link.software != .mixxx { StreamedRow() }
 
             if link.isOn {
                 VStack(spacing: 4) {
@@ -160,6 +166,36 @@ struct LinkMenu: View {
         }
         .padding(16)
         .frame(width: 300)
+    }
+}
+
+/// Streamed tracks (Spotify): Link fetches a copy of each and sends it, so the lighting computer can light them.
+struct StreamedRow: View {
+    @Environment(LinkServer.self) private var link
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Light streamed tracks", isOn: Binding(get: { link.copiesOn }, set: { on in
+                if !on || Self.agreed() { link.setCopies(on) }
+            }))
+            .toggleStyle(.checkbox).font(.callout)
+            Text(link.copiesBusy ? "Fetching yt-dlp (38 MB) …" : !link.copiesNote.isEmpty ? link.copiesNote
+                 : "Link fetches a copy of each Spotify track on a deck and sends it to the lighting computer.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The DJ's own choice, each time it is switched on (the same warning as Amadeus DMX's own switch).
+    private static func agreed() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Download copies of streamed tracks?"
+        alert.informativeText = "Each Spotify track you load is downloaded from YouTube to analyse it, and sent to the lighting computer. "
+            + "That goes against YouTube’s terms of service and may not be allowed where you are. Only use it for music you may copy.\n\n"
+            + "Link first downloads yt-dlp (38 MB) from the yt-dlp project on GitHub, if it isn’t here yet. Your audience still hears your DJ software."
+        alert.addButton(withTitle: "Switch On")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
     }
 }
 

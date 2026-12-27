@@ -94,7 +94,8 @@ public static class Night
     /// Under the stage row in the open card.
     public static string StageNote(ArcStatus arc) =>
         arc.StandingBy ? L("The show stays in this stage until you start the night")
-        : arc.Locked ? L("Held: the arc stays in this stage") : L("The music decides the stage");
+        : arc.Locked ? L("Held: the arc stays in this stage")
+        : arc.IsPicked ? L("Your pick: the arc carries on from here") : L("The music decides the stage");
 
     /// The Start Night button beside the stage (it stands where Hold does until the night is started).
     public static string StartHelp(ArcStatus arc) =>
@@ -118,6 +119,12 @@ public static class Night
     public static string? StartedNotice(bool wasStandingBy, ArcStatus now) =>
         wasStandingBy && !now.StandingBy && now.Running == true
             ? L("The night has started: the show is in {0} now. The music decides the stage from here.", now.StageName) : null;
+
+    /// Said for a few seconds when the music moves a running night on by itself (not the operator's pick, not the
+    /// night's start, not while held). Null otherwise.
+    public static string? MovedOnNotice(ArcStatus was, ArcStatus now) =>
+        was.Running == true && now.Running == true && was.Stage != now.Stage && !now.IsPicked && !now.Locked
+            ? L("The arc moved on to {0}.", now.StageName) : null;
 
     /// How long that notice stays.
     public const double NoticeSeconds = 8;
@@ -182,6 +189,58 @@ public static class Night
     /// The named shows' genres, in the engine's order (the menu's sections).
     public static IReadOnlyList<string> NamedShowGenres(IReadOnlyList<NamedShow> shows) => shows.Select(s => s.Genre).Distinct().ToList();
 
+    /// The line under the intensity while a change is on its way: planned into the tracks, then waiting for the
+    /// next phrase.
+    public static string ReplanText(Replan r) =>
+        r.State != "waiting" ? L("Re-planning the tracks…")
+        : r.In is not { } s ? L("New plan starts with the next track")
+        : s < 1 ? L("New plan starts now")
+        : L("New plan starts with the next phrase, in {0} s", Num.Round(s));
+
+    public static string ReplanHelp => L("A change you made (intensity, a knob, a preference) is planned into the tracks first, then the playing track takes it over as the next phrase starts, so the switch lands with the music");
+
+    /// A show preference's name, a step's, the line under it and its tooltip (amadeus/show/prefs.py).
+    public static string PrefTitle(string name) => name switch
+    {
+        "movement" => L("Movement"),
+        "sequencing" => L("Sequencing"),
+        "ambience" => L("Ambience"),
+        _ => Formatting.Capitalized(name),
+    };
+
+    public static string PrefStep(string step) => step switch
+    {
+        "auto" => L("Auto"),
+        "boost" => L("Boost"),
+        "flowing" => L("Flowing"),
+        "beat" => L("Beat"),
+        "off" => L("Off"),
+        "on" => L("On"),
+        _ => Formatting.Capitalized(step),
+    };
+
+    public static string PrefStatus(ShowPref pref, bool lightshow, bool ambience) => lightshow ? L("Not in the Lightshow: it plays its own show")
+        : ambience && pref.Name != "ambience" ? L("Rests while Ambience is on")
+        : (pref.Name, pref.Value) switch
+        {
+            ("movement", "auto") => L("The director picks: mostly gliding, on the beat at peaks"),
+            ("movement", "flowing") => L("Heads always glide, the lights play the rhythm"),
+            ("movement", "beat") => L("Heads move on the beat, the faster the music the faster"),
+            ("sequencing", "auto") => L("Now and then neighbouring lights take turns"),
+            ("sequencing", "boost") => L("Lots of lights taking turns, in smaller groups, faster"),
+            ("ambience", "off") => L("The show plays the music's beat"),
+            ("ambience", "on") => L("Slow light: gobos, prisms and colours melt into each other"),
+            _ => "",
+        };
+
+    public static string PrefHelp(string name) => name switch
+    {
+        "movement" => L("How the moving heads move with the music. Auto: the director chooses per part of a track: mostly smooth paths at a steady pace of their own, the same at any tempo, while the lights play the rhythm; now and then twice as fast; on the beat only where the music asks for it, like the peak of a drop (and moves that are steps by nature, like a swing or a bounce). Flowing: the heads always glide, never on the beat. Beat: every path lands on the beat and follows the tempo. Re-plans the tracks in a few seconds"),
+        "sequencing" => L("How much of the music's rhythm runs through the lights as neighbours taking turns: lights next to each other alternate in colour or switch on and off, in 2 to 8 steps, alone or in groups. Auto: now and then, in a groove or a build-up. Boost: in every energetic part, faster and in smaller groups. Re-plans the tracks in a few seconds"),
+        "ambience" => L("Slow, gentle light in place of the show on the beat: the heads glide, gobos, prisms and colours mix softly, and groups of lights take turns fading in and out. The music only sets the atmosphere, how full the light is and its colours: no hits, no drops, no strobes. The intensity level and the sequencing rest meanwhile. Best with a little haze. Re-plans the tracks in a few seconds"),
+        _ => "",
+    };
+
     public static string NamedShowHelp => L("A show with a style of its own, for a DJ who wants one look all set long: its colours, how the heads light and move. Every track is lit in it, whatever its genre. Takes a few seconds per track to prepare; the show keeps playing meanwhile.");
 
     /// The haze push's line: what the hazers do now.
@@ -190,6 +249,23 @@ public static class Night
         if (arc.Haze is not { } h) return L("The show hazes by itself");
         var pct = Num.Round(h.Level * 100);
         return h.Mode == "push" ? L("Pushing at {0} %: {1} s left", pct, Num.Round(h.Left)) : L("Holding the haze: a burst at {0} % every {1} s", pct, Num.Round(h.Every ?? 0));
+    }
+
+    // MARK: the night card's folds: one line each for what a folded part is set to
+
+    /// The Haze fold's line.
+    public static string HazeSummary(ArcStatus arc)
+    {
+        if (arc.Haze is not { } h) return L("the show hazes by itself");
+        var pct = Num.Round(h.Level * 100);
+        return h.Mode == "push" ? L("pushing {0} %, {1} s", pct, Num.Round(h.Left)) : L("holding at {0} %", pct);
+    }
+
+    /// The Night fold's line: the event and the length ("Club Night · 5:00"), and when the arc is off.
+    public static string NightSummary(ArcStatus arc)
+    {
+        var ev = arc.Events.FirstOrDefault(e => e.Count > 0 && e[0] == arc.Event) is { Count: > 0 } found ? found[^1] : arc.Event;
+        return arc.On ? $"{ev} · {Hm(arc.Length)}" : L("{0} · {1} · arc off", ev, Hm(arc.Length));
     }
 
     /// A night is between half an hour and twelve hours, a quarter of an hour per click.
@@ -216,10 +292,13 @@ public static class ArcMessage
     public static Dictionary<string, object> Reset() => Make("reset", true);
     /// The Lightshow on or off: every track played as a show piece.
     public static Dictionary<string, object> Lightshow(bool on) => Make("lightshow", on);
+    public static Dictionary<string, object> UncleJoe(bool on) => Make("uncle_joe", on);
     /// The DJ's named show by its key ("": none, each track in its genre's style).
     public static Dictionary<string, object> Named(string key) => Make("named", key);
     /// The operator's intensity level (1..5; 2: the show as designed).
     public static Dictionary<string, object> Level(int level) => Make("level", level);
+    /// The operator's show preferences, by name: a step each ("auto": the show's own way).
+    public static Dictionary<string, object> Prefs(Dictionary<string, string> steps) => Make("prefs", steps);
     /// Push the hazers at `level` (0..1) for `seconds`, then keep the room that hazy with a burst every `every`
     /// seconds; "auto" gives it back.
     public static Dictionary<string, object> Haze(double level, double seconds, double every) =>
@@ -331,18 +410,23 @@ public static class Decks
 
     public static string Lights(string l) => l switch { "openai" => L("AI plan"), "rules" => L("quick plan"), "tempo" => L("tempo groove"), "timecode" => L("timecode show"), "cinematic" => L("cinematic show"), _ => l };
 
-    /// A preparation step: its title with progress, and its state's symbol and colour.
-    public sealed record Step(string Title, string? State, string? Extra = null)
+    /// A preparation step, shown as its icon in its state's colour, with the time or count beside it while it
+    /// works; the hover says which step and how it stands.
+    public sealed record Step(string Title, string Icon, string? State, string? Extra = null, string? Note = null)
     {
-        public string Text => Extra is null ? Title : $"{Title} {Extra}";
+        public string Hint => NeedsPack ? L("Instruments: Instrument analysis isn't installed. Click to install it.") : Note is null ? Word : $"{Word} ({Note})";
 
-        public string Symbol => State switch
+        /// Grey because the optional pack that separates the instruments isn't there (the engine's only "n/a" for them).
+        public bool NeedsPack => Icon == InstrumentsIcon && State == "n/a";
+        public const string InstrumentsIcon = "slider.vertical.3";
+
+        string Word => State switch
         {
-            "done" => "checkmark",
-            "running" => "arrow.triangle.2.circlepath",
-            "failed" => "exclamationmark.triangle",
-            "n/a" => "minus",
-            _ => "circle.dotted",
+            "done" => L("{0}: done", Title),
+            "running" => L("{0}: working on it", Title),
+            "failed" => L("{0}: failed", Title),
+            "n/a" => L("{0}: not needed", Title),
+            _ => L("{0}: waiting", Title),
         };
 
         public Tone Tone => State switch { "done" => Tone.Green, "running" => Tone.Orange, "failed" => Tone.Red, _ => Tone.Secondary };
@@ -352,21 +436,31 @@ public static class Decks
     public static IReadOnlyList<Step> Steps(TrackStatus s)
     {
         var steps = new List<Step>();
-        if (s.Stream is { } stream) steps.Add(new(L("{0} copy", Formatting.Capitalized(stream)), s.Copy == "waiting" ? "running" : s.Copy));
-        steps.Add(new(L("Analysis"), s.Analysis));
-        steps.Add(new(L("Instruments"), s.Stems, s.Stems == "running" && s.Elapsed is { } e ? Formatting.TimeString(e) : null));
+        if (s.Stream is { } stream) steps.Add(new(L("{0} copy", Formatting.Capitalized(stream)), "arrow.down.circle", s.Copy == "waiting" ? "running" : s.Copy));
+        steps.Add(new(L("Analysis"), "waveform", s.Analysis));
+        steps.Add(new(L("Instruments"), Step.InstrumentsIcon, s.Stems, s.Stems == "running" && s.Elapsed is { } e ? Formatting.TimeString(e) : null));
         if (s.Timecode == "running" || (s.Timecode is not null && s.Lights == "timecode"))  // writing it, or where it came from
-            steps.Add(new(L("Timecode"), s.Timecode,
-                s.Timecode == "running" ? $"{s.TimecodeStep ?? 0}/{s.TimecodeSteps ?? 4}"
-                : s.TimecodeFrom == "saved" ? L("from saved") : s.Timecode == "done" ? L("saved") : null));
+            steps.Add(new(L("Timecode"), "metronome", s.Timecode, s.Timecode == "running" ? $"{s.TimecodeStep ?? 0}/{s.TimecodeSteps ?? 4}" : null,
+                s.Timecode == "running" ? null : s.TimecodeFrom == "saved" ? L("from saved") : s.Timecode == "done" ? L("saved") : null));
         else
-            steps.Add(new(L("AI"), s.Ai, s.Ai == "running" ? $"{s.AiDone ?? 0}/{s.AiTotal?.ToString(CultureInfo.InvariantCulture) ?? "…"}" : null));
+        {
+            var deciding = s.Ai == "running" && s.Writing != true;  // (writing the show: the AI has decided every phrase)
+            steps.Add(new(L("AI"), "sparkles", s.Ai == "running" && !deciding ? "done" : s.Ai, deciding ? $"{s.AiDone ?? 0}/{s.AiTotal?.ToString(CultureInfo.InvariantCulture) ?? "…"}" : null));
+            if (s.Writing == true) steps.Add(new(L("Show"), "pencil", "running", L("Writing the show")));
+        }
         return steps;
+    }
+
+    /// The chips on the card: one mark once all is done, and the instruments beside it while their pack is missing.
+    public static IReadOnlyList<Step> Shown(TrackStatus s)
+    {
+        var all = Steps(s);
+        return GenreArt.Ready(all.Select(x => x.State)) ? [new(L("Ready"), "checkmark", "done"), .. all.Where(x => x.NeedsPack)] : all;
     }
 
     /// What the card shows, without the volumes and the link's numbers (which move all the time): the card is rebuilt only when this changes.
     public static string Shape(IReadOnlyList<DeckInfo> decks, LinkStatus? link) =>
-        string.Join("|", decks.Select(d => $"{d.Deck}:{d.Track}:{d.Play}:{d.Genre}:{d.Style}:{d.Status}"))
+        string.Join("|", decks.Select(d => $"{d.Deck}:{d.Track}:{d.Play}:{d.Genre}:{d.GenreSource}:{d.Style}:{d.Status}"))
         + (link is null ? "" : $"#{link.Name}:{link.Up}:{string.Join(",", link.Fetching)}");
 }
 
@@ -386,6 +480,7 @@ public static class Director
     public static string RulesNote(IReadOnlyList<DeckInfo> decks)
     {
         var st = decks.Select(d => d.Status).FirstOrDefault(s => s?.Lights == "rules");
+        if (st?.Ai == "running" && st.Writing == true) return L("Quick plan for now: the AI has decided this track and its show is being written.");
         if (st?.Ai == "running")
             return L("Quick plan for now: the AI is still deciding this track ({0}/{1} phrases). It takes over when it is done.", st.AiDone ?? 0, st.AiTotal?.ToString(CultureInfo.InvariantCulture) ?? "…");
         if (st?.Stems == "running") return L("Quick plan for now: the instruments are separated first, then the AI decides.");
@@ -409,6 +504,35 @@ public static class Director
 
     public static bool ShowsFeatured(Decision d) => d["featured"] != "–" && d["featured"].Length > 0;
 
+    /// The field is there and says something other than its resting value (a decision shown only when it applies).
+    public static bool Has(Decision d, string key, string besides) =>
+        d.Fields.GetValueOrDefault(key) is { } v && v.Text.Length > 0 && v.Text != besides;
+
+    /// The heads' clock as the night card's Movement says it.
+    public static string Clock(string v) => v switch
+    {
+        "flow" => L("glide"),
+        "flow_fast" => L("2× glide"),
+        "beat" => L("on the beat"),
+        _ => v.Replace('_', ' '),
+    };
+
+    /// The heads' pace when it isn't their own ("1.5×"); null at 1.
+    public static string? Pace(Decision d) =>
+        d.Fields.GetValueOrDefault("pace")?.Number is { } p && Math.Abs(p - 1) > 0.01 ? L("{0}×", Number(p, "0.#")) : null;
+
+    /// How much of a drop the phrase is ("82%"); null when it is hardly one.
+    public static string? Drop(Decision d) => d.DropScore > 0.05 ? Num.Pct(d.DropScore) : null;
+
+    /// The phrase's brightness level (the director's dimmer, 0..3); null when it leaves it (below 0 or not sent).
+    public static int? Brightness(Decision d) =>
+        d.Fields.GetValueOrDefault("brightness")?.Number is { } b && b >= 0 ? (int)b : null;
+
+    /// The rig has wall uplighters (its cells are a decision), or the director chose them anyway.
+    public static bool ShowsWallCells(Decision d, ArcStatus? arc) => (arc?.Uplighters ?? 0) > 0 || Has(d, "wall_cells", "auto");
+
+    public static bool Ambience(Decision d) => d.Fields.GetValueOrDefault("ambience")?.Bool == true;
+
     /// The phrase shown: the pinned one, else the one playing (always one of the plan's).
     public static int Shown(int? pinned, int playing, int count) => Math.Max(0, Math.Min(count - 1, pinned ?? playing));
 }
@@ -428,7 +552,7 @@ public static class Genre
         "disco" => "sparkles",
         "hardstyle" => "bolt.fill",
         "hardcore" => "figure.run",
-        "cumbia" => "figure.dance",
+        "cumbia" or "afrobeats" or "amapiano" => "figure.dance",
         "dubstep" => "waveform.path",
         "pop" or "latin" or "reggaeton" => "music.note",
         _ => "waveform",
@@ -440,8 +564,12 @@ public static class Genre
         "ai" => L("From the artist and title (Decisions API)"),
         "tag" => L("From the file's genre tag"),
         "sound" => L("From its sound (EffNet-Discogs)"),
-        _ => L("From the audio: groove, bass and tempo"),
+        _ => L("From the audio: how it sounds"),
     };
+
+    /// Nothing but a tempo to go by (no AI answer, no tag, Genre recognition not installed): said, not guessed.
+    public static bool Unknown(string genre, string source) => genre.Length == 0 && source == "unknown";
+    public static string UnknownHelp => L("Amadeus can't tell this track's genre, so it gets the everyday show. Genre recognition (Settings › General › Optional packs) hears most genres, and an OpenAI API key (Settings › Director) knows them by artist and title.");
 
     static bool Restyled(string genre, string style) => style.Length > 0 && style != genre;
 
@@ -512,8 +640,4 @@ public static class PairingCode
     public static string Clean(string typed) => new([.. typed.Where(char.IsAsciiDigit).Take(4)]);
 
     public static bool CanConnect(string? chosen, string code) => chosen is not null && code.Length == 4;
-
-    /// The one DJ nearby is chosen for you (unless you chose already).
-    public static string? AutoChoose(string? chosen, IReadOnlyList<LinkBrowser.DJ> found) =>
-        chosen ?? (found.Count == 1 ? found[0].Name : null);
 }

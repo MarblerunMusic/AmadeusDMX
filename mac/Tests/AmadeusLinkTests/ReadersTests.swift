@@ -60,6 +60,18 @@ private func near(_ a: Double, _ b: Double, _ eps: Double = 1e-9) -> Bool { abs(
     #expect(near(m["ratio"]!, 1.025) && near(m["bpm"]!, 126.5) && near(m["vol"]!, 0.7999755844472929))
 }
 
+/// The same numbers as tests/test_mixxx.py test_the_clocks_numbers.
+@Test func mixxxClockIsSteady() {
+    var head = MixxxPlayhead()
+    let want: [Int: Double] = [0: 10.0, 3: 10.0612, 4: 10.0816, 7: 10.1328, 30: 10.5970928, 99: 11.979434811, 100: 41.955, 101: 41.9754, 120: 42.39224, 149: 42.977263841, 150: 47.025, 153: 46.94, 170: 46.6, 199: 46.09, 204: 64.0783, 230: 64.59711552, 249: 64.978741077, 256: 65.117632862, 270: 65.0, 289: 65.0, 295: 65.0]
+    for i in 0..<300 {
+        let k = i * 20 / 85 * 85
+        let raw = i < 100 ? 10000 + k : i < 150 ? 40000 + k : i < 200 ? 50000 - k : 60000 + min(k, 5000)
+        let pos = head.at(Double(raw) / 1000, 5 + Double(i) * 0.02, play: i < 290, speed: 1.02)
+        if let w = want[i] { #expect(near(pos, w, 1e-6), "\(i): \(pos), not \(w)") }
+    }
+}
+
 @Test func mixxxCrossfader() throws {
     let m = try #require(Mixxx.decode([240, 125, 68, 76, 1, 2, 32, 0, 247]))
     #expect(near(m["xfader"]!, -0.49996948055911616))
@@ -174,4 +186,20 @@ private let vdjDatabase = """
     #expect((decks[1]["stream"] as? [String: String]) == ["service": "spotify", "id": "1fI4E7jeOiyfa3LmwNnD0o", "isrc": ""])
     let plain = Data(#"{"decks":[{"deck":1,"file":"/x.mp3"}]}"#.utf8)
     #expect(VirtualDJStreams(path: url).enrich(plain) == plain)  // nothing streams: untouched
+}
+
+@Test func virtualDJDeckNamesAStreamTheDatabaseDoesNotKnowYet() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "vdj-\(UUID().uuidString).xml")
+    try Data(vdjDatabase.utf8).write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let packet = Data("""
+    {"decks":[{"deck":1,"pos":1,"len":422.7,"play":1,"bpm":113,"bpm0":113,"vol":1,"file":"netsearch://sp6pxjskMHpE4QBmxoOX6O5H",\
+    "title":"Pusher","artist":"Justice"},{"deck":2,"pos":0,"len":200,"play":0,"bpm":0,"bpm0":0,"vol":1,"file":"netsearch://spNoTitle"}]}
+    """.utf8)
+    let o = try #require(try JSONSerialization.jsonObject(with: VirtualDJStreams(path: url).enrich(packet)) as? [String: Any])
+    let decks = try #require(o["decks"] as? [[String: Any]])
+    #expect(decks[0]["file"] as? String == "" && decks[0]["title"] as? String == "Pusher" && decks[0]["artist"] as? String == "Justice")
+    #expect((decks[0]["stream"] as? [String: String]) == ["service": "spotify", "id": "6pxjskMHpE4QBmxoOX6O5H", "isrc": ""])
+    #expect(abs((decks[0]["len"] as? Double ?? 0) - 422.7) < 1e-9)  // the deck's own
+    #expect(decks[1]["file"] as? String == "" && decks[1]["stream"] == nil)  // nothing names it: listed, dark
 }

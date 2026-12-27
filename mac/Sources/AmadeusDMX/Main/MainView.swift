@@ -10,12 +10,13 @@ struct MainView: View {
 
     var body: some View {
         @Bindable var model = model
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: Binding(get: { model.cleanStage ? .detailOnly : sidebarShown },
+                                                      set: { if !model.cleanStage { sidebarShown = $0 } })) {
             Sidebar()
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
         } detail: {
             VStack(spacing: 0) {
-                LimiterBanner()  // a row of its own above the page: it pushes the page down, never covers it
+                if !model.cleanStage { LimiterBanner() }  // a row of its own above the page: it pushes the page down, never covers it
                 Group {
                     if model.needsSetup {
                         EngineMissingView()
@@ -23,6 +24,7 @@ struct MainView: View {
                         switch model.section {
                         case .show: ShowView(stage: stage, os2l: os2l)
                         case .dmx: DMXPage()
+                        case .bench: BenchPage()
                         case .rig: RigView()
                         case .set: SetView()
                         case .engine: EngineView()
@@ -33,7 +35,25 @@ struct MainView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .toolbar { toolbar }
+            .toolbar(model.cleanStage ? .hidden : .visible, for: .windowToolbar)
         }
+        .onAppear { model.reopenMain = { [openWindow] in openWindow(id: "main") } }
+        .onChange(of: model.cleanStage) { _, clean in   // a recording: Show Cam films, the pointer hides
+            if clean {
+                if camBeforeClean == nil { camBeforeClean = stage.showCam }
+                stage.showCam = true
+                NSCursor.setHiddenUntilMouseMoves(true)
+            } else if let was = camBeforeClean {   // leaving it, Show Cam is back as it was before
+                stage.showCam = was
+                camBeforeClean = nil
+            }
+            // full screen on the display the window is on (a 16:9 screen gives a 16:9 picture), and out again
+            if let w = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) ?? NSApp.mainWindow {
+                let full = w.styleMask.contains(.fullScreen)
+                if clean != full { w.toggleFullScreen(nil) }
+            }
+        }
+        .onExitCommand { if model.cleanStage { model.cleanStage = false } }
         .alert(model.pendingMode.map { "Switch to \($0.title)?" } ?? "", isPresented: Binding(
             get: { model.pendingMode != nil }, set: { if !$0 { model.pendingMode = nil } }
         ), presenting: model.pendingMode) { _ in
@@ -55,6 +75,9 @@ struct MainView: View {
             os2l.attach(stage)
             followWallPhrase()
             if model.needsSetup || model.sets.isEmpty || UserDefaults.standard.bool(forKey: "wizard") { openWindow(id: "wizard") }
+            // the first start after an update: what changed (not over a show started from the command line)
+            else if model.whatsNewAtLaunch && !UserDefaults.standard.bool(forKey: "startLive")
+                        && UserDefaults.standard.string(forKey: "play") == nil { openWindow(id: "whatsnew") }
             if let id = UserDefaults.standard.string(forKey: "openWindow") {  // -openWindow wizard (screenshots)
                 if id == "dmx" { model.section = .dmx } else { openWindow(id: id) }
             }
@@ -76,7 +99,9 @@ struct MainView: View {
             let r = model.rigs.first { $0.name == model.editingRig }
             return r.map { $0.summary + (model.editingRigSet.isEmpty ? "" : " · \(model.editingRigSet) on it") } ?? ""
         case .dmx:
-            return "set “\(model.selectedSet)”"
+            return "set “\(model.dmxSetName)”"
+        case .bench:
+            return "set “\(model.benchSetName)”"
         case .engine, .settings:
             return ""
         case .show:
@@ -108,15 +133,16 @@ struct MainView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             LimiterButton()
+            GroupsButton()
             ModeMenu()
             EngineButton()
             if model.section == .show {
                 Button {
                     model.showInspector.toggle()
                 } label: {
-                    Label("Director", systemImage: "sidebar.trailing")
+                    Label("Night Panel", systemImage: "sidebar.trailing")
                 }
-                .help("Show what the director decided for this phrase")
+                .help("The night's controls, and what the director decided for this phrase (Director tab)")
             }
         }
     }

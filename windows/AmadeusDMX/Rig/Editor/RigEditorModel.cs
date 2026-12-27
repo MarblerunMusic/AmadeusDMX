@@ -255,7 +255,10 @@ public sealed class RigEditorModel : Observable, IStageEditing
         ReferenceEquals(a, b)
         || a.Rig == b.Rig && a.Set == b.Set && a.Stage == b.Stage && a.Trusses.SequenceEqual(b.Trusses) && a.Zones.SequenceEqual(b.Zones)
            && a.Fixtures.Count == b.Fixtures.Count && a.Fixtures.Zip(b.Fixtures).All(p => p.First.SamePlace(p.Second))
-           && a.Raw.Count == b.Raw.Count && a.Raw.All(p => b.Raw.TryGetValue(p.Key, out var v) && p.Value.Equals(v));
+           && a.Raw.Count(Kept) == b.Raw.Count(Kept) && a.Raw.Where(Kept).All(p => b.Raw.TryGetValue(p.Key, out var v) && p.Value.Equals(v));
+
+    /// A document's other keys, but when it was read (`_loaded`, new on every read).
+    static bool Kept(KeyValuePair<string, JSONValue> p) => p.Key != "_loaded";
 
     public FixtureDefinition? Definition(string key)
     {
@@ -475,6 +478,19 @@ public sealed class RigEditorModel : Observable, IStageEditing
         Selection = EditorSelection.Truss(t.Id);
     }
 
+    /// A flight case on the stage floor, as a riser for one or two heads: in pairs left and right of the booth, each
+    /// next pair further out.
+    public void AddCase(double length, double depth, double height)
+    {
+        var W = Doc.Width;
+        var n = Doc.Trusses.Count(x => x.IsCase);
+        var x = n % 2 == 0 ? W * (0.3 - 0.12 * (n / 2)) : W * (0.7 + 0.12 * (n / 2));
+        var t = Truss.FlightCase(NewTrussID("case"), length, depth, height, Math.Max(length / 2, Math.Min(W - length / 2, x)), -0.6);
+        t.ZM += Ground(Doc.Stage, t.XM, t.YM);  // on a raised stage: on its deck
+        Change(L("Add Flight Case"), d => d.Trusses.Add(t));
+        Selection = EditorSelection.Truss(t.Id);
+    }
+
     /// A round truss (a circle, or a half circle opening towards the audience) over the middle of the stage.
     public void AddRing(double diameter, double arc = 360)
     {
@@ -542,6 +558,16 @@ public sealed class RigEditorModel : Observable, IStageEditing
             return;
         }
         f.TrussLift = null;
+        if (t.IsCase)  // standing on its lid, never off its ends
+        {
+            u = Math.Max(-t.LengthM / 2 + 0.1, Math.Min(t.LengthM / 2 - 0.1, u));
+            var p = t.Point(u);
+            f.Truss = t.Id; f.TrussPos = u; f.Waiting = false;
+            f.Side = "top"; f.Mount = "stand"; f.MountRoll = null;
+            f.RotDeg = t.RotDeg;
+            f.X = p.X / width; f.YM = p.Y; f.ZM = p.Z + Truss.CaseTop;
+            return;
+        }
         if (t.IsClosed) u = t.Wrapped(u);  // round the loop: past one end is the other
         if (t.IsCarre) u = t.CarreClear(u);  // not on a corner
         u = t.Vertical ? Math.Max(0.2, Math.Min(t.LengthM, u)) : Math.Max(-t.LengthM / 2, Math.Min(t.LengthM / 2, u));
@@ -664,9 +690,43 @@ public sealed class RigEditorModel : Observable, IStageEditing
         if (f.Truss is { } tid && d.Trusses.FirstOrDefault(t => t.Id == tid) is { } t) Place(f, t, f.TrussPos ?? 0, d.Width);
     });
 
+    /// These fixtures light the DJ (DJ spots), or play in the show again.
+    public void SetDjSpot(IEnumerable<string> ids, bool on) =>
+        Change(on ? L("Make DJ Spot") : L("Stop Lighting the DJ"), d => d.SetDjSpot(ids, on));
+
     /// Where the row of these tilting bars points (null or blank: by where it stands).
     public void SetBarAim(IEnumerable<string> ids, string? aim) =>
         Change(L("Change Where the Row Points"), d => d.SetBarAim(ids, aim));
+
+    // main character
+
+    /// What the show is built around on this rig (amadeus/rig/group_settings.py: one model, or one hand-made group;
+    /// "" nobody), and what it could be. Kept by the engine in the rig, not in this document: a choice is saved at
+    /// once, and the show plays it from the next track.
+    public string MainCurrent { get; private set; } = "";
+    public IReadOnlyList<MainChoice> MainChoices { get; private set; } = [];
+
+    public async Task LoadMain(IRigEditorHost host)
+    {
+        if (Doc.Set.Length == 0 || !await host.EnsureSetupService()) return;
+        try { (MainCurrent, var choices) = await host.Api.MainCharacter(Doc.Rig, Doc.Set); MainChoices = choices; }
+        catch { return; }
+        Changed(nameof(MainCurrent));
+    }
+
+    public async Task SetMain(IRigEditorHost host, string choice)
+    {
+        if (Doc.Set.Length == 0 || choice == MainCurrent) return;
+        try
+        {
+            await host.Api.SetMainCharacter(Doc.Rig, Doc.Set, choice);
+            var label = MainChoices.FirstOrDefault(c => c.Id == choice)?.Label;
+            Message = label is null ? L("The show is built around nobody") : L("The show is built around {0} from the next track", label);
+        }
+        catch (Exception e) { Message = e.Message; }
+        await LoadMain(host);
+        if (MainChoices.FirstOrDefault(c => c.Id == MainCurrent) is { } c) Select(c.Ids.ToList());
+    }
 
     /// Heads into one group the show plays as a line (null or blank: grouped by where they stand).
     public void SetGroup(IEnumerable<string> ids, string? name)
@@ -675,20 +735,149 @@ public sealed class RigEditorModel : Observable, IStageEditing
         Change(n.Length == 0 ? L("Group Automatically") : L("Group as {0}", n), d => d.SetGroup(ids, n));
     }
 
-    public void Attach(string id, string? trussID) => UpdateFixture(id, trussID is null ? L("Take Off Truss") : L("Put on Truss"), f =>
+    // MARK: - the group table (GroupTable.cs)
+
+    IReadOnlyList<LightGroup> _lightGroups = [];
+    /// The groups of lights on the layout as it is now, saved or not (amadeus/rig/group_settings.py light_groups).
+    public IReadOnlyList<LightGroup> LightGroups { get => _lightGroups; private set => Set(ref _lightGroups, value); }
+    string? _groupsProblem;
+    public string? GroupsProblem { get => _groupsProblem; private set => Set(ref _groupsProblem, value); }
+
+    int _groupsAsked;
+
+    /// The groups asked of the engine for the layout as it is now (an answer to an older layout that comes later is dropped).
+    public async Task LoadGroups(IRigEditorHost host)
     {
-        if (trussID is not null)
+        var asked = ++_groupsAsked;
+        if (SetName.Length == 0) { LightGroups = []; return; }
+        try
         {
-            f.Truss = trussID;
-            f.TrussPos = 0;
-            if (f.Mount == "floor") f.Mount = "hang";
+            if (!await host.EnsureSetupService()) throw SetupAPIException.NotRunningError();
+            var before = Doc.Clone();
+            var fresh = await host.Api.LayoutGroups(LayoutDict());
+            if (asked != _groupsAsked || !Same(Doc, before)) return;  // changed again meanwhile: the next load answers that
+            LightGroups = KeepPlaces(fresh, LightGroups);
+            GroupsProblem = null;
         }
-        else
+        catch (Exception e) when (e is not OutOfMemoryException)
         {
-            f.Truss = null; f.TrussPos = null; f.Side = null; f.MountRoll = null;
-            f.Mount = "floor"; f.ZM = FloorHeight(Doc.Stage, f);
+            if (asked == _groupsAsked) GroupsProblem = Error(e);
         }
-    });
+    }
+
+    /// The engine sorts groups by kind and place, and numbers automatic names in that order: after a move the table
+    /// would jump. Each group keeps the place of the one it shares most fixtures with (by name when even); a group
+    /// made new goes last.
+    public static IReadOnlyList<LightGroup> KeepPlaces(IReadOnlyList<LightGroup> fresh, IReadOnlyList<LightGroup> old)
+    {
+        if (old.Count == 0) return fresh;
+        int Place(LightGroup g)
+        {
+            var ids = g.Ids.ToHashSet();
+            int bestShared = 0, best = old.Count;
+            for (var i = 0; i < old.Count; i++)
+            {
+                var shared = old[i].Ids.Count(ids.Contains) * 2 + (old[i].Name == g.Name ? 1 : 0);
+                if (shared > bestShared) { bestShared = shared; best = i; }
+            }
+            return best;
+        }
+        return [.. fresh.Select((g, i) => (g, i, place: Place(g))).OrderBy(x => x.place).ThenBy(x => x.i).Select(x => x.g)];
+    }
+
+    /// A move shown in the table at once, before the engine has answered: the fixtures out of their groups, into
+    /// `name` (a group that isn't there yet goes last); a group left empty goes.
+    void ShowMove(IReadOnlySet<string> ids, string? name, bool heads)
+    {
+        var sorted = ids.Order(StringComparer.Ordinal).ToList();
+        var groups = LightGroups.Select(g => g with { Ids = [.. g.Ids.Where(id => !ids.Contains(id))] }).ToList();
+        if (name is not null)
+        {
+            var i = groups.FindIndex(g => g.Name == name);
+            if (i >= 0) groups[i] = groups[i] with { Ids = [.. groups[i].Ids, .. sorted] };
+            else groups.Add(new LightGroup(name, heads, sorted, Auto: false, How: L("Grouped by hand")));
+        }
+        LightGroups = [.. groups.Where(g => g.Ids.Count > 0)];
+    }
+
+    /// Fixtures dragged onto a group in the table. Into a group made by hand they take its name; into an automatic
+    /// one the whole group becomes one by hand under its name (else the engine would sort them back where they
+    /// stand). Heads and the other lights play in groups of their own kind.
+    public void Regroup(IEnumerable<string> ids, LightGroup g)
+    {
+        var moving = ids.Except(g.Ids).ToHashSet();
+        if (moving.Count == 0) return;
+        var heads = new Dictionary<string, bool>();
+        foreach (var grp in LightGroups)
+            foreach (var id in grp.Ids) heads.TryAdd(id, grp.Heads);
+        if (!moving.All(id => heads.TryGetValue(id, out var h) && h == g.Heads))
+        {
+            Message = g.Heads ? L("Only moving heads go in a group of heads") : L("Moving heads play in head groups, not with these lights");
+            return;
+        }
+        Change(L("Move to {0}", g.Name), d => d.SetGroup(g.Auto ? g.Ids.Union(moving).ToList() : moving, g.Name));
+        ShowMove(moving, g.Name, g.Heads);
+    }
+
+    /// Fixtures dropped on New Group: a group by hand of their own.
+    public void NewGroup(IEnumerable<string> ids)
+    {
+        var taken = LightGroups.Select(g => g.Name).Union(Doc.GroupNames).ToHashSet();
+        var name = Enumerable.Range(1, int.MaxValue - 1).Select(n => $"group {n}").First(n => !taken.Contains(n));
+        var list = ids.ToHashSet();
+        Change(L("New Group"), d => d.SetGroup(list, name));
+        var heads = LightGroups.FirstOrDefault(g => g.Ids.Any(list.Contains))?.Heads ?? true;
+        ShowMove(list, name, heads);
+    }
+
+    /// A group under another name (an automatic one becomes a group by hand: the name is kept on its fixtures).
+    public void RenameGroup(LightGroup g, string name)
+    {
+        var n = name.Trim();
+        if (n.Length == 0 || (n == g.Name && !g.Auto)) return;
+        Change(L("Rename Group"), d => d.SetGroup(g.Ids, n));
+        LightGroups = [.. LightGroups.Select(o => o.Name == g.Name ? o with { Name = n, Auto = false } : o)];
+    }
+
+    /// Fixtures back to being grouped by where they stand (the table's Automatic).
+    public void Ungroup(IEnumerable<string> ids)
+    {
+        var hand = ids.Where(id => Doc.Group(id) is not null).ToList();
+        if (hand.Count == 0) { Message = L("These are grouped automatically already"); return; }
+        SetGroup(hand, null);
+    }
+
+    /// The fixture the pointer is over in the table, lit a little on the stage.
+    public void Hover(string? fixture)
+    {
+        var key = fixture is null ? null : $"fixture:{fixture}";
+        if (key == _hovered) return;
+        _hovered = key;
+        Refresh();
+    }
+
+    public void Attach(string id, string? trussID)
+    {
+        if (Doc.Trusses.FirstOrDefault(t => t.Id == trussID) is { IsCase: true } c && OnCaseNow(Doc, c, [id]).Count >= Truss.CaseMax)
+        {
+            Message = L("{0} carries two fixtures already", c.Id);
+            return;
+        }
+        UpdateFixture(id, trussID is null ? L("Take Off Truss") : L("Put on Truss"), f =>
+        {
+            if (trussID is not null)
+            {
+                f.Truss = trussID;
+                f.TrussPos = 0;
+                if (f.Mount == "floor") f.Mount = "hang";
+            }
+            else
+            {
+                f.Truss = null; f.TrussPos = null; f.Side = null; f.MountRoll = null;
+                f.Mount = "floor"; f.ZM = FloorHeight(Doc.Stage, f);
+            }
+        });
+    }
 
     /// Back to waiting in front of the stage: not mounted on this rig any more (the set keeps them).
     public void Unmount(IReadOnlySet<string> ids)
@@ -722,8 +911,10 @@ public sealed class RigEditorModel : Observable, IStageEditing
 
     /// Fixtures in a row along a truss, centred as near `u` as there is room (or one above the other on a tower),
     /// `spacing` apart, clear of the fixtures already on that side of the truss.
-    internal static void Arrange(RigDocument d, IReadOnlyList<string> ids, Truss t, double u, string? side, Func<PlacedFixture, double> width)
+    /// Returns the ones it had no room for (a full flight case): they stay where they were.
+    internal static List<string> Arrange(RigDocument d, IReadOnlyList<string> ids, Truss t, double u, string? side, Func<PlacedFixture, double> width)
     {
+        if (t.IsCase) return OnCase(d, ids, t, u);
         var n = (double)ids.Count;
         var own = ids.Select(id => d.Fixtures.FirstOrDefault(f => f.Id == id)).OfType<PlacedFixture>().Select(width).DefaultIfEmpty(0.4).Max();
         var gap = t.IsStand ? StandGap : 0.15;
@@ -762,6 +953,23 @@ public sealed class RigEditorModel : Observable, IStageEditing
             }
             Place(f, t, start + step * k, d.Width);
         }
+        return [];
+    }
+
+    /// Where the fixtures already on a flight case (not `except`) stand on its lid.
+    public static List<double> OnCaseNow(RigDocument d, Truss t, IReadOnlyCollection<string>? except = null) =>
+        d.Fixtures.Where(f => f.Truss == t.Id && except?.Contains(f.Id) != true).Select(f => f.TrussPos ?? 0).ToList();
+
+    /// Fixtures onto a flight case: as many as it has room for (two at most), one in the middle, two side by side.
+    /// Returns the ones it had no room for (they stay where they were).
+    static List<string> OnCase(RigDocument d, IReadOnlyList<string> ids, Truss t, double u)
+    {
+        var others = OnCaseNow(d, t, ids.ToHashSet());
+        var take = ids.Take(Math.Max(0, Truss.CaseMax - others.Count)).ToList();
+        double[] spots = take.Count == 2 ? [-t.LengthM / 4, t.LengthM / 4] : take.Count == 1 ? [t.CaseSpot(u, others)] : [];
+        foreach (var (id, spot) in take.Zip(spots))
+            if (d.Fixtures.FirstOrDefault(f => f.Id == id) is { } f) Place(f, t, spot, d.Width);
+        return ids.Skip(take.Count).ToList();
     }
 
     /// Fixtures in a row on the floor around a point, left to right.
@@ -800,7 +1008,7 @@ public sealed class RigEditorModel : Observable, IStageEditing
                 newIDs.Add(id);
                 var f = new PlacedFixture(id, key, mode, 1, null, "floor", (k + 1.0) / (count + 1), -0.6, FloorZ + d.Stage.DeckM, 0, null, null,
                                           null);
-                if (truss is { } t)
+                if (truss is { IsCase: false } t)
                 {
                     var span = t.Vertical ? t.LengthM : t.LengthM * 0.9;
                     var pos = t.Vertical ? span * (k + 1.0) / (count + 1) : -span / 2 + span * (k + 0.5) / count;
@@ -809,6 +1017,7 @@ public sealed class RigEditorModel : Observable, IStageEditing
                 }
                 d.Fixtures.Add(f);
             }
+            if (truss is { IsCase: true } c) OnCase(d, newIDs, c, 0);  // as many as it has room for
         });
     }
 
@@ -906,9 +1115,9 @@ public sealed class RigEditorModel : Observable, IStageEditing
     {
         if (_lit.Count == 0) return null;
         var els = Elements();
-        var on = els.Select(e => _lit.Contains(e.Fixture ?? e.Id)).ToArray();
+        var on = els.Select(e => _lit.Contains(e.PartOf ?? e.Fixture ?? e.Id)).ToArray();
         return new AmadeusKit.Frame(on.Select(o => o ? new float[] { 1, 1, 1, 1, 0, 0.5f, 0.5f } : [0, 0, 0, 0, 0, 0.5f, 0.5f]).ToArray(),
-                         els.Zip(on, (e, o) => o && _testDirs.TryGetValue(e.Fixture ?? e.Id, out var d) ? d : (Vector3?)null).ToArray());
+                         els.Zip(on, (e, o) => o && _testDirs.TryGetValue(e.PartOf ?? e.Fixture ?? e.Id, out var d) ? d : (Vector3?)null).ToArray());
     }
 
     /// The fixture moved or turned while lit: its head aimed again from the new placing (the real one moves, the
@@ -1590,24 +1799,31 @@ public sealed class RigEditorModel : Observable, IStageEditing
         return (((o + d * sc) - (a + u * tc)).Length, sc);
     }
 
-    /// The truss a ray passes closest to (within `radius`), and where along it.
-    (Truss Truss, double U, double Z)? TrussNear(Vec3 o, Vec3 d, double radius)
+    /// The truss under the pointer as seen from the camera (not where the pointer meets the floor): the one the
+    /// ray passes closest to, within about 3° of view (at least 35 cm), and where along it. `Point`: the ray's
+    /// point nearest the truss (its height: on a scaffold, the ledger).
+    (Truss T, double U, Vec3 Point)? TrussUnder(Vec3 o, Vec3 d, bool scaffolds = true)
     {
-        (Truss T, double U, double Dist, double Z)? best = null;
-        foreach (var t in Doc.Trusses)
+        (Truss T, double U, Vec3 Point, double Score)? best = null;
+        foreach (var t in Doc.Trusses.Where(x => scaffolds || !x.IsScaffold))
         {
             IReadOnlyList<(Vec3 A, Vec3 B)> pieces = t.Vertical ? [(new Vec3(t.XM, t.YM, 0), new Vec3(t.XM, t.YM, t.ZM + t.LengthM / 2))] : t.Pieces();
             foreach (var (a, b) in pieces)
             {
                 var (dist, along) = RayToSegment(o, d, a, b);
-                if (!(dist < radius) || best is { } bb && !(dist < bb.Dist)) continue;
+                if (!(along > 0 && dist < Math.Max(TrussReach, along * DropAngle))) continue;
+                var score = dist / Math.Max(along, 0.5);   // how far off the pointer is, as an angle on screen
+                if (best is { } bb && !(score < bb.Score)) continue;
                 var hit = o + d * along;
                 var u = t.Vertical ? hit.Z - (t.ZM - t.LengthM / 2) : t.Project(hit.XY).U;
-                best = (t, u, dist, hit.Z);  // (the hit's height: on a scaffold, its ledger)
+                best = (t, u, hit, score);
             }
         }
-        return best is { } r ? (r.T, r.U, r.Z) : null;
+        return best is { } r ? (r.T, r.U, r.Point) : null;
     }
+
+    public const double DropAngle = 0.05;     // ~3° of view: a fixture dragged this close to a truss on screen goes onto it
+    public const double TrussReach = 0.35;    // and at least this close (m), for a truss right in front of the camera
 
     /// Where a ray goes through the front of a scaffold, within its reach: which one, how far along, which ledger, and
     /// how far along the ray.
@@ -1832,6 +2048,7 @@ public sealed class RigEditorModel : Observable, IStageEditing
             (Zone Z, double T, double Size)? pickZone = null;
             foreach (var z in Doc.Zones)
             {
+                if (!ShowZones && Selection != EditorSelection.Zone(z.Id)) continue;   // hidden ones can't be picked
                 if (z.Hit(o, d) is not { } t) continue;
                 var size = z.Shape == "box" ? Math.Pow(z.Size.Aggregate(1.0, (x, y) => x * y), 2.0 / 3.0) : z.Size.Take(2).Aggregate(1.0, (x, y) => x * y);
                 if (pickZone is not { } pz || size < pz.Size) pickZone = (z, t, size);
@@ -1902,15 +2119,15 @@ public sealed class RigEditorModel : Observable, IStageEditing
         if (_drag is not { } g) return;
         Vec3 o = S(origin), d = S(dir);
         if (g.Sel.Kind == EditorSelectionKind.Fixture && !free && DragOnWall(g.Sel.Id, g, o, d)) return;
-        // move in the horizontal plane at the height where it was grabbed
-        if (!(Math.Abs(d.Z) > 1e-4)) return;
-        var t0 = (g.Grab.Z - o.Z) / d.Z;
-        if (!(t0 > 0)) return;
-        var hit = o + d * t0;
-        var target = g.Start + (hit - g.Grab);
+        // move in the horizontal plane at the height where it was grabbed (a fixture also onto a truss the pointer
+        // is over, when the pointer is above the horizon)
+        var t0 = Math.Abs(d.Z) > 1e-4 ? (g.Grab.Z - o.Z) / d.Z : -1;
+        var onPlane = t0 > 0;
+        var target = onPlane ? g.Start + (o + d * t0 - g.Grab) : g.Start;
         const double grid = Grid;
         var snapOn = Snap && !free;
         Vec3 SnapXY(Vec3 v) => snapOn ? v with { X = Rounded(v.X / grid) * grid, Y = Rounded(v.Y / grid) * grid } : v;
+        if (!onPlane && g.Sel.Kind != EditorSelectionKind.Fixture) return;
         switch (g.Sel.Kind)
         {
             case EditorSelectionKind.Zone:
@@ -1936,13 +2153,39 @@ public sealed class RigEditorModel : Observable, IStageEditing
                 if (Doc.Fixtures.FirstOrDefault(x => x.Id == id) is not { } f) return;
                 f.Waiting = false;
                 var p2 = target.XY;
-                // snap onto the nearest truss within reach (towers by their footprint)
-                var near = Doc.Trusses.Where(t => !t.IsScaffold).Select(t => (T: t, P: t.Project(p2))).Where(x => x.P.Distance < 0.9).ToList();
-                if (near.Count > 0 && (Snap || !free))
+                // onto the truss the pointer is over on screen, at whatever height it hangs; else one at the height it
+                // was grabbed at, within reach of where the pointer meets that height (towers by their footprint)
+                (Truss T, double U)? near = null;
+                double? towerU = null;   // on a tower: the height the pointer is at
+                if (TrussUnder(o, d, scaffolds: false) is { } r0)
                 {
-                    var (tr, pr) = near.MinBy(x => x.P.Distance);
-                    var u = tr.Vertical ? (f.Truss == tr.Id ? f.TrussPos ?? 1 : Math.Min(tr.LengthM - 0.3, 1.0)) : pr.U;
+                    near = (r0.T, r0.U);
+                    if (r0.T.Vertical) towerU = Math.Min(Math.Max(r0.U, 0.3), r0.T.LengthM - 0.3);
+                    // which face: where the pointer crosses the truss's own height, if the camera sees that plane
+                    // close by; else beside the truss as seen from the camera
+                    var z = r0.T.Vertical ? r0.Point.Z : r0.T.ZM;
+                    p2 = Plane(o, d, z) is { } q && (q - r0.Point.XY).Length < 1.5 ? q : r0.Point.XY;
+                }
+                else if (onPlane)
+                {
+                    var p2c = p2;
+                    var cands = Doc.Trusses
+                        .Where(t => !t.IsScaffold && (t.Vertical ? g.Grab.Z <= t.ZM + t.LengthM / 2 + 0.5 : Math.Abs(t.ZM - g.Grab.Z) < 0.6))
+                        .Select(t => (T: t, P: t.Project(p2c))).Where(x => x.P.Distance < 0.9).ToList();
+                    if (cands.Count > 0) { var m = cands.MinBy(x => x.P.Distance); near = (m.T, m.P.U); }
+                }
+                // a full flight case takes no more (one already on it may move about on it)
+                if (near is { } nc && nc.T.IsCase && f.Truss != nc.T.Id
+                    && OnCaseNow(Doc, nc.T, [id, .. _group]).Count + 1 + _group.Count > Truss.CaseMax) near = null;
+                var dropTarget = Snap || !free ? near?.T.Id : null;
+                if (dropTarget != DropTarget) { DropTarget = dropTarget; Refresh(); }
+                if (near is { } nr && (Snap || !free))
+                {
+                    var (tr, nu) = nr;
+                    var u = tr.Vertical ? towerU ?? (f.Truss == tr.Id ? f.TrussPos ?? 1 : Math.Min(tr.LengthM - 0.3, 1.0)) : nu;
+                    if (tr.Vertical && snapOn) u = Rounded(u / grid) * grid;
                     if (snapOn && !tr.Vertical) u = Rounded(u / grid) * grid;
+                    if (tr.IsCase) u = tr.CaseSpot(u, OnCaseNow(Doc, tr, [id, .. _group]));
                     if (f.Truss != tr.Id && f.Mount == "floor") { f.Mount = "hang"; f.Side = null; }
                     if (tr.Vertical)  // dragged off one side of the tower: onto that face (on top stays on top)
                     {
@@ -1955,7 +2198,7 @@ public sealed class RigEditorModel : Observable, IStageEditing
                     {
                         var r = tr.RotDeg * Math.PI / 180;
                         var n = new Vec2(-Math.Sin(r), Math.Cos(r));
-                        var across = Vec2.Dot(p2 - tr.Point(pr.U).XY, n);
+                        var across = Vec2.Dot(p2 - tr.Point(nu).XY, n);
                         if (across > 0.2) f.Side = "front";
                         else if (across < -0.2) f.Side = "back";
                         else if (f.Side is "front" or "back" || f.Truss != tr.Id) f.Side = f.Mount == "stand" ? "top" : "under";
@@ -1969,6 +2212,9 @@ public sealed class RigEditorModel : Observable, IStageEditing
                 }
                 else
                 {
+                    // grabbed up high (off a truss): onto the floor where the pointer meets it, as seen from the camera
+                    if (g.Grab.Z > 1 && FloorHit(Doc.Stage, o, d) is { } h) target = new Vec3(h.X, h.Y, 0);
+                    else if (!onPlane) return;
                     target = SnapXY(target);
                     var delta = new Vec2(target.X - g.Start.X, target.Y - g.Start.Y);
                     var (x0, y0) = (f.X, f.YM);
@@ -2036,10 +2282,46 @@ public sealed class RigEditorModel : Observable, IStageEditing
         }
         if (_drag is not { } g) return;
         _drag = null;
+        DropEnded();
         if (!Same(Doc, g.Before))
             RegisterUndo(g.Sel.IsFixture ? (_group.Count == 0 ? L("Move Fixture") : L("Move Fixtures")) : g.Sel.IsZone ? L("Move Zone") : L("Move Truss"),
                          g.Before);
         Changed(nameof(IsDirty));
+    }
+
+    // MARK: - selecting with a rectangle
+
+    /// What was selected when a Shift-rectangle started: it adds to that.
+    List<string>? _bandBase;
+
+    public void Band(Func<Vector3, bool> inside, bool extend)
+    {
+        if (_bandBase is null)
+        {
+            var b = SelectedFixtures.OrderBy(x => x, StringComparer.Ordinal).ToList();
+            if (Selection?.FixtureId is { } id) b = [id, .. b.Where(x => x != id)];
+            _bandBase = extend ? b : [];
+        }
+        var bas = _bandBase;
+        var inBand = Doc.Fixtures.Where(f =>
+        {
+            var p = f.Position(Doc.Width);
+            return inside(new Vector3((float)p.X, (float)p.Y, (float)p.Z));
+        }).OrderBy(f => f.X).Select(f => f.Id).ToList();   // left to right: the leftmost leads
+        var ids = bas.Concat(inBand.Where(x => !bas.Contains(x))).ToList();
+        var lead = Selection?.FixtureId;
+        if (!SelectedFixtures.SetEquals(ids) || ids.FirstOrDefault() != lead) Select(ids);
+    }
+
+    public void BandEnded() => _bandBase = null;
+
+    /// Whether a press here may start a selection rectangle: nothing under it, or only a zone that isn't selected
+    /// (zones are big and see-through; a click without a drag still selects one).
+    public bool BandStarts(Vector3 origin, Vector3 dir)
+    {
+        if (Tool != EditorTool.Select) return false;
+        if (Hit(S(origin), S(dir)) is not { } b) return true;
+        return b.Sel.IsZone && b.Sel != Selection;
     }
 
     public void ClickedEmpty()
@@ -2065,7 +2347,7 @@ public sealed class RigEditorModel : Observable, IStageEditing
 
     public void DropHover(Vector3 origin, Vector3 dir) => PointerMove(() =>
     {
-        var t = TrussNear(S(origin), S(dir), 0.8)?.Truss.Id;
+        var t = TrussUnder(S(origin), S(dir))?.T.Id;
         if (t != DropTarget) { DropTarget = t; Refresh(); }
     });
 
@@ -2081,13 +2363,19 @@ public sealed class RigEditorModel : Observable, IStageEditing
         {
             if (Ids(payload)?.Where(id => Doc.Fixtures.Any(f => f.Id == id)).ToList() is not { Count: > 0 } ids) return false;
             Vec3 o = S(origin), d = S(dir);
-            if (TrussNear(o, d, 0.8) is { } near)
+            if (TrussUnder(o, d) is { } near)
             {
+                var z = near.Point.Z;
                 Change(ids.Count == 1 ? L("Mount Fixture") : L("Mount {0} Fixtures", ids.Count), doc =>
                 {
-                    if (near.Truss.IsScaffold)  // onto the ledger it was dropped on
-                        foreach (var f in doc.Fixtures.Where(f => ids.Contains(f.Id))) f.TrussLift = near.Truss.NearestLift(near.Z);
-                    Arrange(doc, ids, near.Truss, near.U, null, HousingWidth);
+                    if (near.T.IsScaffold)  // onto the ledger it was dropped on
+                        foreach (var f in doc.Fixtures.Where(f => ids.Contains(f.Id))) f.TrussLift = near.T.NearestLift(z);
+                    var left = Arrange(doc, ids, near.T, near.U, null, HousingWidth);
+                    if (left.Count > 0)  // a full flight case: the rest on the floor in front of it
+                    {
+                        var n = near.T.Normal * (near.T.CaseDepth / 2 + 0.4);
+                        LineUp(doc, left, new Vec2(near.T.XM + n.X, near.T.YM + n.Y));
+                    }
                     LineUpWaiting(doc);
                 });
             }

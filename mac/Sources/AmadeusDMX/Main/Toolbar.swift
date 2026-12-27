@@ -46,15 +46,17 @@ struct StatusPill: View {
                 .shadow(color: dot(state), radius: state.isActive ? 4 : 0)
             if let h = model.feed.hello, state.isActive {
                 let d = h.plan.indices.contains(model.feed.phrase) ? h.plan[model.feed.phrase] : nil
-                Text(h.title).lineLimit(1).frame(maxWidth: 260)
+                // short on room (a narrow window, a full toolbar): the title gives way, the section and time stay
+                Text(h.title).lineLimit(1).truncationMode(.middle).frame(maxWidth: 260).layoutPriority(-1)
                 if let d {
                     Text(d.section.capitalized)
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(Color(simd: Sections.color(d.section)).opacity(0.85), in: .capsule)
                         .foregroundStyle(.white)
+                        .fixedSize()
                 }
-                Text(timeString(model.feed.time)).monospacedDigit().foregroundStyle(.secondary)
+                Text(timeString(model.feed.time)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
             } else {
                 Text(model.showTitle).foregroundStyle(.secondary)
             }
@@ -98,12 +100,13 @@ struct DirectorMenu: View {
         }
         .disabled(model.selectedSet.isEmpty)
         .help("Decision model of this set: \(options.first { $0.value == current }?.label ?? current)")
-        .task(id: "\(model.selectedRig)|\(model.selectedSet)") { await load() }
+        .task(id: "\(model.selectedRig)|\(model.selectedSet)|\(model.directorChanges)|\(current.isEmpty && model.setupReady)") { await load() }
     }
 
     private var short: String {
         switch current {
-        case "", "rules": "Rules"
+        case "": "Director"  // (not read yet)
+        case "rules": "Rules"
         case let d where d.hasPrefix("ollama:"): "AI · " + d.dropFirst(7)
         default: "AI"
         }
@@ -111,9 +114,11 @@ struct DirectorMenu: View {
 
     private func load() async {
         guard !model.selectedSet.isEmpty, await model.ensureSetupService() else { return }
+        // the set's own first: listing the models can take a while (it looks for a local one), or fail
+        if let raw = try? await model.api.rig(rig: model.selectedRig, set: model.selectedSet) {
+            current = raw["director"] as? String ?? "rules"
+        }
         options = (try? await model.api.directors()) ?? []
-        let raw = try? await model.api.rig(rig: model.selectedRig, set: model.selectedSet)
-        current = raw?["director"] as? String ?? "rules"
     }
 
     private func choose(_ value: String) {
@@ -121,7 +126,7 @@ struct DirectorMenu: View {
         current = value
         Task {
             do {
-                try await model.api.setDirector(value, rig: model.selectedRig, set: model.selectedSet)
+                try await model.setDirector(value)
                 problem = nil
             } catch {
                 current = before

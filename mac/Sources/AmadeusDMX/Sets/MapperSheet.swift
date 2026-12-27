@@ -6,7 +6,9 @@
 // (amadeus/library/mapper.py): every fixture of that model plays by it. With an OpenAI key in the app, "Import
 // Manual" reads the fixture's manual with AI (a PDF, or a picture of its DMX chart: chosen, or pasted from the
 // clipboard, also with ⌘V) and fills the channels from its DMX chart for this mode (amadeus/library/manual.py); it
-// is shown to check and correct, and saved like any mapping.
+// is shown to check and correct, and saved like any mapping. A party bar (a GigBAR: pars, derbies, a strobe, a laser,
+// small moving heads on one address) gets its lights under Lights, and each channel the light it belongs to: saved
+// as the fixture's parts, the show plays each light as what it is (amadeus/library/parts.py from_lights).
 import AmadeusKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -51,6 +53,7 @@ struct MapperSheet: View {
     @State private var loadedRing: [FixtureMapping.Slot] = []
     @State private var hasKey = false        // an OpenAI key in the app: manuals can be read
     @State private var reading: Task<Void, Never>?   // a manual is being read with AI
+    @State private var readingSince = Date()          // when it started: the clock beside the spinner
     @State private var pasteKey: Any?        // ⌘V while the sheet is open: a picture on the clipboard is read
 
     var body: some View {
@@ -59,9 +62,7 @@ struct MapperSheet: View {
             Divider()
             if reading != nil {
                 VStack(spacing: 12) {
-                    ProgressView()
-                    Text("Reading the manual with AI…")
-                    Text("This can take a minute or two.").font(.callout).foregroundStyle(.secondary)
+                    ManualReadingProgress(since: readingSince, compact: false)
                     Button("Cancel") { reading?.cancel(); reading = nil }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -89,7 +90,7 @@ struct MapperSheet: View {
             Divider()
             footer
         }
-        .frame(minWidth: 760, idealWidth: 860, minHeight: 520, idealHeight: 640)
+        .frame(minWidth: 820, idealWidth: 980, minHeight: 520, idealHeight: 680)
         .task { await load() }
         .onChange(of: on) { old, _ in switchTo(from: old) }
         .onAppear {
@@ -209,7 +210,7 @@ struct MapperSheet: View {
     /// Another fixture picked: the one before goes dark, the new one takes over what was being tried or checked.
     private func switchTo(from old: String) {
         guard !old.isEmpty, old != on else { return }
-        let rig = model.selectedRig, set = model.editingSet
+        let rig = model.editingSetRig, set = model.editingSet
         if trying || checkLoop != nil {
             Task { _ = try? await model.api.testLight(fixture: old, on: false, rig: rig, set: set) }
         }
@@ -223,15 +224,83 @@ struct MapperSheet: View {
     }
 
     private func channels(_ m: FixtureMapping) -> some View {
-        List {
-            ForEach(m.channels.indices, id: \.self) { i in
-                ChannelRow(channel: binding(i), roles: m.roles, address: tried?.address.map { $0 + i }, universe: tried?.universe ?? 1,
-                           colours: tryRefusal == nil ? { openColours(i) } : nil) {
-                    valuesChanged()
+        VStack(spacing: 0) {
+            lightsBar(m)
+            Divider()
+            List {
+                ForEach(m.channels.indices, id: \.self) { i in
+                    ChannelRow(channel: binding(i), roles: m.roles, lights: m.lights.indices.map { m.lightName($0 + 1) },
+                               address: tried?.address.map { $0 + i }, universe: tried?.universe ?? 1,
+                               colours: tryRefusal == nil ? { openColours(i) } : nil) {
+                        valuesChanged()
+                    }
                 }
             }
+            .listStyle(.inset(alternatesRowBackgrounds: true))
         }
-        .listStyle(.inset(alternatesRowBackgrounds: true))
+    }
+
+    /// The lights of a party bar: each a name and a kind; the channels say which they belong to.
+    @ViewBuilder private func lightsBar(_ m: FixtureMapping) -> some View {
+        if m.lights.isEmpty {
+            HStack {
+                Text("One light. A party bar or GigBAR (pars, derbies, a laser, small moving heads on one address) is several: give it its lights.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("Split into Lights", systemImage: "rectangle.split.3x1") {
+                    mapping?.lights = [.init(name: "Light 1", kind: "par"), .init(name: "Light 2", kind: "par")]
+                }
+                .help("Say which lights the fixture is made of, then which light each channel belongs to: the show plays each as what it is")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Lights").font(.headline)
+                    Text("Give each channel below the light it belongs to; programs and masters belong to the whole fixture.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Add Light", systemImage: "plus") {
+                        mapping?.lights.append(.init(name: "Light \(m.lights.count + 1)", kind: m.lights.last?.kind ?? "par"))
+                    }
+                    Button("One Light", systemImage: "rectangle") {
+                        while let n = mapping?.lights.count, n > 0 { mapping?.removeLight(n) }
+                    }
+                    .help("It is one light after all: every channel belongs to the whole fixture")
+                }
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        ForEach(m.lights.indices, id: \.self) { k in lightChip(m, k) }
+                    }
+                    .padding(.bottom, 4)
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+    }
+
+    private func light(_ k: Int) -> FixtureMapping.Light? {
+        guard let l = mapping?.lights, k < l.count else { return nil }
+        return l[k]
+    }
+
+    private func lightChip(_ m: FixtureMapping, _ k: Int) -> some View {
+        HStack(spacing: 6) {
+            Text("\(k + 1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            TextField("Name", text: Binding(get: { light(k)?.name ?? "" },
+                                            set: { if k < (mapping?.lights.count ?? 0) { mapping?.lights[k].name = $0 } }))
+                .frame(width: 90)
+            Picker("", selection: Binding(get: { light(k)?.kind ?? "par" },
+                                          set: { if k < (mapping?.lights.count ?? 0) { mapping?.lights[k].kind = $0 } })) {
+                ForEach(m.lightKinds.sorted { $0.value < $1.value }, id: \.key) { Text($0.value).tag($0.key) }
+            }
+            .labelsHidden().fixedSize()
+            Button { mapping?.removeLight(k + 1) } label: { Image(systemName: "xmark.circle.fill") }
+                .buttonStyle(.borderless).foregroundStyle(.secondary)
+                .help("Remove this light: its channels go to the whole fixture")
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.1)))
     }
 
     private var footer: some View {
@@ -324,6 +393,7 @@ struct MapperSheet: View {
     private func read(_ file: ManualFile) {
         stopTrying()
         problems = []
+        readingSince = Date()
         reading = Task {
             defer { reading = nil }
             do {
@@ -371,7 +441,7 @@ struct MapperSheet: View {
     /// Sends the probed channel's value (sweeping, or as set) with the others holding the light on, ~10 times a second.
     private func startProbing() {
         checkLoop?.cancel()
-        let id = on, rig = model.selectedRig, set = model.editingSet
+        let id = on, rig = model.editingSetRig, set = model.editingSet
         checkLoop = Task {
             var up = true
             while !Task.isCancelled, let i = checking ?? colours, let m = mapping {
@@ -398,7 +468,7 @@ struct MapperSheet: View {
         checking = nil
         checkLoop?.cancel()
         checkLoop = nil
-        let id = on, rig = model.selectedRig, set = model.editingSet
+        let id = on, rig = model.editingSetRig, set = model.editingSet
         Task { _ = try? await model.api.testLight(fixture: id, on: false, rig: rig, set: set) }
     }
 
@@ -417,7 +487,7 @@ struct MapperSheet: View {
         guard trying else { return }
         trying = false
         sending?.cancel()
-        let id = on, rig = model.selectedRig, set = model.editingSet
+        let id = on, rig = model.editingSetRig, set = model.editingSet
         Task { _ = try? await model.api.testLight(fixture: id, on: false, rig: rig, set: set) }
     }
 
@@ -426,7 +496,7 @@ struct MapperSheet: View {
     /// The values to the fixture, at most ~20 times a second while a slider moves.
     private func send() {
         sending?.cancel()
-        let values = raw, lit = light, id = on, rig = model.selectedRig, set = model.editingSet
+        let values = raw, lit = light, id = on, rig = model.editingSetRig, set = model.editingSet
         sending = Task {
             try? await Task.sleep(for: .milliseconds(50))
             guard !Task.isCancelled, trying else { return }
@@ -476,6 +546,7 @@ struct ManualFile {
 private struct ChannelRow: View {
     @Binding var channel: FixtureMapping.Channel
     let roles: [FixtureMapping.Role]
+    let lights: [String]          // a party bar's lights by name (empty: one light)
     let address: Int?
     let universe: Int
     let colours: (() -> Void)?   // name the colour wheel's or the ring's colours (nil: can't be tried on the lights now)
@@ -531,7 +602,18 @@ private struct ChannelRow: View {
             .labelsHidden()
             .frame(width: 150)
 
-            if role?.cell == true {
+            if !lights.isEmpty {
+                Picker("", selection: Binding(get: { channel.light ?? 0 }, set: { channel.light = $0 })) {
+                    Text("Whole fixture").tag(0)
+                    Divider()
+                    ForEach(lights.indices, id: \.self) { k in Text(lights[k]).tag(k + 1) }
+                }
+                .labelsHidden()
+                .frame(width: 130)
+                .help("The light on the bar this channel belongs to (Whole fixture: programs, sound mode, a master)")
+            }
+
+            if role?.cell == true && lights.isEmpty {
                 Stepper(channel.cell == 0 ? "Whole" : "Cell \(channel.cell)", value: $channel.cell, in: 0...64)
                     .frame(width: 110, alignment: .leading)
                     .help("Which cell of a bar it belongs to (Whole: the fixture as one)")
@@ -547,14 +629,10 @@ private struct ChannelRow: View {
                 Color.clear.frame(width: 110, height: 1)
             }
 
-            Slider(value: Binding(get: { Double(channel.value) }, set: { channel.value = Int($0.rounded()); changed() }), in: 0...255)
-                .frame(minWidth: 120)
+            Fader(value: Binding(get: { Double(channel.value) }, set: { channel.value = Int($0.rounded()); changed() }),
+                  tint: channel.role == "hold" ? .accentColor : .secondary)
+                .frame(minWidth: 200)
                 .help(channel.role == "hold" ? "The value it is held at" : "A value to try on the lights (the show plays this channel)")
-            TextField("", value: Binding(get: { channel.value }, set: { channel.value = min(max($0, 0), 255); changed() }),
-                      format: .number)
-                .frame(width: 44)
-                .multilineTextAlignment(.trailing)
-                .foregroundStyle(channel.role == "hold" ? .primary : .secondary)
         }
         .padding(.vertical, 2)
     }

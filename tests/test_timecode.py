@@ -551,3 +551,114 @@ def test_a_glowing_melody_line_keeps_its_colour(show):
         for a, b in zip(k, k[1:]):
             if (np.abs(a[2:] - b[2:]) > 1e-3).any() and b[0] - a[0] < 1.0:
                 assert min(a[1], b[1]) < 0.03, (a, b)
+
+
+def _lead_fams():
+    def fam(name, kind, beam, n=4, floor=False):
+        return {"name": name, "kind": kind, "white": False, "floor": floor, "beam_min": beam,
+                "units": [[f"{name}{i}"] for i in range(n)]}  # fmt: skip
+
+    return [fam("mini", "head", 4.0, n=6), fam("mac", "head", 18.0)]
+
+
+def test_the_main_character_plays_never_only_carries_the_base():
+    """A wide head marked as the main character (the rig's groups): it is no longer only the base under the
+    beams; it plays in groups of its own, first, and the beams stay beams."""
+    from types import SimpleNamespace
+
+    fams = _lead_fams()
+    x_of = {u[0]: (i + 0.5) / len(f["units"]) for f in fams for i, u in enumerate(f["units"])}
+    plain = choreo.roles(SimpleNamespace(lanes={}), fams, x_of)
+    assert plain.wash == [1] and plain.beams == [0] and not plain.lead  # (without a lead: the MACs are the base)
+    r = choreo.roles(SimpleNamespace(lanes={}), fams, x_of, lead={"mac0", "mac1", "mac2", "mac3"})
+    assert 1 in r.beams and 0 in r.beams  # the lead plays, the minis still play
+    assert r.wash == [1]  # (nothing else could carry the base: the lead does, and plays over it)
+    assert r.lead and all(i.startswith("mac") for k in r.lead for i in r.groups[k])
+    assert r.lead == list(range(len(r.lead)))  # its groups come first
+    assert {i for g in r.groups for i in g} >= {f"mini{i}" for i in range(6)}
+
+
+def test_calm_music_the_main_character_leads_every_wave(calm):
+    _, _, e = calm
+    t0 = e.tc_tape
+    fam = t0["families"][t0["roles"]["beams"][-1]]
+    lead = {i for u in fam["units"] for i in u}
+    e2 = Engine(e.a, direct(e.a, TimecodeDirector(), verbose=False), e.rig, real_output=False)
+    e2.lead_ids = lead
+    s = e2.tc_write(e2.tc_key())
+    groups = s["roles"]["groups"]
+    assert set(groups[0]) <= lead  # its groups come first
+    grid = np.arange(0.0, s["duration"], 0.25)
+
+    def glow(ids):
+        ks = [np.array(f["keys"], float) for f in s["fades"] if f["ids"] == ids]
+        return np.max([np.interp(grid, k[:, 0], k[:, 1]) for k in ks], axis=0) if ks else np.zeros(len(grid))
+
+    lit = grid[glow(groups[0]) > 0.05]
+    assert len(lit) > 0.5 * len(grid)  # lit through the song (dark only to change colour)
+    others = [g for g in groups if set(g).isdisjoint(lead)]
+    assert others and glow(groups[0]).mean() > max(glow(g).mean() for g in others)  # it glows most
+
+
+def _at_feel(monkeypatch, feel, genre="rock"):
+    a = tune()
+    a.genre = genre
+    monkeypatch.setattr(T.TimecodeMixin, "tc_feel_dial", feel, raising=False)
+    rig = load_rig("tests/sets/showcase.json")
+    return Engine(a, direct(a, TimecodeDirector(), verbose=False), rig, real_output=False).tc_tape
+
+
+def _hits_per_light(s):
+    n: dict[str, int] = {}
+    for c in s["cues"]:
+        for i in c["ids"]:
+            n[i] = n.get(i, 0) + 1
+    return sum(n.values()) / max(len(n), 1) / s["duration"]
+
+
+def test_a_tranquil_groove_steps_slowly_and_keeps_the_drums_off_the_rig(monkeypatch):
+    """A sung ballad at Tranquil is not a club track at full force: the chase steps every half bar or slower, no
+    kick or snare on the rig, no riser; Epic plays as written for the club, the middle in between."""
+    calm, mid, epic = (_at_feel(monkeypatch, f) for f in (0.05, 0.5, 1.0))
+    steps = lambda s: [x for b in s["bars"] for x in b["chase"]]  # noqa: E731
+    assert min(steps(calm)) >= 1.0 and np.median(steps(calm)) >= 2.0
+    assert not any(b["kick"] or b["snare"] or b["riser"] or b["tutti"] for b in calm["bars"])
+    assert 0 < sum(b["kick"] for b in mid["bars"]) <= sum(b["kick"] for b in epic["bars"])  # (its biggest bars)
+    assert np.median(steps(calm)) > np.median(steps(mid)) > np.median(steps(epic))
+    assert _hits_per_light(calm) * 2 < _hits_per_light(mid) < _hits_per_light(epic)
+
+
+def test_epic_is_the_show_as_written_for_the_club(monkeypatch):
+    """Epic (and a club track's heard feel) changes nothing: the same cues as no feel at all."""
+    epic = _at_feel(monkeypatch, 1.0, genre="house")
+    heard = _at_feel(monkeypatch, None, genre="house")
+    assert heard["feel"] == 1.0 and heard["cues"] == epic["cues"]
+
+
+def test_a_song_is_heard_by_its_tempo():
+    """Auto: a slow song is calmer than a fast one; a sung song never chases the eighths; a club track is epic."""
+
+    class E(T.TimecodeMixin):
+        tc_calm = False
+
+        def __init__(self, bpm, genre="", form="", facts=None):
+            self.a = type("A", (), {"bpm": bpm, "genre": genre, "form": form, "form_facts": facts or {}})()
+
+    assert E(90)._tc_groove_feel() < 1 / 3 + 0.05 < E(130)._tc_groove_feel()
+    assert E(150, form="song")._tc_groove_feel() < choreo.NAMES_FEEL
+    assert E(90, genre="house")._tc_groove_feel() == 1.0
+    assert E(90, facts={"synth_led": 0.9})._tc_groove_feel() == 1.0
+
+
+def test_a_song_is_planned_by_its_parts_never_with_drops():
+    """A song (its form named verses and choruses) gets those as its sections: no drops, no buildups made up from
+    how loud it gets; a club track keeps the loudness names."""
+    a = tune()
+    club = [d.section for d in direct(a, TimecodeDirector(), verbose=False)]
+    assert "drop" in club
+    parts = ["intro", "verse", "chorus", "verse", "chorus", "bridge", "chorus", "chorus", "outro"]
+    for p, part in zip(a.phrases, parts * len(a.phrases)):
+        p.part, p.drop_score = part, 0.0
+    song = direct(a, TimecodeDirector(), verbose=False)
+    assert [d.section for d in song] == [p.part for p in a.phrases]
+    assert {choreo.kind_of(d.section) for d in song} <= set(choreo.KINDS)

@@ -1,6 +1,8 @@
 // The main window: the menu in the title bar, a sidebar (Show, DMX Output, Sets, Rigs, Engine, Settings), the set on the rig
 // and the engine controls in the toolbar above the page.
+using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using AmadeusLink;
 
@@ -63,7 +65,7 @@ public sealed partial class MainWindow : Window
         _nav.OpenPaneLength = 230;
         _nav.IsTitleBarAutoPaddingEnabled = false;
         foreach (var item in sidebar.Items()) _nav.MenuItems.Add(item);
-        _nav.PaneFooter = sidebar.Footer();
+        _nav.PaneFooter = sidebar.Footer(_nav);
         _nav.SelectionChanged += (_, e) => { if (e.SelectedItem is NavigationViewItem { Tag: Section s }) _model.Section = s; };
         _nav.Bind(_model, nameof(AppModel.Section), n =>
         {
@@ -77,7 +79,7 @@ public sealed partial class MainWindow : Window
         detail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         detail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var toolbar = Toolbar();
-        var banner = new LimiterBanner(_model).Build();  // a row of its own above the page: it pushes the page down, never covers it
+        var banner = new LimiterBanner(_model).Build();  // a row of its own above the page: it pushes the page down, never covers it; it hides itself in Clean Stage
         Grid.SetRow(toolbar, 0);
         Grid.SetRow(banner, 1);
         Grid.SetRow(_page, 2);
@@ -98,6 +100,26 @@ public sealed partial class MainWindow : Window
         root.Bind(_model, nameof(AppModel.PendingMode), _ => { if (_model.PendingMode is { } m) AskToSwitch(m); });
         root.Bind(_model, nameof(AppModel.ShowNewRig), _ => { if (_model.ShowNewRig) NewRigSheet.Present(_model, this); });
         root.Bind(_model, nameof(AppModel.ShowImport), _ => { if (_model.ShowImport) ImportSheet.Present(_model, this); });
+
+        // Clean Stage: the stage alone, full screen (the Show page hides its cards and the inspector itself).
+        // Ctrl+Shift+C lives on the window, not the menu: the menu is hidden then; Esc leaves.
+        var cleanKey = new KeyboardAccelerator { Key = VirtualKey.C, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
+        cleanKey.Invoked += (_, e) => { e.Handled = true; ToggleCleanStage(); };
+        root.KeyboardAccelerators.Add(cleanKey);
+        root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+        // Esc as an accelerator too: hiding the toolbar and the navigation can leave nothing focused, and then a plain
+        // KeyDown never reaches the root (accelerators still do)
+        var escKey = new KeyboardAccelerator { Key = VirtualKey.Escape };
+        escKey.Invoked += (_, e) => { if (_model.CleanStage) { e.Handled = true; _model.CleanStage = false; } };
+        root.KeyboardAccelerators.Add(escKey);
+        root.Bind(_model, nameof(AppModel.CleanStage), _ =>
+        {
+            var clean = _model.CleanStage;
+            titleBar.Visible(!clean);
+            toolbar.Visible(!clean);
+            _nav.IsPaneVisible = !clean;
+            CleanStageScreen(clean);
+        });
         return root;
     }
 
@@ -113,15 +135,20 @@ public sealed partial class MainWindow : Window
         }
         var showOnly = UI.HStack(8, new SetMenu(_model).Build(), new DirectorMenu(_model).Build())
             .Bind(_model, nameof(AppModel.Section), s => s.Visible(_model.Section == Section.Show));  // the combination the show runs: only on the Show page
-        var inspector = UI.IconButton("sidebar.trailing", L("Show what the director decided for this phrase"), () => _model.ShowInspector = !_model.ShowInspector)
+        var inspector = UI.IconButton("sidebar.trailing", L("The night's controls, and what the director decided for this phrase (Director tab)"),
+                () => _model.ShowInspector = !_model.ShowInspector)
             .Bind(_model, nameof(AppModel.Section), b => b.Visible(_model.Section == Section.Show));
-        var bar = UI.HStack(8,
-            UI.VStack(0, title, subtitle).MinWidth(120),
-            showOnly,
-            UI.Spacer(),
-            new StatusPill(_model).Build(),
-            UI.Spacer(),
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(inspector, L("Night Panel"));  // the Mac's label: an icon alone here
+        // a grid, not a row: the title and the status share what is left and cut their text short ("…"), the tools on
+        // the right always keep their room (a long track name pushed them out of a narrow window)
+        title.Lines(1);
+        subtitle.Lines(1);
+        var titles = UI.VStack(0, title, subtitle);
+        var pill = new StatusPill(_model).Build();
+        pill.HorizontalAlignment = HorizontalAlignment.Center;  // (as wide as it needs, up to its column: then it shortens the name)
+        var tools = UI.HStack(8,
             new LimiterButton(_model).Build(),
+            new GroupsButton(_model).Build(),
             new ModeMenu(_model).Build(),
             new EngineButton(_model, this).Build(),
             inspector,
@@ -165,7 +192,9 @@ public sealed partial class MainWindow : Window
                 return m.Rigs.FirstOrDefault(r => r.Name == m.EditingRig) is { } r
                     ? r.Summary + (m.EditingRigSet.Length == 0 ? "" : L(" · {0} on it", m.EditingRigSet)) : "";
             case Section.Dmx:
-                return L("set “{0}”", m.SelectedSet);
+                return L("set “{0}”", m.DmxSetName);
+            case Section.Bench:
+                return L("set “{0}”", m.BenchSetName);
             case Section.Engine or Section.Settings:
                 return "";
         }
@@ -186,6 +215,7 @@ public sealed partial class MainWindow : Window
             {
                 Section.Show => new ShowView(_model, _stage).Build(),
                 Section.Dmx => new DMXPage(_model).Build(),
+                Section.Bench => new BenchPage(_model).Build(),
                 Section.Rig => new RigView(_model).Build(),
                 Section.Set => new SetView(_model, this).Build(),
                 Section.Engine => new EngineView(_model).Build(),

@@ -46,13 +46,18 @@ import numpy as np
 from amadeus import paths, system
 from amadeus.director.arc import song_arc
 from amadeus.director.style import NAMED, named_shows
+from amadeus.director.vocabulary import VOICED
+from amadeus.engine.ambience import NAME as AMBIENCE
 from amadeus.engine.fog import DEFAULT_CLEAR_S, MIN_GAP_S, OUTDOOR_CLEAR_S, machine
 from amadeus.engine.looks import envelope_release
 from amadeus.engine.state import State
+from amadeus.engine.timing import strike_scale
+from amadeus.engine.uplights import JOE_LEVEL
 from amadeus.library import fixtures as fxlib
 from amadeus.library import strobe
 from amadeus.rig import geometry
 from amadeus.rig.groups import head_groups
+from amadeus.show import prefs as show_prefs
 
 FILE = "show-arc.json"
 DEFAULT_LENGTH_S = 4 * 3600.0
@@ -65,6 +70,9 @@ COUNTDOWNS_PER_NIGHT = 2
 COUNTDOWN_GAP = 0.2, 30 * 60.0  # at least a fifth of the night, and at least half an hour
 COUNTDOWN_STAGES = ("peak", "finale")
 COUNTDOWN_AFTER_S = 5 * 60.0  # the peak has run a few minutes: the floor is up before the wall shouts at it
+
+# Uncle Joe (the night card): the uplighters' least light, and their colour before they played one
+JOE_WARM = (1.0, 0.55, 0.2)
 
 # The operator's haze push (a set with hazers): its level for its seconds, then the room held that hazy.
 HAZE_PUSH_S = 5.0, 600.0  # the operator's haze push: this long at least and at most
@@ -133,6 +141,7 @@ CALM_PATH = {  # per-beat and wild paths → smooth ones
     "tilt_wave": "sweep",
     "twister": "circle",
     "pour": "nod",
+    "interleave": "scissor",  # (the halves still cross, without the switching)
     "zigzag": "sweep",
     "follow_lead": "sweep",
 }
@@ -155,11 +164,16 @@ CALM_BEAM = {"prism": "open", "prism_spin": "open", "gobo_shake": "gobo", "gobo_
 # heads very slow, projecting gobos onto the floor (on an empty floor people actually look at them).
 # Its colours follow the song: the director's palette turned into its calm cousin (AMBIENT_OF), cozy or cool, and
 # every other eight phrases the other way round, so a warm-up isn't yellow and orange all night, nor blue
-AMBIENT_PALETTES = ("warm", "gold", "cool")
-AMBIENT_OF = {  # reds and oranges: warm; gold and amber with violet or pink: gold; blues and greens: cool
-    **dict.fromkeys(("fire", "prydz"), "warm"),
-    **dict.fromkeys(("stage", "disco", "fiesta", "rave"), "gold"),
-    **dict.fromkeys(("ice", "neon", "toxic", "tropical", "prydz_blue", "prydz_green"), "cool"),
+COZY = ("warm", "gold", "sunset", "rose")  # the warm-up's cozy side
+COLD = ("cool", "ocean", "ultraviolet")  # and its cool one
+AMBIENT_PALETTES = COZY + COLD
+AMBIENT_OF = {  # the rest made calm: reds and oranges warm, golds and glitter gold, blues and greens cool or ocean
+    **dict.fromkeys(("fire", "prydz", "tungsten"), "warm"),
+    **dict.fromkeys(("stage", "disco", "fiesta", "rave", "citrus", "royal", "lagos", "jozi"), "gold"),
+    **dict.fromkeys(("crimson", "candy"), "rose"),
+    "miami": "sunset",
+    **dict.fromkeys(("ice", "neon", "toxic", "contrast", "prydz_blue"), "cool"),
+    **dict.fromkeys(("tropical", "emerald", "aurora", "prydz_green"), "ocean"),
 }
 AMBIENT_TURN = 8  # phrases before the other side (cozy / cool) takes over
 AMBIENT_PATH = {  # (after CALM_PATH) the slowest, longest paths
@@ -183,6 +197,10 @@ MOODS = {
 HEAT_WIDTH = 0.1  # a stage fits the heat within about this much
 TREND_WEIGHT = 15.0  # a rising or falling mix counts this much (the trend is a few hundredths)
 STICK = 0.6  # the stage the night is in counts this much extra: no flapping between two close ones
+# The operator's pick moves the night forward: the arc believes it (its heat starts where the picked stage
+# sits) and does not go back. The stages before the pick in the night's order stay closed for this share of the
+# night (within lo..hi seconds), the warm-up for the rest of the night once a pick has moved past it.
+PICK_SETTLE = (0.2, 900, 3600)
 PULL = 1.0  # a stage in its own part of the night (the warm-up early, the finale late) counts this much extra
 
 # The event types: the stages' names, where in the night a stage may come (share from, to) and where it is
@@ -255,6 +273,19 @@ EVENTS = {
         "calm": {},
         "smoke": 0.6,
         "flashes": 0.7,
+        "colour": 0.2,
+        "response": 0.05,
+        "bpm": 0.1,
+    },
+    "afro": {
+        "title": "Afro Night (Afrobeats, Amapiano…)",
+        "names": ("Warm-Up", "Vibes", "Peak Time", "Slow Wine", "Grand Finale", "Outro"),
+        "allowed": {"warmup": (0, 0.2), "finale": (0.7, 9), "outro": (0.93, 9)},
+        "pull": {"warmup": (0, 0.08), "finale": (0.8, 9), "outro": (0.97, 9)},
+        "specials": {"peak": 0.5, "finale": 1.0},
+        "calm": {},
+        "smoke": 0.6,
+        "flashes": 0.5,
         "colour": 0.2,
         "response": 0.05,
         "bpm": 0.1,
@@ -363,6 +394,7 @@ def calm_plan(plan: list, level: int, ambient: bool = False) -> list:
                 dynamics="steady" if d.dynamics == "impact" else d.dynamics,
                 grouping=CALM_GROUPING.get(d.grouping, d.grouping),
                 layer_split="none",  # (an accent layer plays the hits: on, off, on)
+                sequence=show_prefs.calm(d.sequence),  # (its colours turning, no lights going out)
                 intensity=min(d.intensity, 1),
                 brightness=bright,
             )
@@ -372,12 +404,13 @@ def calm_plan(plan: list, level: int, ambient: bool = False) -> list:
 
 def ambient_palette(d) -> str:
     """The warm-up's palette for a phrase: the song's own one made calm (warm, gold or cool), and every other eight
-    phrases the other side: cool after cozy, cozy (warm or gold, in turn) after cool."""
+    phrases the other side: cool after cozy, cozy after cool (each side's colours in turn)."""
     block = d.phrase // AMBIENT_TURN
-    own = d.palette if d.palette in AMBIENT_PALETTES else AMBIENT_OF.get(d.palette, AMBIENT_PALETTES[block % 3])
+    own = d.palette if d.palette in AMBIENT_PALETTES else AMBIENT_OF.get(d.palette, ("warm", "gold", "cool")[block % 3])
     if block % 2 == 0:
         return own
-    return ("warm", "gold")[block // 2 % 2] if own == "cool" else "cool"
+    other = COZY if own in COLD else COLD
+    return other[block // 2 % len(other)]
 
 
 def ambient_look(d):
@@ -438,8 +471,8 @@ def push_plan(plan: list, level: int) -> list:
     energetic phrase at full energy and hitting hard, but each its own way: a head light that hits keeps its own,
     a softer one takes the next of the hard ones in turn (strobe, hammer, flick, random, run...), the top of a
     build strobes, the pars and formations likewise; the heads twice as fast. Calm parts (an intro, a breakdown,
-    a verse) never strobe; the voiced triggers (dembow, cumbia, drums, dubstep) keep their own pars, a pour keeps its
-    own light. The waves of levels 4 and 5 are played on the frame (ShowArc._waves)."""
+    a verse) never strobe; the voiced triggers (dembow, cumbia, drums, dubstep) keep their own pars, a pour and an
+    interleave keep their own light. The waves of levels 4 and 5 are played on the frame (ShowArc._waves)."""
     from dataclasses import replace
 
     if level == PLAIN_LEVEL or not plan:
@@ -447,8 +480,8 @@ def push_plan(plan: list, level: int) -> list:
     out, turns = [], {}  # (how many of each section so far: each the next hard one)
     for k, d in enumerate(plan):
         bright = d.intensity if d.brightness < 0 else d.brightness
-        own_pars = d.trigger in ("dembow", "cumbia", "drums", "dubstep")
-        own_light = d.movement == "pour" or d.head_light == "off"
+        own_pars = d.trigger in VOICED
+        own_light = d.movement in ("pour", "interleave") or d.head_light == "off"
         if level < PLAIN_LEVEL:
             out.append(
                 replace(
@@ -492,7 +525,7 @@ def push_plan(plan: list, level: int) -> list:
                 change["par_accent"] = HARD_PARS[(n + k) % len(HARD_PARS)]
             else:
                 change["par_accent"] = PUSH_PARS.get(d.par_accent, d.par_accent)
-        if level >= 4 and d.movement != "pour":
+        if level >= 4 and d.movement not in ("pour", "interleave"):
             change["pace"] = LEVEL_PACE[level]  # (the heads pan and tilt faster)
             wild = WILD_PATH if level == 5 and drop and n % 2 else SNAP_PATH  # (not every drop a ballyhoo)
             change["movement"] = wild.get(d.movement, d.movement)
@@ -508,10 +541,13 @@ def push_plan(plan: list, level: int) -> list:
 
 def shape_plan(plan: list, shape: tuple) -> list:
     """The director's plan in the show arc's shape: (movement level, phrases a look is held, new look at drops,
-    the warm-up's ambient look, the operator's intensity level). The level pushes the director's plan first; the
-    knobs calm it after (a calm movement knob still calms a pushed plan)."""
+    the warm-up's ambient look, the operator's intensity level, the operator's preferences: show/prefs.py key).
+    The level pushes the director's plan first, the preferences follow; the knobs calm it after (a calm movement
+    knob still calms a pushed plan)."""
     level = shape[4] if len(shape) > 4 else PLAIN_LEVEL
     pushed = push_plan(plan, level)
+    if len(shape) > 5:  # the operator's preferences: after the level (they hold at every level), before the knobs
+        pushed = show_prefs.shape(pushed, shape[5], level)
     return hold_looks(calm_plan(pushed, shape[0], len(shape) > 3 and shape[3]), shape[1], shape[2])
 
 
@@ -544,10 +580,15 @@ class ShowArc:
         self.stage_since = 0.0  # night time the stage began
         self.locked = False  # the operator holds the stage
         self.picked = False  # the operator picked this stage: it stays, even outside its part of the night
+        self.floor, self.floor_until = 0, 0.0  # after a pick: no stage before `floor` until night time `floor_until`
+        self.warmup_done = False  # a pick moved the night past its warm-up: it does not come back tonight
         self.manual: dict[str, float] = {}
         self.lightshow = False  # the operator's show piece: every track played by the lightshow program
         self.named = ""  # the DJ's named show (director/style.py, NAMED): every track lit in it ("": none)
         self.level = DEFAULT_LEVEL  # the operator's intensity level (LEVELS): how hard the show plays
+        self.uncle_joe = False  # the uplighting never goes dark (engine/uplights.py; joe() here, whatever plays)
+        self.prefs = dict(show_prefs.DEFAULT)  # the operator's taste for the whole night (show/prefs.py)
+        self.joe_colour: dict[str, tuple[float, float, float]] = {}  # each uplighter's last colour
         self.fast = self.slow = None  # heat, followed quickly and slowly
         self.bpm_fast = self.bpm_slow = None
         self.bpm_base: float | None = None  # the warm-up's tempo
@@ -624,6 +665,7 @@ class ShowArc:
             if e["kind"] == "smoke":
                 m = machine(e["id"], fxlib.get(by_fixture[e["fixture"]]["fixture"]))
                 (self.hazers if m.haze else self.foggers).add(e["id"])
+        self.uplighters = [e["id"] for e in els if e.get("uplight")]
         self.fog_credit = {eid: 0.0 for eid in self.foggers}
         self.fog_open = {eid: False for eid in self.foggers}
         self.fog_was = {eid: 0.0 for eid in self.foggers}
@@ -689,11 +731,13 @@ class ShowArc:
         """How well each stage fits the music now (higher is better), with the event's nudges from the clock."""
         ev = EVENTS[self.event]
         h, tr = self.heat(), self.trend()
-        out = {}
+        out, closed = {}, self.closed(share * self.length)
         for k, key in enumerate(STAGE_KEYS):
             lo, hi = ev["allowed"].get(key, _ANYWHERE)
             if not lo <= share < hi and not (self.picked and k == self.stage):
                 continue  # (a picked stage stays in the running: the music moves on from it in its own time)
+            if k in closed:
+                continue  # (the operator moved the night on: it does not go back)
             centre, likes = MOODS[key]
             v = -(((h - centre) / HEAT_WIDTH) ** 2) + TREND_WEIGHT * tr * likes
             plo, phi = ev["pull"].get(key, (9.0, 9.0))
@@ -701,6 +745,35 @@ class ShowArc:
             v += STICK if k == self.stage else 0.0
             out[key] = v
         return out
+
+    def closed(self, t: float) -> set[int]:
+        """The stages the arc may not go to at night time `t`: the ones before the operator's pick, for a while (the
+        warm-up for the rest of the night once a pick passed it). The picked stage itself is never closed."""
+        out = set()
+        if self.warmup_done:
+            out.add(0)
+        if t < self.floor_until:
+            out.update(range(self.floor))
+        out.discard(self.stage)
+        return out
+
+    def _pick(self, stage: int, now: float):
+        """The operator moves the night to `stage`: the arc believes it and carries on from there. Its heat starts
+        where the stage sits (it then follows the music again), and the stages before it stay closed a while."""
+        self._enter(stage, now)
+        self.picked = True
+        self.floor = stage
+        lo_share, lo, hi = PICK_SETTLE
+        self.floor_until = self.elapsed(now) + self._scaled(lo_share, lo, hi)
+        if stage > 0:
+            self.warmup_done = True
+        ev = EVENTS[self.event]
+        w = ev["bpm"]
+        rel = 0.0
+        if self.bpm_fast and self.bpm_base:
+            rel = min(max((fold_tempo(self.bpm_fast, self.bpm_base) - 1.0) * 12.0, -0.5), 1.0)
+        fast = (MOODS[STAGE_KEYS[stage]][0] - w * (0.5 + 0.5 * rel) - ev.get("heat", 0.0)) / max(1 - w, 1e-6)
+        self.fast = self.slow = min(max(fast, 0.0), 1.0)  # (heat() comes out at the stage's centre, no trend)
 
     def _detect(self, now: float, dt: float):
         """The stage the music fits best, once it has fitted best for a while (any order: the DJ's path)."""
@@ -733,7 +806,8 @@ class ShowArc:
     def _new_night(self, now: float):
         self.started, self.stage, self.stage_since, self.candidate, self.evidence = now, 0, 0.0, 0, 0.0
         self.seen = now  # (the music may come a while after the start)
-        self.picked = self.locked = False
+        self.picked = self.locked = self.warmup_done = False
+        self.floor, self.floor_until = 0, 0.0
         self.fast = self.slow = self.bpm_fast = self.bpm_slow = self.bpm_base = None
         self.revealed = set()  # every surprise back in the box
         self.countdowns, self.countdown_for = [], {}
@@ -746,7 +820,8 @@ class ShowArc:
         """Back to standing by: no clock, the stage held (the show in full) until the operator starts a night."""
         self.started, self.stage, self.stage_since = None, STAGE_KEYS.index(stage), 0.0
         self.candidate, self.evidence = self.stage, 0.0
-        self.locked = self.picked = False
+        self.locked = self.picked = self.warmup_done = False
+        self.floor, self.floor_until = 0, 0.0
         self.revealed = set()
         self.countdowns, self.countdown_for = [], {}
         self.fast = self.slow = self.bpm_fast = self.bpm_slow = self.bpm_base = None
@@ -821,15 +896,18 @@ class ShowArc:
         """How many phrases a look is held for (1: every phrase as directed)."""
         return HOLD_PHRASES[self._level("changes", CHANGE_LEVELS)] if self.enabled else 1
 
-    def plan_shape(self) -> tuple[int, int, bool, bool]:
+    def plan_shape(self) -> tuple:
         """What the plans are shaped to (show/tracks.py rebuilds a track's engine when it changes): the movement
         level, how many phrases a look is held, whether a drop still brings its own look (not for small drops),
-        and the warm-up's ambient look (in the warm-up while the heads are calm)."""
+        the warm-up's ambient look (in the warm-up while the heads are calm), the intensity level and the
+        preferences (not in the lightshow: it plays the plan as its director made it)."""
         if self.lightshow:  # the program plays the plan as its director made it
             return 2, 1, True, False, PLAIN_LEVEL
+        if show_prefs.ambient(self.prefs):  # slow light all night: no knob or level has the tracks planned again
+            return 2, 1, True, False, PLAIN_LEVEL, show_prefs.key(self.prefs)
         move = self.movement_level()
         drops = self._level("drops", (DROPS_OWN_LOOK,)) == 1 if self.enabled else True
-        return move, self.hold(), drops, self.ambient(), self.level
+        return move, self.hold(), drops, self.ambient(), self.level, show_prefs.key(self.prefs)
 
     def ambient(self) -> bool:
         """The warm-up's ambient look (shape_plan): in the warm-up while the heads are calm. A rig without heads (a
@@ -876,6 +954,10 @@ class ShowArc:
     def apply(self, states: dict, engine, t: float, dt: float):
         """Shape the mixed frame (in place): responsiveness, the groups that play, specials, intensity, flashes
         and smoke. `engine`: the dominant deck's (its bars and drops), `t` its position."""
+        if getattr(engine, "program", "") == AMBIENCE:  # slow light: as it plays (no waves, no hits to follow)
+            if self.enabled:
+                self._as_programmed(states)
+            return
         if not self.enabled:
             self._waves(states, engine, t)
             return
@@ -891,6 +973,7 @@ class ShowArc:
         on = sp >= SPECIALS_FREE or (sp >= SPECIALS_MOMENTS and moment)
         self.special_gain = _towards(self.special_gain, 1.0 if on else 0.0, dt, 0.25 if on and moment else 1.5)
         level = self.value("intensity")
+        by_hand = "intensity" in self.manual
         flashes = self.value("flashes")
         if engine is not None and self.value("drops") >= BIG_DROP and engine.in_drop_moment(t):
             flashes = max(flashes, DROP_FLASH)  # the drop's white hit stays (softer when flashes are down)
@@ -906,13 +989,17 @@ class ShowArc:
                 g = self.special_gain if self.special_gain > 0.02 else 0.0  # (a laser off is off)
                 if eid in self.strobes:
                     g *= flashes
-            s.dimmer *= g * level
-            s.white *= g * level * flashes
+            if by_hand:  # the operator's Brightness: a dimmer, like a group's ceiling (0 is dark)
+                s.dimmer *= g * level
+                s.white *= g * level * flashes
+            else:  # the night's own calm: a lower glow, a strike stays full
+                s.dimmer = strike_scale(s.dimmer, level) * g
+                s.white = strike_scale(s.white, level) * g * flashes
         self._smoke(states)
 
     def _as_programmed(self, states: dict):
-        """The lightshow plays the frame as it is: every group and the specials; only the intensity and the
-        flashes the operator holds dim it."""
+        """The lightshow (and the ambience program) plays the frame as it is: every group and the
+        specials; only the intensity and the flashes the operator holds dim it."""
         level, flashes = self.manual.get("intensity", 1.0), self.manual.get("flashes", 1.0)
         self.special_gain = 1.0
         for eid in self.lights:
@@ -1141,6 +1228,24 @@ class ShowArc:
         every = self.push.get("every") or burst * self.clear_s / seconds
         return burst, max(every, burst + MIN_GAP_S)
 
+    def joe(self, states: dict) -> None:
+        """Uncle Joe: whatever plays (a drop's blackout, between tracks, no music at all), every uplighter stays lit
+        at least at JOE_LEVEL, steady, in the last colour it played (warm white before it played one)."""
+        if not self.uncle_joe:
+            return
+        for eid in self.uplighters:
+            s = states.get(eid)
+            if s is None:
+                continue
+            rgb = (s.r, s.g, s.b)
+            if s.lit > 0.05 and max(rgb) > 0.05:
+                self.joe_colour[eid] = rgb
+            if s.lit < JOE_LEVEL or s.strobe_hz > 0:
+                s.strobe_hz, s.gate = 0.0, 1.0
+                s.dimmer = max(s.dimmer, JOE_LEVEL)
+                if max(rgb) <= 0.05:
+                    s.r, s.g, s.b = self.joe_colour.get(eid, JOE_WARM)
+
     def haze_status(self) -> dict | None:
         if self.push is None:
             return None
@@ -1158,7 +1263,9 @@ class ShowArc:
         reset: true (end the night: stand by again), enabled: bool,
         haze: {level: 0..1, seconds, every} (push the hazers, then keep the room that hazy: a burst every `every` s)
         | "auto" (back to the show), lightshow: bool (every track played as a show piece), named: a named show's key
-        | "" (the DJ's fixed style for the set, or none), level: the operator's intensity level (LEVELS)."""
+        | "" (the DJ's fixed style for the set, or none), level: the operator's intensity level (LEVELS),
+        uncle_joe: bool (the uplighting never goes dark), prefs: {name: step} (the operator's preferences,
+        show/prefs.py)."""
         now = time.time() if now is None else now
         haze = msg.get("haze")
         if isinstance(haze, dict):
@@ -1181,8 +1288,10 @@ class ShowArc:
         if msg.get("start") and self.started is None:
             self._new_night(now)
         if msg.get("stage") in STAGE_KEYS:
-            self._enter(STAGE_KEYS.index(msg["stage"]), now)
-            self.picked = self.started is not None
+            if self.started is not None:
+                self._pick(STAGE_KEYS.index(msg["stage"]), now)
+            else:
+                self._enter(STAGE_KEYS.index(msg["stage"]), now)  # (standing by: it stays there anyway)
         if "lock" in msg and self.started is not None:  # (standing by, the stage stays anyway)
             self.locked = bool(msg["lock"])
         if msg.get("event") in EVENTS:
@@ -1200,6 +1309,15 @@ class ShowArc:
         if "named" in msg and (msg["named"] or "") in (*NAMED, ""):
             self.named = msg["named"] or ""
             print(f"  ☾ show arc: named show {NAMED[self.named].title if self.named else 'off'}", flush=True)
+        if "uncle_joe" in msg:
+            self.uncle_joe = bool(msg["uncle_joe"])
+            print(f"  ☾ show arc: Uncle Joe {'on: the uplighting stays lit' if self.uncle_joe else 'off'}", flush=True)
+        if isinstance(msg.get("prefs"), dict):
+            was = self.prefs
+            self.prefs = show_prefs.clean({**self.prefs, **msg["prefs"]})
+            if self.prefs != was:
+                changed = ", ".join(f"{k} {v}" for k, v in self.prefs.items() if was.get(k) != v)
+                print(f"  ☾ show arc: preferences: {changed}", flush=True)
         if "level" in msg:
             try:
                 level = int(msg["level"])
@@ -1224,6 +1342,8 @@ class ShowArc:
             "event": self.event,
             "events": [[k, e["title"]] for k, e in EVENTS.items()],
             "locked": self.locked,
+            "picked": self.picked,
+            "closed": [STAGE_KEYS[k] for k in sorted(self.closed(self.elapsed(now)))],
             "heat": round(self.heat(), 3),
             "trend": round(self.trend(), 3),
             "bpm": round(self.bpm_fast, 1) if self.bpm_fast else None,
@@ -1243,6 +1363,9 @@ class ShowArc:
             "named_shows": named_shows(),
             "level": self.level,
             "levels": len(LEVELS),
+            "uncle_joe": self.uncle_joe,
+            "uplighters": len(self.uplighters),
+            "prefs": show_prefs.snapshot(self.prefs),
         }
 
     # ------------------------------------------------------------ remembered between engine starts
@@ -1259,11 +1382,15 @@ class ShowArc:
             "stage_since": self.stage_since,
             "locked": self.locked,
             "picked": self.picked,
+            "floor": [self.floor, self.floor_until],
+            "warmup_done": self.warmup_done,
             "standby": None if self.started is not None else STAGE_KEYS[self.stage],
             "manual": self.manual,
             "lightshow": self.lightshow,
             "named": self.named,
             "level": self.level,
+            "uncle_joe": self.uncle_joe,
+            "prefs": self.prefs,
             "revealed": sorted(getattr(self, "revealed", ())),
             "countdowns": self.countdowns,
             "heat": [self.fast, self.slow],
@@ -1288,6 +1415,8 @@ class ShowArc:
         self.manual = {k: float(v) for k, v in (d.get("manual") or {}).items() if k in KNOBS}
         self.locked = bool(d.get("locked", False))
         self.level = d.get("level") if d.get("level") in LEVELS else DEFAULT_LEVEL  # (the operator's: it stays)
+        self.uncle_joe = bool(d.get("uncle_joe", False))  # (a safety setting: it stays, night after night)
+        self.prefs = show_prefs.clean(d.get("prefs"))  # (the operator's taste: it stays, night after night)
         recent = now - float(d.get("seen") or 0) <= NEW_NIGHT_AFTER_S
         if recent:
             self.seen = float(d["seen"])
@@ -1303,6 +1432,8 @@ class ShowArc:
         self.stage = STAGE_KEYS.index(d["stage"]) if d.get("stage") in STAGE_KEYS else 0
         self.stage_since = float(d.get("stage_since", 0.0))
         self.picked = bool(d.get("picked", False))
+        self.floor, self.floor_until = (d.get("floor") or [0, 0.0])[:2]
+        self.warmup_done = bool(d.get("warmup_done", False))
         self.fast, self.slow = (d.get("heat") or [None, None])[:2]
         self.bpm_fast, self.bpm_slow, self.bpm_base = (d.get("bpm") or [None, None, None])[:3]
 

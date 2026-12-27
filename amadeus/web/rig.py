@@ -15,7 +15,11 @@ from amadeus.web.events import event
 
 
 def get_rig(req):
-    return req.show.load()
+    from amadeus.rig import store
+
+    doc = req.show.load()
+    doc[store.LOADED] = time.time_ns()  # sent back on save: a linked light changed since then keeps that change
+    return doc
 
 
 def keep_output(rig: dict | None):
@@ -31,16 +35,18 @@ def keep_output(rig: dict | None):
 
 def save_rig(req):
     from amadeus.dmx import outputs
-    from amadeus.rig import store
+    from amadeus.rig import links, store
 
     rig = req.body()
+    for k in store.KEPT_KEYS:  # set in the group panel (/api/groups): an editor's copy may be older
+        rig.pop(k, None)
     if not req.query.get("structure") and not isinstance(rig.get("fixtures"), list):
         # a set without its fixtures is a client that never read the set: saving would crash or wipe it
         return {"saved": False, "problems": ["the set wasn't sent with its fixtures: open it again, then save"]}
     if req.query.get("setonly") and req.query.get("set"):  # the set alone (its fixtures and patch): no rig touched
         problems = fxlib.validate(rig) + outputs.validate(rig)
+        name = store.safe_name(req.query["set"])
         if not problems:
-            name = store.safe_name(req.query["set"])
             set_doc, _ = store.split(rig, name, {})
             store.sets.save(name, set_doc)
             keep_output(rig)
@@ -51,7 +57,7 @@ def save_rig(req):
         for k in store.RIG_KEYS:
             if k in rig:
                 doc[k] = rig[k]
-            else:
+            elif k not in store.KEPT_KEYS:
                 doc.pop(k, None)
         store.rigs.save(name, doc)
         return {"saved": True, "problems": []}
@@ -161,7 +167,8 @@ def list_sets(req):
 
 
 def change_sets(req):
-    """{"active": name} switches; {"name", "copy"|"grid"} creates (and switches); {"delete": name} deletes;
+    """{"active": name} switches; {"name", "copy"|"grid"} creates (and switches; "linked": a copy of the same
+    lights, rig/links.py); {"delete": name} deletes;
     {"rename": old, "to": new} renames."""
     from amadeus.rig import manage, store
 
@@ -177,7 +184,7 @@ def change_sets(req):
         event(f"{req.client} set: renamed {b['rename']} → {name}")
     elif b.get("name"):
         generated = _generated(b["grid"]) if b.get("grid") else None
-        name = manage.new_set(b["name"], copy_of=b.get("copy"), generated=generated)
+        name = manage.new_set(b["name"], copy_of=b.get("copy"), generated=generated, linked=bool(b.get("linked")))
         event(f"{req.client} set: created {name}")
         store.sets.switch(name)
         if generated:
@@ -189,8 +196,9 @@ def change_sets(req):
 
 
 def rename_fixture(req):
-    """{"set", "from", "to"}: rename a fixture of a set, and where it hangs on every rig."""
-    from amadeus.rig import store
+    """{"set", "from", "to"}: rename a fixture of a set, and where it hangs on every rig (a linked light: in
+    every set it is in)."""
+    from amadeus.rig import links, store
 
     b = req.body()
     set_name, old, new = store.safe_name(b["set"]), str(b["from"]), str(b["to"]).strip()
@@ -203,13 +211,11 @@ def rename_fixture(req):
     for f in doc.get("fixtures", []):
         if f["id"] == old:
             f["id"] = new
-    store.sets.save(set_name, doc)
-    for r in store.rigs.names():
-        rig = store.rigs.load(r)
-        places = rig.get("placements", {}).get(set_name, {})
-        if old in places:
-            places[new] = places.pop(old)
-            store.rigs.save(r, rig)
+    try:
+        store.sets.save(set_name, doc)  # a linked light is renamed in its other sets too
+    except links.LinkError as e:
+        return {"error": str(e)}, 400
+    links.rename_placements(set_name, old, new)
     event(f"{req.client} set {set_name}: fixture {old} → {new}")
     return {"ok": True}
 
@@ -333,7 +339,7 @@ def hang_check_fix(req):
 
     b = req.body()
     if b.get("fix") in hangsheet.SEEN or b.get("fix") == "pan":  # these need the head as it is placed
-        rig = load_rig_dict(b["rig"])
+        rig = load_rig_dict(b["rig"], parts=False)
         fx = next((f for f in rig["fixtures"] if f["id"] == b["fixture"]), None)
         if fx is None:
             return {"error": f"The set has no fixture called {b['fixture']}"}, 400
@@ -451,7 +457,7 @@ def _identify(rig: dict, ids: list[str]):
 # switched off, or for TEST_SECONDS at most.
 TEST_SECONDS = 60.0
 _test_lock = threading.Lock()
-_test: dict = {"rig": None, "lit": {}, "raw": {}, "aim": {}, "cells": {}, "thread": None}
+_test: dict = {"rig": None, "lit": {}, "raw": {}, "aim": {}, "cells": {}, "strike": {}, "thread": None}
 
 
 def test_light(req):
@@ -479,7 +485,12 @@ def test_light(req):
             if still:
                 _test["lit"][body["fixture"]] = time.monotonic() + TEST_SECONDS
         return {"on": still, "seconds": TEST_SECONDS}
-    rig, fixture_id, on = load_rig_dict(body["rig"]), body["fixture"], bool(body.get("on", True))
+    # a fixture waiting on the floor (not mounted on this rig) is still tried: checked, its colours named, calibrated
+    rig, fixture_id, on = (
+        load_rig_dict(body["rig"], keep_unplaced=True, parts=False),
+        body["fixture"],
+        bool(body.get("on", True)),
+    )
     st = geometry.stage(rig)
     fx = next((f for f in rig["fixtures"] if f["id"] == fixture_id), None)
     if fx is None:
@@ -557,6 +568,55 @@ def test_light(req):
     }
 
 
+def bench_lights(req):
+    """{"rig": {...}, "lights": [{"fixture": id, "look": {...}, "on": bool, "hand": [[channel, value, played], …]}, …],
+    "strike": [id, …]}: the test bench (rig/bench.py): these lights, all at once, each as it is set, every other light
+    dark; none: the bench goes dark. "strike" gives those lights' lamps their lamp on for a few seconds. They go dark
+    by themselves after "seconds" without another call (the app calls again while the page is open). Says what each
+    light gets. A light with "follows": {"fixture": id, "mirror": bool} plays what that one does. With "preview": true
+    only that, nothing is lit; with "describe": true what every fixture of the set can do on the bench."""
+    from amadeus.dmx import lamps
+    from amadeus.rig import bench
+    from amadeus.rig.loader import load_rig_dict
+
+    body = req.body()
+    rig = load_rig_dict(body["rig"], keep_unplaced=True, parts=False)
+    fixtures = {f["id"]: f for f in rig["fixtures"]}
+    if body.get("describe"):
+        return {"lights": [bench.describe(f) for f in rig["fixtures"]]}
+    lights, out = list(body.get("lights") or []), []
+    if len(lights) > bench.MAX_LIGHTS:
+        return {"error": f"The bench holds {bench.MAX_LIGHTS} lights at most"}, 400
+    orders = {light.get("fixture"): light for light in lights}
+    for light in lights:
+        fx = fixtures.get(light.get("fixture"))
+        if fx is None:
+            return {"error": f"The set has no fixture called {light.get('fixture')}"}, 400
+        if why := bench.refusal(fx):
+            return {"error": why}, 400
+        if not light.get("follows"):
+            out.append({"fixture": fx["id"], **bench.values(fx, light)})
+            continue
+        lead = orders.get(light["follows"].get("fixture"))
+        if lead is None or lead is light or lead.get("follows") or lead["fixture"] not in fixtures:
+            return {"error": f"{fx['id']} can't follow {light['follows'].get('fixture')}"}, 400
+        out.append({"fixture": fx["id"], **bench.following(fx, light, fixtures[lead["fixture"]], lead)})
+    if body.get("preview"):
+        return {"lights": out, "seconds": 0}
+    now = time.monotonic()
+    with _test_lock:
+        _test["rig"] = rig
+        _test["lit"] = {v["fixture"]: now + TEST_SECONDS for v in out}
+        _test["raw"] = {v["fixture"]: (v["values"], set()) for v in out}
+        _test["aim"], _test["cells"] = {}, {}
+        strike = {fid: now + lamps.STRIKE_S for fid in body.get("strike") or [] if fid in _test["lit"]}
+        _test["strike"] = {fid: t for fid, t in _test["strike"].items() if fid in _test["lit"]} | strike
+        if _test["lit"] and not (_test["thread"] and _test["thread"].is_alive()):
+            _test["thread"] = threading.Thread(target=_test_loop, daemon=True)
+            _test["thread"].start()
+    return {"lights": out, "seconds": TEST_SECONDS}
+
+
 SWEEP_HOLD_S, SWEEP_MOVE_S = 1.5, 2.0  # the pan test: held straight out, turned, held there, turned back
 
 
@@ -579,12 +639,22 @@ def _aim_now(aim, now: float):
     return p0 + (p1 - p0) * k, t0 + (t1 - t0) * k
 
 
+def _wiring(rig: dict) -> str:
+    """Where a layout's DMX goes and what is patched: the same, and the light test's output stays open."""
+    from amadeus.dmx import outputs
+
+    keys = ("id", "fixture", "mode", "universe", "address")
+    return json.dumps(
+        [outputs._specs(rig), rig.get("artnet"), [[f.get(k) for k in keys] for f in rig["fixtures"]]], sort_keys=True
+    )
+
+
 def _test_loop():
     from amadeus.dmx import usbshare
     from amadeus.dmx.artnet import hold, release
     from amadeus.engine.state import State
 
-    rig, sender = None, None
+    rig, sender, wiring = None, None, ""
     try:
         while True:
             with _test_lock:
@@ -593,7 +663,13 @@ def _test_loop():
                     if until < now:
                         del _test["lit"][fid]
                 lit, raw, aim, cells = set(_test["lit"]), dict(_test["raw"]), dict(_test["aim"]), dict(_test["cells"])
-                if _test["rig"] is not rig:
+                strike = {fid for fid, until in _test["strike"].items() if until > now}
+                # every call brings the layout again: only another patch or output opens it anew. Opening it for each
+                # value tried blacked the lights out at every step of a slider, and heads jumped home and back
+                if _test["rig"] is not rig and (new := _wiring(_test["rig"])) == wiring:
+                    rig = _test["rig"]
+                elif _test["rig"] is not rig:
+                    wiring = new
                     if sender:
                         sender.blackout(sorted({f["universe"] for f in rig["fixtures"]}))
                         sender.close()
@@ -612,6 +688,11 @@ def _test_loop():
                     fxlib.test_light(buf, f, aim=_aim_now(aim.get(f["id"]), now), colors=cells.get(f["id"]))
                 else:  # dark, and heads where a blackout leaves them (DMX 0): they don't move on every test
                     fxlib.patch(buf, f, {e["id"]: State(pan=0.0, tilt=0.0) for e in fxlib.expand(f)})
+            if strike:
+                struck = {"fixtures": [f for f in rig["fixtures"] if f["id"] in strike]}
+                for u, vals in lamps.strike_values(struck).items():
+                    for i, v in vals.items():
+                        unis[u][i] = v
             sender.send(unis)
             time.sleep(0.025)
     finally:
@@ -637,10 +718,153 @@ def set_limiter(req):
     return {"level": level}
 
 
+def get_groups(req=None):
+    """The rig's groups of lights and what is set for each (rig/group_settings.py): {"rig", "groups": [{name, heads,
+    cls, ids, lead, max}]}."""
+    from amadeus.rig import group_settings
+    from amadeus.rig.loader import load_rig_dict
+
+    try:
+        rig = load_rig_dict(req.show.load())
+    except (OSError, ValueError, KeyError, SystemExit) as e:
+        return {"rig": getattr(req.show, "rig", ""), "groups": [], "problem": str(e)}
+    return {"rig": getattr(req.show, "rig", ""), "groups": group_settings.light_groups(rig)}
+
+
+def layout_groups(req):
+    """{"rig": <combined dict>}: the groups of lights on a layout as the rig editor has it, saved or not (the editor's
+    group table): {"groups": [{name, heads, cls, ids, auto, how, lead, max}]}."""
+    from amadeus.rig import group_settings
+    from amadeus.rig.loader import load_rig_dict
+
+    try:
+        rig = load_rig_dict(req.body()["rig"])
+    except (OSError, ValueError, KeyError, TypeError, SystemExit) as e:
+        return {"groups": [], "problem": str(e)}
+    return {"groups": group_settings.light_groups(rig)}
+
+
+def set_groups(req):
+    """{"name", "lead"?: bool, "max"?: 0.05..1}: one group's settings, saved in the rig; a running show follows."""
+    from amadeus.rig import group_settings, store
+
+    body = req.body()
+    name = str(body.get("name") or "").strip()
+    if not name:
+        return {"saved": False, "problems": ["which group?"]}
+    if getattr(req.show, "file", None):
+        return {"saved": False, "problems": ["an old combined rig file: open it as a set and a rig first"]}
+    rig_name = req.show.rig or store.rigs.active()
+    doc = store.rigs.load(rig_name)
+    groups = group_settings.change(doc, name, body.get("lead"), body.get("max"))
+    store.rigs.save(rig_name, doc)  # (a running show follows the file: show/live.py)
+    s = groups.get(name, {})
+    event(f"{req.client} group {name}: " + ", ".join(
+        [*(["main character"] if s.get("lead") else []), f"max {round(s.get('max', 1.0) * 100)}%"]))  # fmt: skip
+    return {"saved": True, "groups": groups}
+
+
+def get_main(req=None):
+    """What the show can be built around on this rig, and what it is: {"rig", "current": "model:<key>" |
+    "group:<name>" | "", "choices": [{id, label, kind, ids}]} (rig/group_settings.py)."""
+    from amadeus.rig import group_settings
+    from amadeus.rig.loader import load_rig_dict
+
+    try:
+        rig = load_rig_dict(req.show.load())
+    except (OSError, ValueError, KeyError, SystemExit) as e:
+        return {"rig": getattr(req.show, "rig", ""), "current": "", "choices": [], "problem": str(e)}
+    return {"rig": getattr(req.show, "rig", ""), "current": group_settings.current_choice(rig),
+            "choices": group_settings.choices(rig)}  # fmt: skip
+
+
+def set_main(req):
+    """{"choice": "model:<key>" | "group:<name>" | ""}: the rig's one main character, saved in the rig; a running
+    show plays it from the next track."""
+    from amadeus.rig import group_settings, store
+
+    if getattr(req.show, "file", None):
+        return {"saved": False, "problems": ["an old combined rig file: open it as a set and a rig first"]}
+    rig_name = req.show.rig or store.rigs.active()
+    doc = store.rigs.load(rig_name)
+    main = group_settings.set_main(doc, str(req.body().get("choice") or ""))
+    store.rigs.save(rig_name, doc)
+    event(f"{req.client} main character on {rig_name}: " + (", ".join(f"{k} {v}" for k, v in main.items()) if main
+                                                            else "nobody"))  # fmt: skip
+    return {"saved": True, "current": group_settings.current_choice(doc)}
+
+
 def page_log(req):
     """Events from the phone page, into the same log."""
     event(f"{req.client} page: {str(req.body().get('event', ''))[:300]}")
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- linked fixtures (rig/links.py)
+
+
+def get_links(req):
+    """?set=…: {"fixtures": {id: [{"set", "id"}]}, "warnings": overlaps its linked lights have elsewhere}."""
+    from amadeus.rig import links, store
+
+    name = store.safe_name(req.query.get("set") or store.sets.active())
+    return {"set": name, "fixtures": links.linked_with(name), "warnings": links.overlaps_elsewhere(name)}
+
+
+def change_links(req):
+    """{"set", "unlink": id} · {"set", "from", "ids", "linked"}: bring fixtures of another set in ·
+    {"join": id or [ids], "sets": [...], "truth": set}: link lights copied by hand."""
+    from amadeus.rig import links, store
+
+    b = req.body()
+    try:
+        if b.get("unlink"):
+            name = store.safe_name(b["set"])
+            done = links.unlink(name, str(b["unlink"]))
+            event(f"{req.client} set {name}: {b['unlink']} unlinked")
+            return {"ok": done}
+        if b.get("from"):
+            name = store.safe_name(b["set"])
+            out = links.copy_in(name, store.safe_name(b["from"]), [str(i) for i in b.get("ids", [])],
+                                bool(b.get("linked", True)))  # fmt: skip
+            event(f"{req.client} set {name}: {', '.join(out['added']) or 'nothing'} from {b['from']}")
+            return out
+        if b.get("join"):
+            ids = [str(i) for i in b["join"]] if isinstance(b["join"], list) else str(b["join"])
+            out = links.join(ids, [store.safe_name(s) for s in b.get("sets", [])], store.safe_name(b["truth"]))
+            event(f"{req.client} linked {len(out['links'])} lights in {', '.join(out['sets'])}")
+            return out
+    except links.LinkError as e:
+        return {"error": str(e)}, 400
+    return {"error": "nothing to do"}, 400
+
+
+def get_duplicates(req=None):
+    """Fixtures with the same name and model in several sets, not linked: probably one light copied by hand."""
+    from amadeus.rig import links
+
+    return {"duplicates": links.duplicates()}
+
+
+def combine_sets(req):
+    """{"base", "others", "same"?, "preview": true}: what combining would make · {"name", "base", "others",
+    "same"?, "moves"?}: make it (a new set of the same lights, linked; hung on every rig they hang on)."""
+    from amadeus.rig import links, store
+
+    b = req.body()
+    if req.fixed:
+        return {"error": f"this server was started for {req.fixed.label}"}, 409
+    base = store.safe_name(b["base"])
+    others = [store.safe_name(o) for o in b.get("others", [])]
+    same = b.get("same")
+    try:
+        if b.get("preview"):
+            return links.combine_plan(base, others, same)
+        out = links.combine(b["name"], base, others, same, b.get("moves") or {})
+    except links.LinkError as e:
+        return {"error": str(e)}, 400
+    event(f"{req.client} set: {out['name']} combined from {base} + {', '.join(others)}")
+    return out
 
 
 GET = {
@@ -652,7 +876,11 @@ GET = {
     "/api/sets": list_sets,
     "/api/rigs": list_sets,
     "/api/limiter": get_limiter,
+    "/api/groups": get_groups,
+    "/api/main-character": get_main,
     "/api/hangsheet": hang_sheet,
+    "/api/links": get_links,
+    "/api/links/duplicates": get_duplicates,
 }
 POST = {
     "/api/rig": save_rig,
@@ -667,8 +895,14 @@ POST = {
     "/api/discover": discover,
     "/api/identify": identify,
     "/api/test-light": test_light,
+    "/api/bench": bench_lights,
     "/api/log": page_log,
     "/api/devices": save_devices,
     "/api/fixture/rename": rename_fixture,
     "/api/limiter": set_limiter,
+    "/api/groups": set_groups,
+    "/api/main-character": set_main,
+    "/api/groups/layout": layout_groups,
+    "/api/links": change_links,
+    "/api/sets/combine": combine_sets,
 }

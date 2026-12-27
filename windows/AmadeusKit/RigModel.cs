@@ -62,6 +62,11 @@ public sealed record Truss
     public static readonly (double W, double D)[] CarreSizes = [(3, 3), (4, 3), (4, 4), (6, 4)];
     public const double CarreHeightM = 3.0;
     public const double CornerClearM = 0.25;
+    /// Flight cases as they are sold, length × depth × the lid's height (any other size works too), how many fixtures
+    /// one carries on its lid, and how far above the lid a fixture's centre is (as on the floor).
+    public static readonly (double L, double D, double H)[] CaseSizes = [(1.0, 0.6, 0.7), (1.2, 0.6, 0.9), (0.6, 0.6, 1.0)];
+    public const int CaseMax = 2;
+    public const double CaseTop = 0.3;
     /// Scaffold walls to start from, width × height (any other size works too).
     public static readonly (double W, double H)[] ScaffoldSizes = [(8, 5), (12, 7), (16, 9), (20, 11)];
 
@@ -164,17 +169,36 @@ public sealed record Truss
     public static Truss Scaffold(string id, double width, double height, double xM, double yM) =>
         new(id, width, xM, yM, height) { Type = "scaffold", DepthM = 1, BayM = 2.5, LiftM = 1 };
 
+    /// A flight case on the floor, `length` × `depth`, its lid `height` above the floor.
+    public static Truss FlightCase(string id, double length, double depth, double height, double xM, double yM) =>
+        new(id, length, xM, yM, height) { Type = "case", DepthM = depth };
+
     /// A truss this far in front of the stage edge hangs over the crowd (amadeus/rig/trusses.py OVER_CROWD_M).
     public const double OverCrowdM = 1.0;
 
     /// Where the heads on it play, automatic resolved: "audience", "down", or nil (wherever the director aims).
-    public string? LightAim => Aim is "audience" or "down" ? Aim : IsScaffold ? "audience" : !Vertical && YM >= OverCrowdM ? "down" : null;
+    public string? LightAim => Aim is "audience" or "down" ? Aim : IsScaffold ? "audience"
+        : IsCase ? null  // on the floor: plays like the floor heads
+        : !Vertical && YM >= OverCrowdM ? "down" : null;
 
     public bool IsRing => Shape == "circle" && !Vertical;
     /// A light stand: a tube on tripods (a bridge or a T-bar), not a box truss.
     public bool IsStand => Type is "bridge" or "tbar" && !Vertical && !IsLoop;
     /// A scaffold wall: tube, bays across and lifts up, standing on the floor.
     public bool IsScaffold => Type == "scaffold" && !Vertical && !IsLoop;
+    /// A flight case on the floor: a riser for one or two fixtures standing on its lid.
+    public bool IsCase => Type == "case" && !Vertical && !IsLoop;
+    public double CaseDepth => DepthM ?? 0.6;
+    /// Where on a case's lid a fixture dropped at `u` stands (amadeus/rig/trusses.py case_spot): in the middle when
+    /// alone, a quarter of the case from an end when it shares it (`others`: where the ones on it stand).
+    public double CaseSpot(double u, IReadOnlyList<double>? others = null)
+    {
+        var q = LengthM / 4;
+        if (others is null || others.Count == 0) return Math.Abs(u) < q / 2 ? 0 : (u < 0 ? -q : q);
+        var o = others[0];
+        if (Math.Abs(o) > 1e-3) return o > 0 ? -q : q;
+        return u < 0 ? -q : q;
+    }
     /// A bar fixtures clamp close to: a light stand's tube, or a ledger of a scaffold.
     /// A light stand whose bar is a triangle of deco truss.
     public bool IsDeco => IsStand && Bar == "deco";
@@ -392,6 +416,38 @@ public sealed class FixtureDefinition
     public string? Warning { get; init; }
     /// Made here from a common layout and not yet checked channel by channel on the fixture.
     public bool NeedsCheck { get; init; }
+    /// The lights a fixture is made of, per mode (a GigBAR: pars, derbies, a laser, a strobe, moving heads), as the
+    /// converters read them from the channel names (amadeus/library/parts.py). Empty: it is one light.
+    public IReadOnlyDictionary<string, IReadOnlyList<Part>> Parts { get; init; } = new Dictionary<string, IReadOnlyList<Part>>();
+
+    /// One light of a fixture made of several: its name, kind (par | effect | strobe | laser | moving_head) and place
+    /// along the bar from the middle (-0.5…0.5).
+    public sealed record Part(string Name, string Kind, double At)
+    {
+        public static Part From(JsonElement c) =>
+            new(J.Ref(c, "name", J.String) ?? "part", J.Ref(c, "kind", J.String) ?? "par", J.Val(c, "at", J.Double) ?? 0);
+
+        /// Its id after the set fixture's: "gig/par-1" (parts.py slug).
+        public string Slug
+        {
+            get
+            {
+                var s = System.Text.RegularExpressions.Regex.Replace(Name.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+                return s.Length == 0 ? "part" : s;
+            }
+        }
+
+        public FixtureKind ElementKind => Kind switch
+        {
+            "moving_head" => FixtureKind.Head,
+            "laser" => FixtureKind.Laser,
+            "strobe" => FixtureKind.Strobe,
+            _ => FixtureKind.Par,
+        };
+
+        /// How it is drawn: an effect light (a derby) as a box with a dome, the rest as their kind.
+        public string Look => Kind == "effect" ? "effect" : Kind;
+    }
 
     public static FixtureDefinition From(JsonElement c)
     {
@@ -410,6 +466,8 @@ public sealed class FixtureDefinition
             Modes = modes,
             Warning = warning,
             NeedsCheck = J.Try(() => J.Val(c, "made", m => !(J.Val(m, "checked", J.Bool) ?? false))) ?? false,
+            Parts = J.Try(() => J.Ref(c, "parts", J.DictOf(J.ArrayOf(Part.From))))?
+                .ToDictionary(p => p.Key, p => (IReadOnlyList<Part>)p.Value) ?? new Dictionary<string, IReadOnlyList<Part>>(),
             Inert = reason.Length > 0 ? reason
                 : kind == "smoke" && !modes.Values.SelectMany(m => m).Any(ch => ch.GetValueOrDefault("attr")?.String == "fog")
                     ? L("a smoke machine whose output channel isn’t known: the show never fires it")
@@ -462,6 +520,30 @@ public sealed class FixtureDefinition
         && (Modes.Values.Any(m => m.Any(c => c.GetValueOrDefault("attr")?.String?.Contains("laser", StringComparison.Ordinal) == true))
             || System.Text.RegularExpressions.Regex.IsMatch(Model, @"magic|derby|moon ?flower|kaleido|mushroom|butterfly|\d[ -]?in[ -]?1|effect|laser",
                                                             System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+
+    /// An LED tube (a Freedom Stick, an Astera Titan): a stick that glows all round. Standing, it stands upright with
+    /// its cells stacked from the bottom; hung, it lies along its truss (amadeus/library/fixtures.py tube).
+    public bool IsTube
+    {
+        get
+        {
+            if (Kind is not ("par" or "par_bar") || IsEffectLight) return false;
+            if (System.Text.RegularExpressions.Regex.IsMatch(Model, @"\btubes?\b|\bstick\b|titan|helios|hyperion|pavotube",
+                                                             System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                return true;
+            if (Kind != "par_bar" || Physical?.SizeMM is not { Length: 3 } s || !s.All(v => v > 0)) return false;
+            var o = s.OrderBy(v => v).ToArray();
+            return o[2] >= 12 * o[1];   // (fixtures.py TUBE_SLENDER)
+        }
+    }
+
+    /// What it is drawn and shown as (FixtureIcon, the stage's models): its kind, or "tube" / "effect".
+    public string Look => IsTube ? "tube" : IsEffectLight ? "effect" : Kind;
+    /// Its icon: "multi" for a fixture made of several lights (a GigBAR), else its look.
+    public string IconLook => Parts.Values.Any(p => p.Count > 0) ? "multi" : Look;
+
+    /// A bar's length in metres: along its width, a tube's longest side (fixtures.py bar_length_m).
+    public double BarLength => IsTube && Physical?.SizeMM is { Length: 3 } s && s.Max() > 0 ? s.Max() / 1000 : Size.X;
 
     static readonly HashSet<string> Light = ["dimmer", "red", "green", "blue", "white", "uv", "cyan", "magenta", "yellow"];
 
@@ -557,7 +639,7 @@ public sealed class RigDocument
     /// (amadeus/rig/store.py: RIG_KEYS, PLACEMENT_KEYS).
     public static readonly string[] RigKeys = ["stage", "trusses", "zones", "screen"];
     public static readonly string[] PlacementKeys = ["x", "y_m", "z_m", "mount", "rot_deg", "aim", "truss", "truss_pos_m", "truss_lift", "truss_side",
-                                                     "mount_roll_deg", "reverse", "width", "group", "bar_aim"];
+                                                     "mount_roll_deg", "reverse", "width", "group", "bar_aim", "dj_spot"];
     public const string UnplacedKey = "_unplaced";
 
     /// Swift's `(v * k).rounded() / k` (halves away from zero).
@@ -710,6 +792,15 @@ public sealed class RigDocument
         foreach (var id in BarRow(ids)) UpdateRaw(id, o => Put(o, "bar_aim", a.Length == 0 ? null : JSONValue.Of(a)));
     }
 
+    /// A light that lights the DJ (amadeus/engine/djspot.py): in no look, aimed at the DJ, its level worked out.
+    public bool DjSpot(string id) => RawFixture(id).GetValueOrDefault("dj_spot")?.Bool == true;
+
+    /// These light the DJ, or play in the show again.
+    public void SetDjSpot(IEnumerable<string> ids, bool on)
+    {
+        foreach (var id in ids) UpdateRaw(id, o => Put(o, "dj_spot", on ? JSONValue.True : null));
+    }
+
     public IReadOnlyDictionary<string, JSONValue> RawFixture(string id) =>
         (Raw.GetValueOrDefault("fixtures")?.Array ?? []).Select(v => v.Object).OfType<IReadOnlyDictionary<string, JSONValue>>()
         .FirstOrDefault(o => o.GetValueOrDefault("id")?.String == id) ?? new Dictionary<string, JSONValue>();
@@ -806,18 +897,47 @@ public static class RigElements
             var def = definitions(f.Key);
             var kind = def?.ElementKind ?? FixtureKind.Par;
             var n = def?.Cells(f.Mode) ?? 1;
-            var length = def?.Size.X ?? 1;
+            var length = def?.BarLength ?? 1;
             var basePos = f.Position(doc.Width);
             var r = f.RotDeg * Math.PI / 180;
+            // a standing tube stands upright on its base: its cells stacked from the bottom (geometry.position)
+            var upright = f.Mount != "hang" && def?.IsTube == true;
+            if (def is not null && def.Parts.TryGetValue(f.Mode, out var parts) && parts.Count > 0)
+            {
+                foreach (var part in parts)  // a GigBAR: one element per light on it
+                {
+                    var off = part.At * length;
+                    var pk = part.ElementKind;
+                    var beam = part.Kind == "effect" ? Math.Max(def.Physical?.BeamDeg ?? 25, 40) : def.Physical?.BeamDeg ?? 25;
+                    var info = new FixtureInfo($"{f.Id}/{part.Slug}", pk, $"{def.Name} {part.Name}",
+                        basePos + new Vec3(off * Math.Cos(r), off * Math.Sin(r), 0), f.Mount, beam)
+                    {
+                        Body = part.Look,
+                        Rot = f.RotDeg,
+                        Truss = f.Truss,
+                        PartOf = f.Id,
+                    };
+                    info.Fixture = info.Id;
+                    if (pk == FixtureKind.Head) info.Up = f.Up;
+                    if (pk is FixtureKind.Par or FixtureKind.Strobe)
+                    {
+                        // hung: down over the floor; standing: the bar's face to the dance floor (geometry.static_aim)
+                        var aim = f.Aim ?? (pk == FixtureKind.Par && f.Mount == "hang" ? new Vec2(0, -40) : new Vec2(0, -20));
+                        info.Dir = Direction(aim.X - f.RotDeg, aim.Y);
+                    }
+                    out_.Add(info);
+                }
+                continue;
+            }
             for (var k = 0; k < n; k++)
             {
                 var off = n == 1 ? 0 : -length / 2 + length * (k + 0.5) / n;
-                var pos = basePos + new Vec3(off * Math.Cos(r), off * Math.Sin(r), 0);
+                var pos = upright ? basePos + new Vec3(0, 0, length / 2 + off) : basePos + new Vec3(off * Math.Cos(r), off * Math.Sin(r), 0);
                 var info = new FixtureInfo(n == 1 ? f.Id : $"{f.Id}.{k + 1}", kind, def?.Name ?? f.Key, pos, f.Mount,
                     def?.Physical?.BeamDeg ?? 25, def?.Physical?.BeamDegMax)
                 {
                     Fixture = f.Id,
-                    Body = def is null ? null : def.IsEffectLight ? "effect" : def.Kind,
+                    Body = def?.Look,
                     Rot = f.RotDeg,
                     Truss = f.Truss,
                 };
@@ -828,7 +948,7 @@ public static class RigElements
                 }
                 if (kind == FixtureKind.Head) info.Up = f.Up;
                 info.Size = def is null ? null : def.Size.ToArray();
-                if (n > 1) { info.Cells = n; info.Length = length; }
+                if (n > 1 || upright) { info.Cells = n; info.Length = length; }
                 if (kind is FixtureKind.Par or FixtureKind.Blinder or FixtureKind.Strobe or FixtureKind.Smoke)
                 {
                     // a hung par shines down over the floor in front (geometry.static_aim): an uplighter's aim is up

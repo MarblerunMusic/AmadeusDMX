@@ -92,7 +92,7 @@ public sealed class MeshBuilder
 /// The rig's fixtures as models.
 public sealed class FixtureModels
 {
-    public enum Shape { BeamHead, SpotHead, WashHead, BeeHead, MovingBar, CurveBar, ParBar, Par, Effect, Strobe, Blinder, Laser, Smoke }
+    public enum Shape { BeamHead, SpotHead, WashHead, BeeHead, MovingBar, CurveBar, ParBar, Tube, Par, Effect, Strobe, Blinder, Laser, Smoke, GigBar }
 
     // a party effect light (magic ball, derby, moonflower): a box on a U bracket, the dome lens in the middle of its
     // front, LED windows either side and the laser holes under the dome; one shape for the thousands of models
@@ -112,6 +112,7 @@ public sealed class FixtureModels
         public bool Selected { get; init; }
         public bool Hovered { get; init; }
         public bool OnStand { get; init; }              // standing in the air, not on a truss: it has its own tripod stand
+        public float Shrink { get; init; } = 1;         // a light on a GigBAR: drawn this much smaller round its mounting point (heads: Scale)
     }
 
     public static readonly Vector3 BodyColor = new(0.075f, 0.078f, 0.088f);
@@ -120,6 +121,8 @@ public sealed class FixtureModels
     public static readonly Vector3 Pick = new(0.25f, 0.55f, 1.0f);
     public static readonly Vector3 Lit = new(0.35f, 0.45f, 0.6f);  // under the pointer
     public static readonly Vector3 StandColor = new(0.13f, 0.135f, 0.15f);
+    public static readonly Vector3 TubeGlass = new(0.32f, 0.33f, 0.35f);   // an LED tube's frosted cover, dark
+    public const float TubeR = 0.025f;                                     // an LED tube's radius
 
     readonly List<Unit> _units = [];
     public IReadOnlyList<Unit> Units => _units;
@@ -133,11 +136,24 @@ public sealed class FixtureModels
         _positions = fixtures.Select(f => f.Pos.ToFloat()).ToArray();
         var groups = new Dictionary<string, List<int>>();
         var order = new List<string>();
+        // the lights of a fixture made of several (a GigBAR): one small model each on one rail (GigBar), picked and
+        // lit as the bar
+        var bars = new Dictionary<string, List<int>>();
         for (var i = 0; i < fixtures.Count; i++)
         {
             var k = fixtures[i].Fixture ?? fixtures[i].Id;
             if (!groups.TryGetValue(k, out var g)) { order.Add(k); groups[k] = g = []; }
             g.Add(i);
+            if (fixtures[i].PartOf is { } bar) { if (!bars.TryGetValue(bar, out var b)) bars[bar] = b = []; b.Add(i); }
+        }
+        // how much room each light of a bar has: the closest two along it (a GigBAR's lights sit ~11 cm apart)
+        var room = new Dictionary<string, float>();
+        foreach (var (bar, ids) in bars)
+        {
+            var gap = 0.4f;
+            for (var a = 0; a < ids.Count; a++)
+                for (var b = a + 1; b < ids.Count; b++) gap = MathF.Min(gap, MathF.Max(0.06f, (_positions[ids[a]] - _positions[ids[b]]).Length()));
+            room[bar] = gap * 0.95f;
         }
         foreach (var k in order)
         {
@@ -159,6 +175,7 @@ public sealed class FixtureModels
                 "moving_bar" => Shape.MovingBar,
                 "curve_bar" => Shape.CurveBar,
                 "par_bar" => Shape.ParBar,
+                "tube" => Shape.Tube,
                 "strobe" => Shape.Strobe,
                 "blinder" => Shape.Blinder,
                 "laser" => Shape.Laser,
@@ -168,15 +185,56 @@ public sealed class FixtureModels
                 _ => f.Kind == FixtureKind.Head ? Shape.SpotHead : idx.Length > 1 ? Shape.ParBar : Shape.Par,
             };
             if (shape == Shape.Laser) up = Vector3.Normalize(new Vector3(0, 1, 0.15f));
+            if (shape == Shape.Tube && idx.Length == 1 && !hang) across = new(0, 0, 1);   // a one-cell tube stands upright too
             var scale = IsHead(shape) ? HeadScale(f) : 1;
+            var shrink = 1f;
+            if (f.PartOf is { } partOf && room.TryGetValue(partOf, out var w))   // a light on a bar: as wide as its room along it
+            {
+                if (IsHead(shape)) scale = MathF.Min(1, w / 0.44f); else shrink = MathF.Min(1, w / EffectSize.X);
+            }
             var length = (float)(f.Length ?? (double)(size?.X ?? 1));
-            var stand = f.Mount == "stand" && f.Truss is null && p.Z > 0.6f;
+            // (an upright tube stands on its own base)
+            var stand = f.Mount == "stand" && f.Truss is null && p.Z > 0.6f && !(shape == Shape.Tube && MathF.Abs(across.Z) > 0.9f)
+                && f.PartOf is null;
+            var sel = f.PartOf ?? k;
             _units.Add(new Unit
             {
                 Id = k, Shape = shape, Idx = idx, P = p, Up = up, Across = across, Length = length, Scale = scale, Size = size,
-                Selected = selected.Contains($"fixture:{k}"), Hovered = selected.Contains($"hover:fixture:{k}"), OnStand = stand,
+                Selected = selected.Contains($"fixture:{sel}"), Hovered = selected.Contains($"hover:fixture:{sel}"), OnStand = stand,
+                Shrink = shrink,
             });
         }
+        foreach (var bar in bars.Keys.Order(StringComparer.Ordinal))
+            _units.Add(GigBarUnit(bar, bars[bar], fixtures, selected, room[bar]));
+    }
+
+    /// The bar a GigBAR's lights sit on: a black rail under them (over them, hung), a little longer than they reach,
+    /// on its own T-bar stand when it stands in the air. No elements of its own: its lights are their own models.
+    /// Its Scale: the rail's drop under the lights' mounting point, past the lowest of them (by their `room`).
+    Unit GigBarUnit(string bar, List<int> idx, IReadOnlyList<FixtureInfo> fixtures, IReadOnlySet<string> selected, float room)
+    {
+        var f = fixtures[idx[0]];
+        var pts = idx.Select(i => _positions[i]).ToArray();
+        var p = pts.Aggregate(Vector3.Zero, (a, b) => a + b) / pts.Length;
+        var r = (float)f.Rot * MathF.PI / 180;
+        var across = new Vector3(MathF.Cos(r), MathF.Sin(r), 0);
+        var far = pts.MaxBy(q => (q - p).Length());
+        if ((far - p).Length() > 0.05f) across = Vector3.Normalize(new Vector3(far.X - p.X, far.Y - p.Y, 0));
+        var reach = pts.Max(q => MathF.Abs(Vector3.Dot(q - p, across)));
+        return new Unit
+        {
+            Id = $"bar:{bar}", Shape = Shape.GigBar, Idx = [], P = p, Up = new(0, 0, f.Mount == "hang" ? -1 : 1), Across = across,
+            Length = 2 * reach + room * 1.4f, Scale = MathF.Min(1, room / EffectSize.X) * 0.28f + 0.035f,
+            Selected = selected.Contains($"fixture:{bar}"), Hovered = selected.Contains($"hover:fixture:{bar}"),
+            OnStand = f.Mount == "stand" && f.Truss is null && p.Z > 0.6f,
+        };
+    }
+
+    /// A light on a GigBAR drawn smaller: what it added to the mesh pulled in round its mounting point.
+    static void ShrinkFrom(MeshBuilder m, int start, Unit u)
+    {
+        if (u.Shrink >= 1) return;
+        for (var k = start; k < m.V.Count; k++) { var v = m.V[k]; v.Pos = u.P + (v.Pos - u.P) * u.Shrink; m.V[k] = v; }
     }
 
     public static bool IsHead(Shape s) => s is Shape.BeamHead or Shape.SpotHead or Shape.WashHead or Shape.BeeHead;
@@ -257,12 +315,15 @@ public sealed class FixtureModels
         {
             var col = u.Selected ? Pick : u.Hovered ? Lit : BodyColor;
             var em = u.Selected ? 0.7f : u.Hovered ? 0.3f : 0;
+            var start = m.V.Count;
             if (u.OnStand)  // its own stand, under the fixture's lowest point
             {
                 var bottom = u.Shape switch
                 {
                     Shape.BeamHead or Shape.SpotHead or Shape.WashHead or Shape.BeeHead => u.P.Z - (HeadGeometryOf(u).ArmLen + 0.12f * u.Scale),
                     Shape.MovingBar or Shape.CurveBar => u.P.Z - 0.25f,
+                    Shape.Tube => u.P.Z - 0.05f,
+                    Shape.GigBar => u.P.Z - u.Scale - 0.03f,
                     _ => u.P.Z - 0.2f,
                 };
                 Tripod(m, u.P, bottom, u.Selected ? Pick : u.Hovered ? Lit : StandColor, em);
@@ -317,6 +378,20 @@ public sealed class FixtureModels
                     m.Box(u.P - u.Up * (s.Z + 0.03f), b, new(s.X + 0.036f, 0.05f, 0.012f), col * 1.2f, emissive: em);
                     break;
                 }
+                case Shape.Tube:
+                {
+                    // its end caps; standing upright, the round foot it stands on (its cells glow in between, dynamic)
+                    foreach (var e in new[] { -1f, 1f })
+                        m.Cylinder(u.P + u.Across * ((u.Length / 2 + 0.015f) * e), u.Across, radius: TubeR * 1.15f, length: 0.03f,
+                                   col * 1.3f, emissive: em, segments: 10);
+                    if (MathF.Abs(u.Across.Z) > 0.9f)
+                    {
+                        var foot = u.P - new Vector3(0, 0, u.Length / 2 + 0.03f);
+                        m.Cylinder(new(foot.X, foot.Y, MathF.Max(0.008f, foot.Z - 0.004f)), new(0, 0, 1), radius: 0.09f, length: 0.016f, col,
+                                   emissive: em, segments: 16);
+                    }
+                    break;
+                }
                 case Shape.Par:
                 {
                     m.Cylinder(u.P - u.Up * 0.1f, u.Up, radius: 0.1f, length: 0.2f, col, emissive: em);
@@ -360,7 +435,20 @@ public sealed class FixtureModels
                     m.Box(u.P - u.Up * 0.12f + b.Y * 0.061f, b, new(0.2f, 0.002f, 0.08f), new(0.6f, 0.6f, 0.65f), emissive: 0.05f);  // the label
                     break;
                 }
+                case Shape.GigBar:
+                {
+                    // the rail and its end caps under the lights
+                    var b = Basis.Along(u.Up, u.Across);
+                    var rail = u.P - u.Up * u.Scale;
+                    m.Box(rail, b, new(u.Length, 0.06f, 0.05f), col, emissive: em);
+                    foreach (var e in new[] { -1f, 1f })
+                        m.Box(rail + u.Across * (u.Length / 2) * e, b, new(0.02f, 0.07f, 0.06f), col * 1.3f, emissive: em);
+                    if (u.OnStand)   // the T-bar's sleeve where the stand's post meets the rail
+                        m.Box(rail - u.Up * 0.045f, b, new(0.12f, 0.07f, 0.04f), col * 1.2f, emissive: em);
+                    break;
+                }
             }
+            ShrinkFrom(m, start, u);
         }
     }
 
@@ -414,6 +502,7 @@ public sealed class FixtureModels
             var col = u.Selected ? Pick : u.Hovered ? Lit : YokeColor;
             var em = u.Selected ? 0.7f : u.Hovered ? 0.3f : 0;
             var hl = u.Idx.Any(i => highlight.Contains(fixtures[i].Id));
+            var start = m.V.Count;
             switch (u.Shape)
             {
                 case Shape.BeamHead or Shape.SpotHead or Shape.WashHead or Shape.BeeHead:
@@ -535,6 +624,19 @@ public sealed class FixtureModels
                     }
                     break;
                 }
+                case Shape.Tube:
+                {
+                    // a frosted stick: each cell a stretch of it, glowing all round in its colour (milky white when dark)
+                    var pitch = u.Length / Math.Max(1, u.Idx.Length);
+                    foreach (var i in u.Idx)
+                    {
+                        var (dim, lc) = Light(i, frame, hl);
+                        var c = u.P + u.Across * Vector3.Dot(_positions[i] - u.P, u.Across);
+                        m.Cylinder(c, u.Across, radius: TubeR, length: pitch * 0.98f, dim > 0.01f ? lc : TubeGlass,
+                                   emissive: dim > 0.01f ? 1.6f * dim + 0.05f : 0, segments: 10, caps: false);
+                    }
+                    break;
+                }
                 case Shape.Par:
                 {
                     var (dim, lc) = Light(u.Idx[0], frame, hl);
@@ -599,7 +701,9 @@ public sealed class FixtureModels
                            firing ? new(1, 0.6f, 0.2f) : new(0.3f, 0.8f, 0.45f), emissive: firing ? 3 : 0.8f);
                     break;
                 }
+                case Shape.GigBar: break;   // its lights are their own models
             }
+            ShrinkFrom(m, start, u);
         }
     }
 }

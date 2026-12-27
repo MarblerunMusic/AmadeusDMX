@@ -9,6 +9,8 @@ is used by the simulated node to show what a real fixture would do.
 
 from __future__ import annotations
 
+import copy
+import gzip
 import json
 import math
 import re
@@ -60,6 +62,29 @@ def effect_light(defn: dict) -> bool:
     if any("laser" in c.get("attr", "") for m in defn.get("modes", {}).values() for c in m):
         return True
     return bool(EFFECT_WORDS.search(f"{defn.get('model', '')} {defn.get('name', '')}"))
+
+
+# an LED tube (Astera Titan/Helios/Hyperion, Chauvet Freedom Stick, a pixel tube): a slim stick of light that glows all
+# round, no beam. Standing (on its base on the floor or a stand) it stands upright, its cells stacked from the bottom
+# (head 1) to the top; hung from a truss it lies along it like a batten. The same test in mac RigModel.swift and
+# windows RigModel.cs (FixtureDefinition isTube): the apps draw it as a glowing stick.
+TUBE_WORDS = re.compile(r"\btubes?\b|\bstick\b|titan|helios|hyperion|pavotube", re.I)
+TUBE_SLENDER = 12  # or a pixel fixture at least this many times longer than it is thick
+
+
+def tube(defn: dict) -> bool:
+    """Is this an LED tube: a par or pixel bar its name calls a tube or stick, or a pixel bar that slender?"""
+    if defn.get("kind") not in ("par", "par_bar") or effect_light(defn):
+        return False
+    if TUBE_WORDS.search(f"{defn.get('model', '')} {defn.get('name', '')}"):
+        return True
+    size = sorted(float(v) for v in defn.get("physical", {}).get("size_mm") or [] if v)
+    return defn.get("kind") == "par_bar" and len(size) == 3 and size[2] >= TUBE_SLENDER * size[1]
+
+
+def upright(fx: dict, defn: dict) -> bool:
+    """Does this fixture stand upright: a tube that isn't hung?"""
+    return fx.get("mount", "stand") != "hang" and tube(defn)
 
 
 def party_laser(defn: dict) -> bool:
@@ -192,7 +217,12 @@ def library() -> dict[str, dict]:
             d["key"] = f"{path.parent.name}/{path.stem}"
             _strobes_from_catalogue(d)
             _wheels_from_catalogue(d)
+            _holds_from_catalogue(d)
+            _turning_from_catalogue(d)
+            _textures_from_catalogue(d)
             _beam_fx_from_ranges(d)
+            if _parts_from_catalogue(d):
+                _keep_parts(path, d)
             lib[d["key"]] = d
     return lib
 
@@ -243,6 +273,157 @@ def _wheels_from_catalogue(d: dict):
             own[fx] = entry
     if fresh.get("gobo_names") and not d.get("gobo_names"):
         d["gobo_names"] = fresh["gobo_names"]
+
+
+HOLDS_12 = shadow.CATALOG_DIR / "qlc-holds-12.json.gz"
+
+
+@cache
+def _holds_12() -> dict:
+    """The held values QLC+ converter 12 changed: {qlc key: {mode: {channel index: [before, now]}}}."""
+    try:
+        return json.loads(gzip.decompress(HOLDS_12.read_bytes()))["fixtures"]
+    except OSError:
+        return {}
+
+
+def _holds_from_catalogue(d: dict):
+    """A QLC+ fixture added before converter 12 holds its unplayed channels where converter 12 does: a speed channel
+    at tracking (not its slowest vector speed), an iris, frost or shutter open (not pulsing), a turning effect
+    stopped. Only a channel still at converter 11's value changes: one set by hand keeps its own."""
+    if "qlc" not in d or d["qlc"].get("converter", 0) >= 12:
+        return
+    table = _holds_12().get(d["qlc"].get("key", ""), {})
+    for mode, changes in table.items():
+        chans = d.get("modes", {}).get(mode, [])
+        for i, (before, now) in changes.items():
+            c = chans[int(i)] if int(i) < len(chans) else {}
+            if c.get("default") == before:
+                c["default"] = now
+
+
+PLAYED_13 = ("gobo_rotation", "gobo2", "iris")  # channels QLC+ converter 13 plays that it held before
+
+
+def _turning_from_catalogue(d: dict):
+    """A QLC+ fixture added before converter 13 gets what that converter reads more: its lamp's "lamp on" (struck as
+    the show starts, dmx/lamps.py), a gobo rotation channel named
+    only in words (gobo_rotate), a second gobo wheel (gobo2, a texture over the first), an iris the show narrows, and
+    a wheel that lists each gobo still and turning plays them so. Modes mapped by hand or read from a manual keep
+    their channels; its other beam effects stay its own."""
+    if "qlc" not in d or d["qlc"].get("converter", 0) >= 13:
+        return
+    fresh = shadow.get(f"qlc:{d['qlc'].get('key', '')}") or {}
+    if not fresh:
+        return
+    own_modes = set(d.get("mapped", {}).get("modes", [])) | set(d.get("manual", {}).get("channels", {}))
+    for mode, chans in d.get("modes", {}).items():
+        new = fresh.get("modes", {}).get(mode, [])
+        if len(new) != len(chans) or mode in own_modes:
+            continue
+        for k, (c, n) in enumerate(zip(chans, new, strict=False)):
+            fresh_one = all(x["attr"] != n["attr"] for x in chans if x is not c)  # (one of its kind in the mode)
+            if n["attr"] in PLAYED_13 and "default" in c and fresh_one and (c["attr"] != n["attr"] or "closed" in n):
+                chans[k] = dict(n)
+            elif "lamp_on" in n and c["attr"] == n["attr"]:  # a lamp to strike (dmx/lamps.py)
+                c["lamp_on"] = n["lamp_on"]
+    own = d.setdefault("beam_fx", {"open": {}})
+    table = fresh.get("beam_fx", {})
+    still = table.get("gobo", {}).get("gobo")
+    if "gobo_rotate" in table and "gobo_rotate" not in own and still and own.get("gobo", {}).get("gobo") != still:
+        mine = own.get("gobo", {}).get("gobo", [])
+        if set(still) <= set(mine) or len(mine) == 2 * len(still):  # (its list held each gobo twice)
+            own["gobo"] = dict(table["gobo"])
+            if fresh.get("gobo_names"):
+                d["gobo_names"] = fresh["gobo_names"]
+    for fx in ("gobo_rotate", "gobo2"):
+        if fx in table and fx not in own:
+            own[fx] = table[fx]
+    spin, mine = table.get("prism_spin", {}).get("prism"), own.get("prism_spin", {}).get("prism")
+    same = isinstance(spin, dict) and isinstance(mine, dict)
+    same = same and all(sorted(spin.get(k, [])) == sorted(mine.get(k, [])) for k in set(spin) | set(mine))
+    if same and spin != mine:  # the same ranges, a turn read the wrong way round before
+        own["prism_spin"] = {"prism": spin}
+
+
+TEXTURE_CHANNELS = ("anim", "anim_rot")  # channels QLC+ converter 15 plays that it held before
+
+
+def _textures_from_catalogue(d: dict):
+    """A QLC+ fixture added before converter 15 gets its animation wheel (anim, anim_rot: "animation") and its second
+    gobo wheel scrolling (gobo2_scroll) from the catalogue. Held channels only: modes mapped by hand or read from a
+    manual keep theirs; its own beam effects stay its own."""
+    if "qlc" not in d or d["qlc"].get("converter", 0) >= 15:
+        return
+    fresh = shadow.get(f"qlc:{d['qlc'].get('key', '')}") or {}
+    table = fresh.get("beam_fx", {})
+    if not ("animation" in table or "gobo2_scroll" in table):
+        return
+    own_modes = set(d.get("mapped", {}).get("modes", [])) | set(d.get("manual", {}).get("channels", {}))
+    took = set()
+    for mode, chans in d.get("modes", {}).items():
+        new = fresh.get("modes", {}).get(mode, [])
+        if len(new) != len(chans) or mode in own_modes:
+            continue
+        for k, (c, n) in enumerate(zip(chans, new, strict=False)):
+            if n["attr"] in TEXTURE_CHANNELS and "default" in c and all(x["attr"] != n["attr"] for x in chans):
+                chans[k] = dict(n)
+                took.add(n["attr"])
+    own = d.setdefault("beam_fx", {"open": {}})
+    if "animation" in table and "animation" not in own and took:
+        own["animation"] = {k: v for k, v in table["animation"].items() if k in took}
+    if "gobo2_scroll" in table and "gobo2_scroll" not in own and "gobo2" in own:
+        own["gobo2_scroll"] = table["gobo2_scroll"]
+
+
+PARTS_FROM = {"qlc": 14, "ofl": 7}  # the converters that read a fixture's lights from its channel names
+
+
+def _keep_parts(path: Path, d: dict):
+    """The parts the catalogue gave a fixture, written into its file: the apps draw a rig from the files (a GigBAR
+    still read as one moving head there, its DDF sub-devices not joined). Only those keys change; a file that
+    can't be written (a shipped one in the app) keeps playing from memory."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        keys = ("modes", "ddf", "parts") if d.get("ddf", {}).get("joined_from") else ("parts",)
+        raw.update({k: d[k] for k in keys})  # (not the other catch-ups: they stay the catalogue's to improve)
+        path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+def _parts_from_catalogue(d: dict) -> bool:
+    """A fixture made of several lights (a GigBAR) added before the converters read its parts gets them from the
+    catalogue, for the modes whose channels are still the library's (not mapped by hand, not from a manual).
+    True when it got them."""
+    if "parts" in d or inert(d):
+        return False
+    if "ddf" in d and d["ddf"].get("converter", 0) < 4 and len(d.get("modes", {})) > 1:
+        # a DDF fixture kept as sub-devices, one light per mode: the one mode they make (ddf._join), unless it is
+        # yours by now (mapped, from a manual)
+        from amadeus.library import ddf
+
+        fresh = shadow.get(f"ddf:{ddf.slug(d['manufacturer'], d['model'])}") or {}
+        own = set(d.get("mapped", {}).get("modes", [])) | set(d.get("manual", {}).get("channels", {}))
+        if set(fresh.get("ddf", {}).get("joined_from", [])) == set(d["modes"]) and not own & set(d["modes"]):
+            d["modes"], d["ddf"] = copy.deepcopy(fresh["modes"]), {**d["ddf"], **fresh["ddf"]}
+            if "parts" in fresh:
+                d["parts"] = copy.deepcopy(fresh["parts"])
+            return True
+        return False
+    source = next((s for s in PARTS_FROM if s in d and d[s].get("converter", 0) < PARTS_FROM[s]), None)
+    if source is None:
+        return False
+    fresh = shadow.get(f"{source}:{d[source].get('key', '')}") or {}
+    own = set(d.get("mapped", {}).get("modes", [])) | set(d.get("manual", {}).get("channels", {}))
+    found = {
+        mode: ps
+        for mode, ps in fresh.get("parts", {}).items()
+        if mode not in own and len(d.get("modes", {}).get(mode, [])) == len(fresh["modes"][mode])
+    }
+    if found:
+        d["parts"] = found
+    return bool(found)
 
 
 def _beam_fx_from_ranges(d: dict):
@@ -309,15 +490,48 @@ def set_lens(key: str, beam_deg: float, beam_deg_max: float | None = None, lumen
 def get(key: str) -> dict:
     lib = library()
     if key not in lib:
+        if "#" in key:  # one light of a fixture made of several (library/parts.py)
+            return _part(key)
         raise SystemExit(f"Unknown fixture '{key}'. Known: {', '.join(lib)}")
     return lib[key]
+
+
+_PARTS: dict[str, tuple[dict, dict]] = {}  # part key → (its fixture's definition, the part's): made once per definition
+
+
+def _part(key: str) -> dict:
+    from amadeus.library import parts
+
+    base, mode, part = key.split("#", 2)
+    whole = get(base)
+    known = _PARTS.get(key)
+    if known is not None and known[0] is whole:  # (patch keys its plans by the definition: the same one every frame)
+        return known[1]
+    found = parts.parts_of(whole, mode)
+    named = next((p for p in found if parts.slug(p["name"]) == part), None)
+    named = named or next((p for p in found if parts.family(p["name"]) == part), None)  # (a family: its first light)
+    if named is None:
+        raise SystemExit(f"Unknown fixture '{key}': {base} has no part '{part}' in mode '{mode}'")
+    d = parts.definition(whole, mode, parts.slug(named["name"]))
+    _PARTS[key] = (whole, d)
+    return d
 
 
 def family(fx: dict) -> str:
     """The model a fixture plays as: its own (`fixture`), or `plays_as` when it stands in for another model (a spare
     for a broken one). The show groups, pairs and sections it with that model's fixtures; its DMX stays its own."""
+    if fx.get("part_family"):  # a GigBAR's light: with the like lights of its bar and your other bars (parts.split)
+        return fx["part_family"]
     stand_in = fx.get("plays_as")
     return stand_in if stand_in and stand_in in library() else fx["fixture"]
+
+
+def joined_mode(defn: dict, mode: str) -> str:
+    """A set's mode that was one sub-device of a fixture the DDF library splits up (a GigBAR's "52ch(06SPOT1-2)"):
+    the one real mode the converter joins them into now (library/ddf.py _join)."""
+    if mode not in defn["modes"] and mode in defn.get("ddf", {}).get("joined_from", []):
+        return next(iter(defn["modes"]))
+    return mode
 
 
 def channels(defn: dict, mode: str) -> list[dict]:
@@ -457,48 +671,37 @@ def pixels(defn: dict, chans: list[dict]) -> list[int]:
     return out
 
 
-# Fixtures that can hurt eyes: risk group 2 and 3 (IEC 62471, `physical.risk_group` from the manual or label).
-# This is alpha software: those stay dark with real lights. Without a rating we estimate it from the light
-# packed into each beam: a Sharpy or a Pointe counts, a Fuze, a Katana or a wash doesn't.
-POWERFUL_LUMENS = 5000  # per beam
-POWERFUL_LM_PER_DEG2 = 200  # lumens per square degree of beam
-
-
-def high_risk(defn: dict) -> bool:
-    """Risk group 2 or 3, or (unrated) a narrow beam with real power."""
-    phys = defn.get("physical", {})
-    if phys.get("risk_group") is not None:
-        return int(phys["risk_group"]) >= 2
-    lumens, beam = phys.get("lumens"), phys.get("beam_deg")
-    if not lumens or not beam or defn.get("kind") not in MOVING:
-        return False
-    per_beam = lumens / len(heads(defn, default_mode(defn)))
-    return per_beam >= POWERFUL_LUMENS and per_beam / float(beam) ** 2 >= POWERFUL_LM_PER_DEG2
-
-
 def bar_length_m(fx: dict, defn: dict) -> float:
     """Length of a multi-cell fixture (LED bar, moving bar): the rig's `length_m`, else its housing."""
     if fx.get("length_m"):
         return float(fx["length_m"])
     size = defn.get("physical", {}).get("size_mm")
+    if size and tube(defn):  # a tube's length is its longest side, whichever axis the file put it on
+        return max(size) / 1000
     return size[0] / 1000 if size and size[0] else 1.0
 
 
 def expand(fx: dict, stage_w: float | None = None) -> list[dict]:
     """Rig fixture → elements. Cells of a bar sit along the bar (`offset_m` from its centre, along its own
     axis, which `rot_deg` turns); `x` is the element's stage position as a fraction of the stage width
-    (exact when `stage_w` is given, for ordering otherwise)."""
+    (exact when `stage_w` is given, for ordering otherwise). The cells of an upright tube are stacked above its
+    base (`offset_m` from its middle, upwards): they share its `x`."""
     defn = get(fx["fixture"])
     kind = "inert" if inert(defn) else ELEMENT_KIND.get(defn["kind"], "par")
     hs = heads(defn, fx["mode"])
     n = len(hs)
     length = bar_length_m(fx, defn)
     rot = math.radians(fx.get("rot_deg", 0.0))
+    standing = upright(fx, defn)
     out = []
+    part_at = fx.get("part_at_m")  # one light of a fixture made of several: its place along the bar (parts.split)
     for i, h in enumerate(hs):
-        k = n - 1 - i if fx.get("reverse") else i  # "reverse": head 1 is on the audience's right
+        k = n - 1 - i if fx.get("reverse") else i  # "reverse": head 1 is on the audience's right (a tube's top)
         off = 0.0 if n == 1 else -length / 2 + length * (k + 0.5) / n
-        if n == 1:
+        if part_at is not None and n == 1:
+            off = -part_at if fx.get("reverse") else part_at
+            x = fx["x"] + off * math.cos(rot) / stage_w if stage_w else fx["x"] + off * 0.01
+        elif n == 1 or standing:
             x = fx["x"]
         elif stage_w:
             x = fx["x"] + off * math.cos(rot) / stage_w
@@ -513,8 +716,12 @@ def expand(fx: dict, stage_w: float | None = None) -> list[dict]:
             "x": round(x, 4),
             "label": f"{defn['manufacturer']} {defn['model']}",
         }
-        if n > 1:
+        if n > 1 or part_at is not None:
             e["offset_m"] = round(off, 4)
+        if part_at is not None:
+            e["part_of"] = fx["part_of"]
+        if standing:  # (geometry.position stacks it above the tube's base)
+            e["upright"], e["length_m"] = True, round(length, 4)
         out.append(e)
     return out
 
@@ -527,31 +734,92 @@ def _chroma(rgb):
     return tuple(v / m for v in rgb) if m > 1e-6 else (0.0, 0.0, 0.0)
 
 
-# Per wheel (its slots list): the slots' colours as they were read, their chromas, and the answers given so far.
-# nearest_slot runs for every wheel head every frame, mostly for the same few palette colours.
+# ---------------------------------------------------------------- favourites
+
+# The colours and gobos the user likes best on a model, marked in the apps (Fixtures › Favourites) and kept in
+# their copy of its definition: {"favorites": {"color": [colour-wheel slot index, 0 = open], "gobo": [gobo number,
+# 1-based like gobo_groups]}}. The show prefers them, it isn't limited to them: a wheel takes a favourite colour
+# when it is near enough the colour wanted (FAVORITE_PULL), a gobo look turns up a favourite more often
+# (gobos.rotation), and a phrase's palette leans to one with a favourite colour in it (engine/looks.py).
+FAVORITE_KINDS = ("color", "gobo")
+# a favourite slot's distance to the wanted colour counts this much (squared): it wins while it is within about
+# 1.4× the nearest slot's distance, so blue may become a favourite cyan, never a favourite red
+FAVORITE_PULL = 0.5
+
+
+def favorites(defn: dict, kind: str) -> list[int]:
+    """The favourite colour-wheel slots (kind "color", 0-based) or gobos (kind "gobo", 1-based) of a model."""
+    out = defn.get("favorites", {}).get(kind, [])
+    return [int(v) for v in out if isinstance(v, (int, float)) and not isinstance(v, bool)]
+
+
+def gobo_count(defn: dict) -> int:
+    """How many gobos the "gobo" effect can put in the beam (a bee eye: its lens patterns)."""
+    if bee_eye(defn):
+        return len(BEE_PATTERNS)
+    vals = next((v for v in defn.get("beam_fx", {}).get("gobo", {}).values() if isinstance(v, list)), [])
+    return len(vals)
+
+
+def set_favorites(key: str, kind: str, values: list[int]) -> list[str]:
+    """Mark a model's favourite colours (wheel slots, 0-based) or gobos (1-based), into your copy of its
+    definition; an empty list clears them. Every fixture of that model, in every set, prefers them. Returns the
+    problems (nothing saved if any)."""
+    if kind not in FAVORITE_KINDS:
+        return [f"Favourites are for {' or '.join(FAVORITE_KINDS)}, not {kind!r}"]
+    defn = json.loads(json.dumps(get(key)))
+    defn.pop("key", None)
+    if kind == "color":
+        n = len(defn.get("color_wheel", {}).get("slots", []))
+        if n < 2:
+            return ["This fixture has no colour wheel"]
+        lo, hi, what = 1, n - 1, "a colour-wheel slot"
+    else:
+        n = gobo_count(defn)
+        if n < 1:
+            return ["This fixture has no gobos the show plays"]
+        lo, hi, what = 1, n, "a gobo"
+    bad = [v for v in values if not lo <= int(v) <= hi]
+    if bad:
+        return [f"{bad[0]} is not {what} of this fixture ({lo}–{hi})"]
+    fav = defn.setdefault("favorites", {})
+    fav[kind] = sorted({int(v) for v in values})
+    if not fav[kind]:
+        fav.pop(kind)
+    if not fav:
+        defn.pop("favorites")
+    save(key, defn)
+    return []
+
+
+# Per wheel (its slots list): the slots' colours and favourites as they were read, their chromas with the weight
+# their distance counts, and the answers given so far. nearest_slot runs for every wheel head every frame, mostly
+# for the same few palette colours.
 _WHEELS: dict[int, tuple[list, tuple, list, dict]] = {}
 
 
-def _wheel(slots: list) -> tuple[list, dict]:
-    rgbs = tuple(tuple(s["rgb"]) for s in slots)
+def _wheel(slots: list, fav: tuple = ()) -> tuple[list, dict]:
+    rgbs = (tuple(tuple(s["rgb"]) for s in slots), fav)
     w = _WHEELS.get(id(slots))
     if w is None or w[0] is not slots or w[1] != rgbs:  # new, or the wheel was edited: read it again
         if len(_WHEELS) > 256:
             _WHEELS.clear()
-        w = _WHEELS[id(slots)] = (slots, rgbs, [(s, _chroma(s["rgb"])) for s in slots[1:]], {})
+        chromas = [(s, _chroma(s["rgb"]), FAVORITE_PULL if k in fav else 1.0) for k, s in enumerate(slots) if k]
+        w = _WHEELS[id(slots)] = (slots, rgbs, chromas, {})
     return w[2], w[3]
 
 
 def nearest_slot(defn: dict, rgb, white: float = 0.0) -> dict:
-    """Pick the colour-wheel slot closest to the wanted colour (white flash → open)."""
+    """Pick the colour-wheel slot closest to the wanted colour (white flash → open); a favourite slot near enough
+    wins over a slightly closer one (FAVORITE_PULL)."""
     slots = defn["color_wheel"]["slots"]
     if white > 0.5 or max(rgb) - min(rgb) < 0.2 or len(slots) < 2:  # unsaturated (or only open) → open/white
         return slots[0]
-    chromas, seen = _wheel(slots)
+    chromas, seen = _wheel(slots, tuple(favorites(defn, "color")) if "favorites" in defn else ())
     want = _chroma(rgb)
     best = seen.get(want)
     if best is None:
-        best = min(chromas, key=lambda sc: sum((a - b) ** 2 for a, b in zip(sc[1], want)))[0]
+        best = min(chromas, key=lambda sc: sc[2] * sum((a - b) ** 2 for a, b in zip(sc[1], want)))[0]
         if len(seen) > 4096:  # (a long crossfade passes many colours)
             seen.clear()
         seen[want] = best
@@ -635,6 +903,39 @@ def beam_effect(defn: dict, chans: list[dict], fx: str) -> str:
     return "open"
 
 
+def _turning(val: dict, speed: float, back: bool) -> int:
+    """A rotation channel's value for a speed (0..1), the one way or the other (where the fixture has both; one
+    that turns only one way, that way)."""
+    lo, hi = val["reverse"] if (back or "range" not in val) and "reverse" in val else val["range"]
+    return round(lo + (hi - lo) * min(max(speed, 0.0), 1.0))
+
+
+def _layers(defn: dict, chans: list[dict], shown: str, layer: str) -> list[tuple]:
+    """The (channel, value) pairs that lay `layer` (State.layer) over the effect `shown`: only what this mode has, on
+    channels the effect doesn't use itself (a prism on the gobo wheel's channel can't join a gobo)."""
+    table = defn.get("beam_fx", {})
+    used, out = set(table.get(shown, {})), []
+    for name in layer.split("+"):
+        entry = table.get(beam_effect(defn, chans, name), {})
+        if entry and not used & set(entry):
+            used |= set(entry)
+            out += entry.items()
+    return out
+
+
+TEXTURES = ("gobo2", "gobo2_scroll", "animation", "prism", "prism_spin")  # what can lie over a gobo (State.layer)
+
+
+def textures(defn: dict, chans: list[dict]) -> set[str]:
+    """The textures this fixture, in this mode, can lay over its gobo: a second wheel's gobo (still or scrolling), an
+    animation wheel turning in front of it, a prism. Each on channels of its own."""
+    shown = next((fx for fx in ("gobo_rotate", "gobo") if beam_effect(defn, chans, fx) == fx), "")
+    if not shown:
+        return set()
+    table = defn.get("beam_fx", {})
+    return {t for t in TEXTURES if t in table and beam_effect(defn, chans, t) == t and _layers(defn, chans, shown, t)}
+
+
 def zoom_of(s) -> float:
     """How wide the zoom opens for a state: 0 tightest .. 1 widest (a frost wash always wide)."""
     return 1.0 if getattr(s, "fx", "open") == "frost" else min(max(getattr(s, "zoom", 0.0), 0.0), 1.0)
@@ -682,11 +983,15 @@ _PLANS: dict[tuple[int, int], tuple] = {}
 # what a channel plays, decided once from its definition (in patch's order of precedence, after the live strobe
 # and beam-effect values)
 (_ROLL, _FOG, _FAN, _UV, _DEFAULT, _PAN, _PAN_F, _CELL_TILT, _TILT, _TILT_F, _CELL_DIM, _DIM, _DIM_F, _CMY, _RGB,
- _WHITE, _WHEEL, _RING, _ZOOM, _LASER, _PARTY_LASER, _ZERO) = range(22)  # fmt: skip
+ _WHITE, _WHEEL, _RING, _ZOOM, _LASER, _PARTY_LASER, _ZERO, _IRIS, _OTHER) = range(24)  # fmt: skip
+DARK_LEVEL = 0.05  # below this a light with no dimmer (only an off colour) goes off
+IRIS_TIGHTEST = 0.75  # the most the show closes an iris (State.iris 1): a narrow beam, never a closed one
 
 
 def _op(c: dict, defn: dict, blacklight: bool) -> int:
     a = c["attr"]
+    if a == "part_other":  # another light's channel on a fixture made of several (library/parts.py)
+        return _OTHER
     if a == "lens_roll":
         return _ROLL
     if a == "fog":
@@ -725,6 +1030,8 @@ def _op(c: dict, defn: dict, blacklight: bool) -> int:
         return _RING
     if a == "zoom" and "tight" in c:
         return _ZOOM
+    if a == "iris" and "closed" in c:
+        return _IRIS
     if a.startswith("laser_") and "laser" in defn:
         return _LASER
     if a == PARTY_LASER:
@@ -781,7 +1088,7 @@ def patch(buf: bytearray, fx: dict, states: dict, limit: float | None = None) ->
     base = fx["address"] - 1
     if is_inert:  # never driven: every channel at its off value
         for off, c in enumerate(chans):
-            if 0 <= base + off < 512:
+            if 0 <= base + off < 512 and c["attr"] != "part_other":
                 buf[base + off] = int(c.get("default", 0))
         return
     fid = fx["id"]
@@ -816,6 +1123,7 @@ def patch(buf: bytearray, fx: dict, states: dict, limit: float | None = None) ->
     tilt = min(max(want_tilt, tilt_l[0]), tilt_l[1])
     p16, t16 = int(min(max(pan, 0), 1) * 65535), int(min(max(tilt, 0), 1) * 65535)
     # CMY fixtures mix the colour; their wheel (if any) stays open
+    wheel_off = defn["color_wheel"].get("off") if wheel and rgb_level else None  # (no dimmer of its own)
     slot = (
         (defn["color_wheel"]["slots"][0] if has_cmy else nearest_slot(defn, (first.r, first.g, first.b), first.white))
         if wheel
@@ -831,14 +1139,25 @@ def patch(buf: bytearray, fx: dict, states: dict, limit: float | None = None) ->
         if isinstance(val, list):  # one value per gobo
             overrides[attr] = val[getattr(first, "gobo", 0) % len(val)]
         elif isinstance(val, dict):  # rotation: [slow, fast] range, optionally the other direction
-            lo, hi = val["reverse"] if getattr(first, "fx_reverse", False) and "reverse" in val else val["range"]
-            overrides[attr] = round(lo + (hi - lo) * min(max(getattr(first, "fx_speed", 0.5), 0.0), 1.0))
+            overrides[attr] = _turning(val, getattr(first, "fx_speed", 0.5), getattr(first, "fx_reverse", False))
         else:
             overrides[attr] = val
+    layer = getattr(first, "layer", "")  # over the effect, from wheels of their own (State.layer)
+    if layer and shown != "open":
+        second = getattr(first, "layer_gobo", -1)
+        speed = getattr(first, "layer_speed", -1.0)
+        speed = speed if speed >= 0 else getattr(first, "fx_speed", 0.5)
+        for attr, val in _layers(defn, chans, shown, layer):
+            if isinstance(val, list):
+                overrides[attr] = val[(second if second >= 0 else getattr(first, "gobo", 0)) % len(val)]
+            elif isinstance(val, dict):  # turning, against the gobo under it
+                overrides[attr] = _turning(val, speed, not getattr(first, "fx_reverse", False))
+            else:
+                overrides[attr] = val
 
     for off, op, c, a, head, lens in ops:
         addr = base + off
-        if not 0 <= addr < 512:
+        if op == _OTHER or not 0 <= addr < 512:
             continue
         s, dim, level, ceil = looks.get(head, look0)
         if off in strobe_values:  # the fixture's own strobe, at the rate the show asks
@@ -863,6 +1182,9 @@ def patch(buf: bytearray, fx: dict, states: dict, limit: float | None = None) ->
             v = round(level * 255)
         elif op == _DIM:
             v = 255 if per_head_colour else round(level * 255)
+            if "dim_range" in c:  # a dimmer on part of its channel's values (a shutter's "Dimmer 0-100%")
+                lo, hi = c["dim_range"]
+                v = round(lo + (hi - lo) * v / 255)
         elif op == _DIM_F:  # low byte of a 16-bit dimmer
             v = 255 if per_head_colour else round(level * 65535) & 255
         elif op == _PAN:
@@ -880,12 +1202,17 @@ def patch(buf: bytearray, fx: dict, states: dict, limit: float | None = None) ->
         elif op == _WHEEL:
             if getattr(first, "lcolor", "") in defn.get("laser", {}).get("color_modes", {}):
                 v = defn["laser"]["color_modes"][first.lcolor]  # laser multicolour modes
+            elif wheel_off and level <= DARK_LEVEL:  # a light whose only dark is its colour macro's (a derby)
+                v = (wheel_off[0] + wheel_off[1]) // 2
             else:
                 v = (slot["from"] + slot["to"]) // 2
         elif op == _CMY:  # subtractive: filter out what the colour lacks
             mx = max(s.r, s.g, s.b) + s.white
             base_c = (s.r if a == "cyan" else s.g if a == "magenta" else s.b) + s.white
             v = 0 if mx < 1e-6 else round(min(max(1 - base_c / mx, 0), 1) * 255)
+        elif op == _IRIS:  # open, closing towards IRIS_TIGHTEST as the show narrows the beam
+            shut = min(max(getattr(s, "iris", 0.0), 0.0), 1.0) * IRIS_TIGHTEST
+            v = round(c["open"] + (c["closed"] - c["open"]) * shut)
         elif op == _ZOOM:  # the show's zoom between the lens's tightest and widest
             v = round(c["tight"] + (c["wide"] - c["tight"]) * zoom_of(s))
         elif op == _ROLL:  # a bee eye's barrel roll
@@ -993,6 +1320,13 @@ def footprint(fx: dict) -> int:
     return len(channels(get(fx["fixture"]), fx["mode"]))
 
 
+def split(fx: dict) -> list[dict]:
+    """A set fixture as the show plays it: one per light when it is made of several (a GigBAR: library/parts.py)."""
+    from amadeus.library import parts
+
+    return parts.split(fx, get(fx["fixture"]))
+
+
 def validate(rig: dict) -> list[str]:
     """Out-of-range addresses: what a set can't be saved with. Overlaps are allowed while you patch (overlaps)."""
     problems = []
@@ -1012,12 +1346,13 @@ def overlaps(rig: dict) -> list[str]:
     for fx in rig["fixtures"]:
         if not patched(fx):
             continue
+        whole = fx.get("part_of", fx["id"])  # (the lights of one fixture share its channels: parts.split)
         for ch in range(fx["address"], fx["address"] + footprint(fx)):
             other = used.get((fx["universe"], ch))
-            if other:
+            if other and other != whole:
                 problems.append(f"{fx['id']} overlaps {other} at universe {fx['universe']} channel {ch}")
                 break
-            used[(fx["universe"], ch)] = fx["id"]
+            used[(fx["universe"], ch)] = whole
     return problems
 
 

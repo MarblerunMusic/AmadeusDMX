@@ -293,6 +293,66 @@ def _slam_end(b0: int, b1: int, on, lv) -> int | None:
     return None
 
 
+FALL_MIN = 0.25  # the energy (0..1 over the track) of the bars from here under the two before: it has fallen away
+FALL_STEP = 0.6  # …and this share of it goes at the bar line itself: a cliff, not a slow fade
+FALL_BARS = 4  # it stays down this many bars: a bar's breath or a fill before the next section is no fall
+FALL_SEARCH_BARS = 3  # a boundary this close to a fall moves onto it; farther away the phrase is split
+
+
+def _bar_energy(feats, fps, db_times) -> np.ndarray:
+    """Per bar how much is going on, 0..1 over the track: the loudness and the low end (the beat), half each."""
+    out = np.zeros(len(db_times) - 1)
+    for x in (feats["rms"], np.maximum(feats["sub"], feats["bass"])):
+        lo, hi = np.percentile(x, [5, 95])
+        x = np.clip((x - lo) / max(hi - lo, 1e-9), 0.0, 1.0)
+        for k, (a, b) in enumerate(zip(db_times[:-1], db_times[1:])):
+            part = x[int(a * fps) : max(int(b * fps), int(a * fps) + 1)]
+            out[k] += 0.5 * float(part.mean()) if len(part) else 0.0
+    return out
+
+
+def _falls(energy: np.ndarray) -> list[int]:
+    """The bars where the energy falls away and stays down: where the beat really stops, wherever the phrase grid
+    is. The clearest first; one per 4 bars."""
+    found = []
+    for k in range(2, len(energy) - FALL_BARS + 1):
+        before, after = energy[k - 2 : k].mean(), energy[k : k + FALL_BARS]
+        fall = before - after.mean()
+        if fall < FALL_MIN or energy[k - 1] - energy[k] < FALL_STEP * fall:
+            continue
+        if after.max() < before - 0.5 * fall:
+            found.append((float(fall), k))
+    keep: list[int] = []
+    for _, k in sorted(found, reverse=True):
+        if all(abs(k - j) >= FALL_BARS for j in keep):
+            keep.append(k)
+    return keep
+
+
+def _land_on_falls(segments: list[tuple[int, int]], falls: list[int], energy: np.ndarray, fixed: set[int]):
+    """Phrase boundaries onto the falls: the 4-bar grid can end a groove bars before its beat does ("Everything Is
+    Connected": the lights went calm at 1:58, the beat stops at 2:02) or bars after. The nearest boundary moves
+    there, unless it is `fixed` (a drop) or the energy changes as much on it; farther away the phrase is split."""
+
+    def step(k: int) -> float:  # how much the energy changes at bar k
+        return abs(float(energy[k - 2 : k].mean() - energy[k : k + 2].mean())) if 2 <= k <= len(energy) - 2 else 0.0
+
+    cuts = sorted({s for s, _ in segments} | {segments[-1][1]})
+    for k in falls:
+        if k in cuts:
+            continue
+        free = [c for c in cuts[1:-1] if abs(c - k) <= FALL_SEARCH_BARS and c not in fixed and step(c) < 0.5 * step(k)]
+        if free:
+            i = cuts.index(min(free, key=lambda c: abs(c - k)))
+            if cuts[i - 1] + 2 <= k <= cuts[i + 1] - 2:  # both phrases keep two bars at least
+                cuts[i] = k
+                continue
+        i = next((j for j in range(len(cuts) - 1) if cuts[j] < k < cuts[j + 1]), None)
+        if i is not None and cuts[i] + FALL_BARS <= k <= cuts[i + 1] - FALL_BARS:
+            cuts.insert(i + 1, k)
+    return list(zip(cuts[:-1], cuts[1:]))
+
+
 def build_phrases(feats, fps, beat_times, downbeat_idx, onsets, full_kick: bool = False):
     db_times = beat_times[downbeat_idx]
     if len(db_times) < 3:
@@ -340,6 +400,18 @@ def build_phrases(feats, fps, beat_times, downbeat_idx, onsets, full_kick: bool 
         for (b0, _), p in zip(segments, phrases):  # a drop stays a drop: next to its build its jump looks smaller
             if b0 in drops:
                 p.drop_score = max(p.drop_score, drops[b0])
+
+    # Where the beat falls away: a phrase that calms down starts when the music does. The drops are settled: they
+    # stay where they are, and a phrase whose neighbour got other bars is no more (or less) of a drop for it.
+    scores = {segments[i][0]: p.drop_score for i, p in enumerate(phrases)}
+    fixed = {b0 for b0, score in scores.items() if score >= DROP_THRESHOLD}
+    energy = _bar_energy(feats, fps, db_times)
+    landed = _land_on_falls(segments, _falls(energy), energy, fixed)
+    if landed != segments:
+        segments = landed
+        phrases = _phrases_from(feats, fps, beat_times, db_times, bars, onsets, segments)
+        for (b0, _), p in zip(segments, phrases):
+            p.drop_score = scores.get(b0, 0.0)
 
     # Then the exact beat: where the bar lines were guessed half a bar off (it happens in intros), the
     # drop slams in on another beat than the bar line. Move the drop there when that beat is clearly it.
@@ -433,14 +505,19 @@ def _pickups(feats, fps, beat_times, phrases, onsets) -> None:
 
 VOCAL_ON = 0.5  # the vocal (0..1 between its quiet and loud levels) sings in a beat above this…
 VOCAL_OFF = 0.3  # …and pauses below this
+VOCAL_REST_BEATS = 8  # a line after a rest this long can move a section boundary; shorter is a breath between lines
 
 
 def vocal_pickups(phrases, beat_times, downbeat_times, env: np.ndarray, env_fps: float) -> None:
     """Vocal lead-ins, from the separated vocals. A vocal line that comes in after a pause one to three beats
-    before a downbeat ("'Cause you're a sky…") marks where a section really starts: a section boundary within two
-    bars of that downbeat moves onto it (drops keep theirs: the beat decides those), and the line becomes the
-    section's "early" pickup. A vocal over the same band barely changes the mix's sound, so the full mix can't
-    see these."""
+    before a downbeat ("'Cause you're a sky…") marks where a section really starts.
+
+    A boundary that already has a line coming in on it (into its downbeat, or on the downbeat itself) stays where
+    it is; a line into its downbeat becomes its "early" pickup. Only a boundary without one moves, onto the nearest
+    line within two bars, and only a line after a real rest (VOCAL_REST_BEATS): a singer breathes between the lines
+    of a verse, and those lines say nothing about where the chorus starts ("Driving Home for Christmas" lost every
+    chorus two bars early to the verse's last line). Drops keep theirs: the beat decides those. A vocal over the
+    same band barely changes the mix's sound, so the full mix can't see these."""
     if env is None or not len(env) or len(phrases) < 2 or len(downbeat_times) < 2:
         return
     lo, hi = np.percentile(env, [10, 90])
@@ -451,26 +528,45 @@ def vocal_pickups(phrases, beat_times, downbeat_times, env: np.ndarray, env_fps:
         a, b = int(beat_times[k] * env_fps), int(beat_times[k + 1] * env_fps)
         level[k] = norm[a : max(b, a + 1)].mean()
     bar = float(np.median(np.diff(downbeat_times)))
+    lines = []  # (beat the line comes in on, the downbeat it leads to, beats before it, beats of rest before it)
     for k in range(2, n - 4):
         if not (level[k] > VOCAL_ON and level[k - 1] < VOCAL_OFF and level[k - 2] < VOCAL_OFF):
             continue  # not a line coming in after a pause
         if (level[k : k + 4] > VOCAL_ON).sum() < 2:
             continue  # a blip, not a line
-        nxt = downbeat_times[downbeat_times > beat_times[k] + 0.05]
+        nxt = downbeat_times[downbeat_times > beat_times[k] - 0.05]
         if not len(nxt):
             continue
         down = float(nxt[0])
         m = int(round((down - beat_times[k]) / max(beat_times[k + 1] - beat_times[k], 1e-6)))
-        if not 1 <= m <= 3:
-            continue  # on the downbeat itself: no anacrusis
-        i = min(range(1, len(phrases)), key=lambda j: abs(phrases[j].start - down))
+        if m > 3:
+            continue  # comes in on the last beats of a bar, not leading into the next one
+        rest = 0
+        while k - 1 - rest >= 0 and level[k - 1 - rest] < VOCAL_OFF:
+            rest += 1
+        lines.append((k, down, m, rest))
+    for i in range(1, len(phrases)):
         p, prev = phrases[i], phrases[i - 1]
-        if abs(p.start - down) > 2 * bar + 0.05 or p.drop_score >= DROP_THRESHOLD or p.pickup_beats:
+        if p.drop_score >= DROP_THRESHOLD or p.pickup_beats:
             continue
-        if not (prev.start + 2 * bar - 0.05 <= down <= p.end - 2 * bar + 0.05):
-            continue  # both sections keep two bars at least
-        prev.end = p.start = down
-        p.pickup_beats, p.pickup_kind, p.pickup_start = m, "early", float(beat_times[k])
+        on = [ln for ln in lines if abs(ln[1] - p.start) <= 0.05]
+        if on:  # a line comes in on this boundary already: it stays
+            k, _, m, _ = max(on, key=lambda ln: ln[2])
+            if m:
+                p.pickup_beats, p.pickup_kind, p.pickup_start = m, "early", float(beat_times[k])
+            continue
+        near = [
+            ln
+            for ln in lines
+            if ln[2] >= 1
+            and ln[3] >= VOCAL_REST_BEATS
+            and abs(ln[1] - p.start) <= 2 * bar + 0.05
+            and prev.start + 2 * bar - 0.05 <= ln[1] <= p.end - 2 * bar + 0.05  # both sections keep two bars
+        ]
+        if near:
+            k, down, m, _ = min(near, key=lambda ln: abs(ln[1] - p.start))
+            prev.end = p.start = down
+            p.pickup_beats, p.pickup_kind, p.pickup_start = m, "early", float(beat_times[k])
 
 
 ENTRY_BEATS = 3  # a hard drop's bass comes in at most this many beats off its bar line

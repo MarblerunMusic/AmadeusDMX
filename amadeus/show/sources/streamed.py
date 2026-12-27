@@ -29,7 +29,6 @@ from __future__ import annotations
 import glob
 import hashlib
 import json
-import queue
 import re
 import sqlite3
 import struct
@@ -42,6 +41,8 @@ from amadeus import paths, system
 from amadeus.show.sources.resolve import words
 
 FOLDER = paths.CACHE / "streamed"
+NAME_CHARS = 100  # of "artist - title" in a copy's file name
+ARTIST_CHARS = 40  # of which at least this many are the artist's
 LENGTH_MATCH_S = 1.0  # the copy's length vs the stream's: further off is another version (edit, intro, …)
 GUESS_SLACK_S = 1.0  # more for a guess: its length comes from the deck's clock, to the second
 EXACT_S = 0.1  # this close: the same master (most are within 30 ms); between the two, try one more candidate
@@ -102,8 +103,9 @@ def from_packet(d: dict) -> Stream | None:
     s = d.get("stream")
     if not isinstance(s, dict) or not s.get("id"):
         return None
-    return Stream(str(s.get("service") or "spotify"), str(s["id"]), str(d.get("title") or ""),
-                  str(d.get("artist") or ""), str(s.get("isrc") or ""), float(d.get("len") or 0.0))  # fmt: skip
+    service = str(s.get("service") or "spotify")  # "streamed": Link's own guess (`guessed`), by the deck's title
+    return Stream(service, str(s["id"]), str(d.get("title") or ""), str(d.get("artist") or ""),
+                  str(s.get("isrc") or ""), float(d.get("len") or 0.0), guess=service == "streamed")  # fmt: skip
 
 
 # --- djay's library -----------------------------------------------------------------------------------------
@@ -291,25 +293,50 @@ def vdj_streams(db: Path) -> dict[str, Stream]:
 
 
 class VdjStreams:
-    """VirtualDJ's streamed tracks, read again when a deck reports one we don't know and the database changed."""
+    """VirtualDJ's streamed tracks, read again when a deck reports one we don't know and the database changed.
+    VirtualDJ writes its database only now and then (minutes after a track is loaded), so a deck's own title and
+    artist, which the plugin sends, name a stream the database doesn't know yet."""
+
+    RETRY_S = 2.0  # a database that didn't read (VirtualDJ writing it) is tried again this soon, changed or not
 
     def __init__(self, db: Path = VDJ_DATABASE):
         self.db = db
         self.known: dict[str, Stream] = {}
+        self.named: dict[str, Stream] = {}  # what `name` last gave per deck path (a deck's copy, once there)
         self.mtime = 0.0
+        self.retry_at = 0.0
 
     def find(self, file: str) -> Stream | None:
         if not NETSEARCH.fullmatch(file or ""):
             return None
         if file not in self.known or not self.known[file].length:  # VirtualDJ writes the real length later
+            now = time.monotonic()
             try:
                 mtime = self.db.stat().st_mtime
-                if mtime != self.mtime:
-                    self.mtime = mtime  # a database that doesn't read is tried again when it changes, not every packet
+                if mtime != self.mtime and now >= self.retry_at:
                     self.known = vdj_streams(self.db)
+                    self.mtime = mtime  # only once it read: a database read mid-write is tried again
             except (OSError, ValueError, SyntaxError) as e:  # SyntaxError: ElementTree's ParseError
-                print(f"  ⚠ VirtualDJ database: {e}", flush=True)
+                if now >= self.retry_at:
+                    print(f"  ⚠ VirtualDJ database: {e}", flush=True)
+                self.retry_at = now + self.RETRY_S  # not every packet
         return self.known.get(file)
+
+    def name(self, file: str, title: str = "", artist: str = "", length: float = 0.0) -> Stream | None:
+        """The stream a deck plays: the database's, else named by the deck itself (the plugin's title and artist,
+        its length when VirtualDJ has the stream: a whole number of seconds is its guess before)."""
+        m = NETSEARCH.fullmatch(file or "")
+        if not m:
+            return None
+        s = self.find(file)
+        deck_length = 0.0 if not length or length == int(length) else float(length)
+        if s is None and title:
+            s = Stream(SERVICES.get(m.group(1), m.group(1)), m.group(2), title, artist, length=deck_length)
+        elif s is not None and not s.length and deck_length:
+            s = Stream(s.service, s.id, s.title, s.artist, s.isrc, deck_length, s.bpm, s.grid)
+        if s is not None:
+            self.named[file] = s
+        return s
 
 
 # --- finding and fetching a copy ----------------------------------------------------------------------------
@@ -335,15 +362,22 @@ def score(stream: Stream, hit: dict) -> float | None:
     return s
 
 
+class GiveWay(Exception):
+    """This track's fetch stops for one that is playing: it goes back in the queue."""
+
+
 class Fetcher:
     """Local copies of streamed tracks, kept in the cache. Gentle on YouTube: one search or download at a time,
-    GAP_S apart, and only for tracks on a deck (a track the DJ has unloaded again by its turn is skipped)."""
+    GAP_S apart, and only for tracks on a deck (a track the DJ has unloaded again by its turn is skipped). The one
+    that plays goes first: before those that wait, and a fetch under way for another gives way at its next request."""
 
     def __init__(self, folder: Path = FOLDER):
         import yt_dlp  # noqa: F401 (fail here, at start, when it isn't installed)
 
         self.folder = folder
-        self.queue: queue.Queue[Stream] = queue.Queue()
+        self.queue: list[Stream] = []
+        self.titles: list[str] = []  # of the tracks heard now, loudest first
+        self.playing: list[tuple] = []  # and their words
         self.state: dict[str, str] = {}  # stream id → "waiting" | "running" | "done" | "failed"
         self.why: dict[str, str] = {}
         self.offline_at: dict[str, float] = {}  # stream id → when its fetch failed for want of a connection
@@ -351,18 +385,26 @@ class Fetcher:
         self.stand_in: dict[str, Path] = {}  # stream id → the guess's copy (another version) lighting it meanwhile
         self.last = 0.0  # when we last asked YouTube anything
         self.lock = threading.Lock()
+        self.queued = threading.Condition(self.lock)
         threading.Thread(target=self._work, daemon=True, name="fetch").start()
 
     def _stem(self, s: Stream) -> str:
-        safe = re.sub(r'[/\\:*?"<>|\x00-\x1f]', "_", s.name)[:150]
-        return f"{safe} [{s.service}-{s.id}]"
+        """The copy's file name, without its ending. Short: Windows takes 259 characters for a whole path, and the
+        track's other files repeat this name. The id at its end is what the copy is found by."""
+        name = s.name
+        if len(name) > NAME_CHARS and s.artist and s.title:  # (a recording naming all its performers): some of both
+            title = s.title[: NAME_CHARS - ARTIST_CHARS]
+            name = f"{s.artist[: NAME_CHARS - 3 - len(title)].rstrip(' ,&')} - {title}"
+        safe = re.sub(r'[/\\:*?"<>|\x00-\x1f]', "_", name[:NAME_CHARS])
+        return system.fit(self.folder, safe, f" [{s.service}-{s.id}]", name_room=30, path_room=30).name
 
     def cached(self, s: Stream) -> str:
         """The copy's path. A guess's copy linked under s's name is given by its own path: the one the deck's
         show was prepared from (another path, and the decode, the analysis and the plans would all start over)."""
         if self.folder.is_dir():
-            for f in self.folder.glob(glob.escape(self._stem(s)) + ".*"):
-                if f.suffix not in {".json", ".part", ".ytdl"} and f.stem == self._stem(s):
+            mine = f"[{s.service}-{s.id}]"  # (the name before it was longer once)
+            for f in self.folder.glob(f"*{glob.escape(mine)}.*"):
+                if f.suffix not in {".json", ".part", ".ytdl"} and f.stem.endswith(mine):
                     try:
                         of = json.loads(f.with_suffix(".json").read_text(encoding="utf-8")).get("copy_of")
                     except (OSError, ValueError):
@@ -393,13 +435,19 @@ class Fetcher:
         self._queue(s)
         return str(self.stand_in[s.id]) if s.id in self.stand_in else ""
 
+    def standing_in(self, s: Stream) -> bool:
+        """Is another version lighting s while its exact copy is fetched? Then ask file() again: it gives the exact
+        copy once it is in (a caller that keeps the stand-in's path would light the wrong version all track)."""
+        return s.id in self.stand_in
+
     def _queue(self, s: Stream):
         with self.lock:
             if s.id in self.offline_at and time.monotonic() - self.offline_at[s.id] > OFFLINE_RETRY_S:
                 del self.offline_at[s.id], self.state[s.id]  # perhaps back online: once more
             if s.id not in self.state:
                 self.state[s.id] = "waiting"
-                self.queue.put(s)
+                self.queue.append(s)
+                self.queued.notify()
 
     def _adopt(self, s: Stream, g: Stream) -> str:
         """The guess's copy, when it is the same recording as `s` (its length): kept under its own name (the
@@ -430,9 +478,29 @@ class Fetcher:
         print(f"  ✓ {s.name}: the copy found by its title is the same recording ({delta})", flush=True)
         return str(f)
 
+    def prefer(self, titles):
+        """The titles of the tracks heard now, loudest first: their copies are fetched before the others'."""
+        titles = list(titles)
+        if titles != self.titles:  # (called every frame)
+            self.titles, self.playing = titles, [tuple(words(t)) for t in titles]
+
+    def _turn(self, s: Stream) -> int:
+        """Whose turn is it? 0: the loudest track; as many as are heard: a track that is only loaded."""
+        title = tuple(words(s.title))
+        playing = self.playing
+        return playing.index(title) if title in playing else len(playing)
+
+    def _next(self) -> Stream:
+        with self.queued:
+            while not self.queue:
+                self.queued.wait()
+            s = min(self.queue, key=self._turn)  # (the first of equals: in the order they came)
+            self.queue.remove(s)
+            return s
+
     def _work(self):
         while True:
-            s = self.queue.get()
+            s = self._next()
             if time.monotonic() - self.asked.get(s.id, 0.0) > WANTED_S:
                 with self.lock:  # no longer on a deck: forget it (it is queued again if it comes back)
                     self.state.pop(s.id, None)
@@ -440,20 +508,24 @@ class Fetcher:
             self.state[s.id] = "running"
             self._fetch(s)
 
-    def _polite(self):
-        """At most one request to YouTube every GAP_S."""
+    def _polite(self, s: Stream):
+        """At most one request to YouTube every GAP_S; none for `s` when a playing track waits for its copy."""
         time.sleep(max(0.0, self.last + GAP_S - time.monotonic()))
+        with self.lock:
+            heard = len(self.playing)
+            if self._turn(s) >= heard and any(self._turn(q) < heard for q in self.queue):
+                raise GiveWay
         self.last = time.monotonic()
 
     def _fetch(self, s: Stream):
         t0 = time.monotonic()
+        best = None  # (how far off, file, hit, length)
         try:
             how = "not in the library yet, by artist and title" if s.guess else f"streamed from {s.service.title()}"
             print(f"  ⇣ {s.name}: {how}, looking for the same recording …", flush=True)
             hits = self._search(s)
             if not hits:
                 raise LookupError("no copy of the same length found")
-            best = None  # (how far off, file, hit, length)
             for hit in hits[:DOWNLOADS]:
                 got = self._download(s, hit)
                 if got is None:
@@ -482,6 +554,13 @@ class Fetcher:
                     "length": length, "fetched": time.strftime("%Y-%m-%d %H:%M:%S")}  # fmt: skip
             keep.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
             self.state[s.id] = "done"
+        except GiveWay:
+            if best:
+                best[1].unlink(missing_ok=True)
+            print(f"  ⇣ {s.name}: waits, the track that plays goes first", flush=True)
+            with self.queued:
+                self.state[s.id] = "waiting"
+                self.queue.append(s)
         except Exception as e:  # a failed fetch leaves the deck dark, as before; say why once
             self.state[s.id], self.why[s.id] = "failed", str(e)
             if offline(e):
@@ -498,7 +577,7 @@ class Fetcher:
         queries = ([s.isrc] if s.isrc else []) + [f"{s.artist.split(',')[0]} {s.title}", f"{s.name} audio"]
         with yt_dlp.YoutubeDL(opts) as y:
             for q in queries:
-                self._polite()
+                self._polite(s)
                 for hit in (y.extract_info(f"ytsearch{SEARCH}:{q}", download=False) or {}).get("entries") or []:
                     sc = score(s, hit)
                     if sc is not None and hit.get("id"):
@@ -517,7 +596,7 @@ class Fetcher:
         opts = {"quiet": True, "no_warnings": True, "noprogress": True, "format": QUALITY, "noplaylist": True,
                 "outtmpl": str(self.folder / f"{self._stem(s)}.{hit['id']}.%(ext)s")}  # fmt: skip
         for wait in (2.0, 5.0, None):  # YouTube refuses a download now and then (403): again, a bit later
-            self._polite()
+            self._polite(s)
             try:
                 with yt_dlp.YoutubeDL(opts) as y:
                     info = y.extract_info(f"https://www.youtube.com/watch?v={hit['id']}", download=True)

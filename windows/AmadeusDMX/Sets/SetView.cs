@@ -15,6 +15,7 @@ public sealed class SetView(AppModel model, MainWindow window)
     readonly Dictionary<string, CancellationTokenSource> _testOff = [];  // their switch-off when the engine's time runs out
     string? _message;
     string _loaded = "";
+    IReadOnlyDictionary<string, IReadOnlyList<Workspace.LinkedCopy>> _linked = new Dictionary<string, IReadOnlyList<Workspace.LinkedCopy>>();  // linked fixtures: the other sets each is in
     readonly PatchInspector.Typing _typing = new();   // what is typed in the inspector, kept while it is made again
     PatchInspector? _patchInspector;
 
@@ -151,6 +152,7 @@ public sealed class SetView(AppModel model, MainWindow window)
                 _sets.Items.Add(new ListViewItem
                 {
                     Tag = s.Name,
+                    ContextFlyout = SetMenu(s.Name),
                     Content = UI.VStack(2,
                         UI.Text(s.Name, Font.Headline),
                         UI.Text(L("{0} fixtures · {1}", s.FixtureCount, s.IsVirtual ? L("visualiser only") : s.OutputText), Font.Caption).Secondary().Lines(1)
@@ -212,7 +214,7 @@ public sealed class SetView(AppModel model, MainWindow window)
                     var item = new ListViewItem
                     {
                         Tag = f.Id,
-                        Content = FixtureRow(f, _lit.Contains(f.Id), f.Address is null ? L("No start address yet: give it one first") : TestRefusal(g.Definition)),
+                        Content = FixtureRow(f, _lit.Contains(f.Id), _linked.GetValueOrDefault(f.Id) ?? [], f.Address is null ? L("No start address yet: give it one first") : TestRefusal(g.Definition)),
                         HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     };
                     item.ContextFlyout = ContextMenu(f.Id);
@@ -247,6 +249,13 @@ public sealed class SetView(AppModel model, MainWindow window)
                 calibrate.IsEnabled = CalibrateRefusal(g) is null;
                 menu.Items.Add(calibrate);
             }
+            if (ids.Any(_linked.ContainsKey))
+            {
+                var unlink = UI.Item(L("Unlink"), () => Unlink(ids.Where(_linked.ContainsKey).ToHashSet()), "link.badge.plus")
+                    .Tooltip(L("Make it a light of its own: a change here no longer changes it in the other sets"));
+                unlink.IsEnabled = !model.EngineRunning;
+                menu.Items.Add(unlink);
+            }
             menu.Items.Add(UI.Separator());
             menu.Items.Add(remove);
         };
@@ -260,7 +269,7 @@ public sealed class SetView(AppModel model, MainWindow window)
         // the mapper tries its values on the selected one, else a patched one (looked up on the click: the selection moves)
         PlacedFixture? Tried() => g.Fixtures.FirstOrDefault(x => _selection.Contains(x.Id)) ?? g.Fixtures.FirstOrDefault(x => x.Address is not null) ?? f;
         var row = UI.HStack(8,
-            UI.Icon(FixtureIcon.Symbol(d?.Kind)).Foreground(Tint.Accent),
+            UI.Icon(FixtureIcon.Symbol(d?.IconLook)).Foreground(Tint.Accent),
             UI.Text(L("{0}× {1}", g.Fixtures.Count, d?.Name ?? g.Key), Font.Headline),
             f is null ? null : UI.Text(L("{0} · {1} ch", f.Mode, d?.ChannelCount(f.Mode) ?? 0), Font.Caption).Secondary(),
             UI.Spacer());
@@ -290,7 +299,7 @@ public sealed class SetView(AppModel model, MainWindow window)
         return row;
     }
 
-    UIElement FixtureRow(PlacedFixture f, bool lit, string? test)
+    UIElement FixtureRow(PlacedFixture f, bool lit, IReadOnlyList<Workspace.LinkedCopy> linked, string? test)
     {
         var button = UI.Button(lit ? L("On") : L("Test"), () => ToggleTest(f.Id), lit ? "lightbulb.fill" : "lightbulb").Font(Font.Caption).Padding(8, 3)
             .Disabled(test is not null && !lit)
@@ -299,6 +308,11 @@ public sealed class SetView(AppModel model, MainWindow window)
         if (lit) button.Foreground(Tint.Yellow);
         return UI.HStack(8,
             UI.Text(f.Id, Font.Mono).Frame(width: 110),
+            // the same light in other sets: how many sets it is in
+            (linked.Count == 0 ? new Border()
+                : (FrameworkElement)UI.Label("link", $"{linked.Count + 1}", Font.Caption).Foreground(Tint.Accent)
+                    .Tooltip(L("The same light is in {0}: a change to its name, patch or calibration changes it there too",
+                               string.Join(", ", linked.Select(c => c.Id == f.Id ? c.Set : $"{c.Set} ({c.Id})"))))).Frame(width: 36),
             (f.Address is null ? UI.Text(L("no address")).Foreground(Tint.Orange) : UI.Text(f.PatchText).Secondary()).Frame(width: 80)
                 .Tooltip(f.Address is null ? L("No start address yet: select it and give it one (the visualiser only until then)")
                     : L("Universe.address: set this start address on the fixture's display")),
@@ -309,8 +323,26 @@ public sealed class SetView(AppModel model, MainWindow window)
 
     // MARK: header and inspector
 
-    void Header() => _header.Content = new SetHeader(model, window, _doc, ShowAdd, () => Identify(_selection), _selection.Count > 0,
-                                                     (t, m) => _ = Dialogs.Alert(Root, t, m)).Build();
+    SetHeader MakeHeader() => new(model, window, _doc, ShowAdd, () => Identify(_selection), _selection.Count > 0,
+                                  (t, m) => _ = Dialogs.Alert(Root, t, m), _linked.Count);
+
+    void Header() => _header.Content = MakeHeader().Build();
+
+    /// A set's right-click menu in the list: what its name's menu has, but making new sets.
+    MenuFlyout SetMenu(string set)
+    {
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            foreach (var item in MakeHeader().Items(set))
+            {
+                item.IsEnabled &= !model.EngineRunning;
+                menu.Items.Add(item);
+            }
+        };
+        return menu;
+    }
 
     void ShowInspector()
     {
@@ -321,7 +353,8 @@ public sealed class SetView(AppModel model, MainWindow window)
                 L("Its DMX mode, universe and address, and its name, are edited here. Select several to patch them in a row."));
             return;
         }
-        _patchInspector = new PatchInspector(_selection, SetLayout.Fixtures(_layout), Definition, Change, RenameFixture, _typing, SaveLens);
+        _patchInspector = new PatchInspector(_selection, SetLayout.Fixtures(_layout), Definition, Change, RenameFixture, _typing, SaveLens,
+            new FavoritesSection.Source(LoadFavorites, SaveFavorites), _linked, id => Unlink(new HashSet<string> { id }));
         _inspector.Content = _patchInspector.Build();
     }
 
@@ -336,6 +369,20 @@ public sealed class SetView(AppModel model, MainWindow window)
             Flash(L("Saved the lens of {0}", _names[key]?.Name ?? key));
         }
         return problems;
+    }
+
+    /// A model's favourite colours and gobos, from the engine.
+    async Task<Favorites> LoadFavorites(string key)
+    {
+        if (!await model.EnsureSetupService()) throw SetupAPIException.NotRunningError();
+        return await model.Api.Favorites(key);
+    }
+
+    /// A model's favourites, saved into your copy of it at once: the problems (nothing saved if any).
+    async Task<IReadOnlyList<string>> SaveFavorites(string key, IReadOnlyList<int>? colors, IReadOnlyList<int>? gobos)
+    {
+        if (!await model.EnsureSetupService()) throw SetupAPIException.NotRunningError();
+        return await model.Api.SaveFavorites(key, colors, gobos);
     }
 
     void ShowFlash()
@@ -366,6 +413,7 @@ public sealed class SetView(AppModel model, MainWindow window)
         _doc = ws.Document("", model.EditingSet);  // the set alone: no rig
         _layout = SetLayout.Parse(ws.Composed("", model.EditingSet)) ?? [];
         foreach (var key in _doc?.Fixtures.Select(f => f.Key).Distinct() ?? []) Definition(key);
+        _linked = ws.LinkedWith(model.EditingSet);
         _selection = _selection.Where(id => _doc?.Fixtures.Any(f => f.Id == id) == true).ToHashSet();
         Header();
         ListFixtures();
@@ -385,14 +433,32 @@ public sealed class SetView(AppModel model, MainWindow window)
         try
         {
             if (!await model.EnsureSetupService()) throw SetupAPIException.NotRunningError();
-            await model.Api.SaveSet(l, set);
+            var r = await model.Api.SaveSet(l, set);
             model.ReloadSets();  // and so Load()
+            if (r.Elsewhere is { Count: > 0 } e)  // a linked light moved onto something in one of its other sets
+                Flash(L("Saved, but {0}", string.Join("; ", e.Take(2)) + (e.Count > 2 ? " " + L("(+{0} more)", e.Count - 2) : "")), 10);
         }
         catch (Exception e) when (IsApiError(e))
         {
             await Dialogs.Alert(Root, L("Couldn’t Change the Set"), e.Message);
             Load();
         }
+    }
+
+    /// Linked fixtures become lights of their own (the other sets keep theirs).
+    async void Unlink(IReadOnlySet<string> ids)
+    {
+        var set = model.EditingSet;
+        try
+        {
+            if (!await model.EnsureSetupService()) throw SetupAPIException.NotRunningError();
+            foreach (var id in ids) await model.Api.Unlink(id, set);
+            model.ReloadSets();
+            Load();
+            Flash(ids.Count == 1 ? L("Unlinked {0}: changes here stay in {1}", ids.First(), set)
+                                 : L("Unlinked {0} fixtures: changes here stay in {1}", ids.Count, set));
+        }
+        catch (Exception e) when (IsApiError(e)) { await Dialogs.Alert(Root, L("Couldn’t Change the Set"), e.Message); }
     }
 
     async void RenameFixture(string old, string to)
@@ -419,7 +485,7 @@ public sealed class SetView(AppModel model, MainWindow window)
 
     async void Identify(IReadOnlySet<string> ids)
     {
-        var (rig, set) = (model.SelectedRig, model.EditingSet);  // (identify only needs the set's patch and output)
+        var (rig, set) = (model.EditingSetRig, model.EditingSet);  // (identify only needs the set's patch and output)
         if (!await model.EnsureSetupService()) { await Dialogs.Alert(Root, L("Couldn’t Change the Set"), L("The engine's setup service did not start.")); return; }
         try { await model.Api.Identify(ids.ToList(), rig, set); }
         catch (Exception e) when (IsApiError(e)) { }
@@ -464,7 +530,7 @@ public sealed class SetView(AppModel model, MainWindow window)
     string? CalibrateRefusal(Group g)
     {
         if (TryRefusal is { } r) return r;
-        if (model.SelectedRig.Length == 0) return L("Pick a rig first: a fixture is calibrated as it hangs on one");
+        if (model.EditingSetRig.Length == 0) return L("Pick a rig first: a fixture is calibrated as it hangs on one");
         if (!g.Fixtures.Any(f => f.Address is not null)) return L("No start address yet: give them one first");
         return null;
     }
@@ -475,7 +541,7 @@ public sealed class SetView(AppModel model, MainWindow window)
         SwitchOffTests();
         var ids = g.Fixtures.Where(f => f.Address is not null).Select(f => f.Id).ToList();
         var target = new CalibrateTarget(g.Key, g.Definition?.Name ?? g.Key, ids, start is null ? 0 : Math.Max(ids.IndexOf(start), 0));
-        CalibrateSheet.Present(model, Root, target, g.Definition, model.SelectedRig, model.EditingSet, () =>
+        CalibrateSheet.Present(model, Root, target, g.Definition, model.EditingSetRig, model.EditingSet, () =>
         {
             Load();
             Flash(L("Calibration of {0} saved", target.Name));
@@ -507,7 +573,7 @@ public sealed class SetView(AppModel model, MainWindow window)
     async void ToggleTest(string id)
     {
         var on = !_lit.Contains(id);
-        var (rig, set) = (model.SelectedRig, model.EditingSet);
+        var (rig, set) = (model.EditingSetRig, model.EditingSet);
         if (on) _lit.Add(id); else _lit.Remove(id);
         if (_testOff.Remove(id, out var old)) old.Cancel();
         ListFixtures();
@@ -542,7 +608,7 @@ public sealed class SetView(AppModel model, MainWindow window)
     {
         if (_lit.Count == 0) return;
         var ids = _lit.ToList();
-        var (rig, s) = (model.SelectedRig, set ?? model.EditingSet);
+        var (rig, s) = (model.EditingSetRig, set ?? model.EditingSet);
         _lit.Clear();
         foreach (var c in _testOff.Values) c.Cancel();
         _testOff.Clear();
@@ -579,7 +645,7 @@ public sealed class SetView(AppModel model, MainWindow window)
 
 /// The set's name (a menu for the rare second set), what it holds, and where the DMX goes.
 public sealed class SetHeader(AppModel model, MainWindow window, RigDocument? doc, Action showAdd, Action identify, bool hasSelection,
-                              Action<string, string> error)
+                              Action<string, string> error, int linked = 0)
 {
     public FrameworkElement Build()
     {
@@ -587,17 +653,11 @@ public sealed class SetHeader(AppModel model, MainWindow window, RigDocument? do
         var example = set?.IsExample ?? false;
         var name = UI.MenuButton(UI.Text(model.EditingSet, Font.Title2), () =>
         {
-            var delete = UI.Item(L("Delete…"), Delete, "trash");
-            delete.IsEnabled = model.Sets.Count > 1;
-            return UI.Menu(
+            var menu = UI.Menu(
                 UI.Item(L("New Empty Set…"), window.NewEmptySet, "square.dashed"),
-                UI.Item(L("New Set with the Assistant…"), window.OpenWizard, "wand.and.stars"),
-                UI.Item(L("Duplicate"), () => Run(() => model.Api.CreateSet(Unique(model.EditingSet + "-copy"), copyOf: model.EditingSet)),
-                        "plus.square.on.square"),
-                UI.Item(L("Rename…"), Rename, "pencil"),
-                UI.Separator(),
-                UI.Item(L("Show in File Explorer"), () => { if (model.Workspace is { } ws) Dialogs.ShowInExplorer(ws.SetURL(model.EditingSet)); }, "folder"),
-                delete);
+                UI.Item(L("New Set with the Assistant…"), window.OpenWizard, "wand.and.stars"));
+            foreach (var item in Items(model.EditingSet)) menu.Items.Add(item);
+            return menu;
         }).Disabled(model.EngineRunning);
         name.Background = Tint.Brush(Tint.Black, 0);
         name.BorderThickness = new Thickness(0);
@@ -612,7 +672,7 @@ public sealed class SetHeader(AppModel model, MainWindow window, RigDocument? do
             Content = Metric(set?.IsVirtual ?? true ? L("Visualiser") : set?.OutputText ?? "–", L("DMX output ›")),
             Background = Tint.Brush(Tint.Black, 0), BorderThickness = new Thickness(0), Padding = new Thickness(0),
         }.Tooltip(L("Where the set's universes go: the DMX Output page (Ctrl+Shift+D)"));
-        output.Click += (_, _) => window.OpenDMX();
+        output.Click += (_, _) => { model.DmxSet = model.EditingSet; window.OpenDMX(); };
         var fixtures = doc?.Fixtures ?? [];
         return UI.VStack(12,
             UI.HStack(8, name, UI.Text(example ? L("example") : L("your fixtures")).Secondary(), UI.Spacer(), identifyButton, add),
@@ -620,6 +680,10 @@ public sealed class SetHeader(AppModel model, MainWindow window, RigDocument? do
                 Metric($"{fixtures.Count}", L("fixtures")),
                 Metric($"{fixtures.Select(f => f.Key).Distinct().Count()}", L("models")),
                 Metric($"{fixtures.Select(f => f.Universe).Distinct().Count()}", L("universes")),
+                linked > 0
+                    ? Metric($"{linked}", L("linked"))
+                        .Tooltip(L("Lights that are in other sets too (the same physical light): a change to one changes it there"))
+                    : null,
                 fixtures.Count(f => f.Address is null) is > 0 and var unpatched
                     ? Metric($"{unpatched}", L("without address"), Tint.Orange)
                         .Tooltip(L("Fixtures without a start address play in the visualiser only: select one and give it the address set on the fixture"))
@@ -673,20 +737,45 @@ public sealed class SetHeader(AppModel model, MainWindow window, RigDocument? do
         return n;
     }
 
-    async void Rename()
+    /// A set's menu items, but making new sets: under its name over the fixtures, and its right-click menu in
+    /// the list (`set`: the one right-clicked).
+    public IEnumerable<MenuFlyoutItemBase> Items(string set)
     {
-        var old = model.EditingSet;
-        if (await Dialogs.AskText(window.Root, L("Rename the Set"), L("Name"), old, L("Rename")) is not { } to || to == old) return;
+        var several = model.Sets.Count(s => !s.IsExample) >= 2;
+        var combine = UI.Item(L("Combine with Other Sets…"), () => CombineSheet.Present(model, window.Root, set), "square.stack.3d.up");
+        combine.IsEnabled = several;
+        var copied = UI.Item(L("Find Lights Copied Between Sets…"), () => DuplicatesSheet.Present(model, window.Root), "link");
+        copied.IsEnabled = several;
+        var delete = UI.Item(L("Delete…"), () => Delete(set), "trash");
+        delete.IsEnabled = model.Sets.Count > 1;
+        return [
+            UI.Item(L("Duplicate"), () => Run(() => model.Api.CreateSet(Unique(set + "-copy"), copyOf: set, linked: true)), "plus.square.on.square")
+                .Tooltip(L("A second set of the same lights: change one's address or name and it changes in both")),
+            UI.Item(L("Duplicate as Separate Lights"), () => Run(() => model.Api.CreateSet(Unique(set + "-copy"), copyOf: set)), "square.on.square.dashed")
+                .Tooltip(L("A copy whose fixtures are lights of their own: changes stay in each set")),
+            UI.Separator(),
+            combine,
+            copied,
+            UI.Item(L("Rename…"), () => Rename(set), "pencil"),
+            UI.Separator(),
+            UI.Item(L("Show in File Explorer"), () => { if (model.Workspace is { } ws) Dialogs.ShowInExplorer(ws.SetURL(set)); }, "folder"),
+            delete,
+        ];
+    }
+
+    async void Rename(string old)
+    {
+        if (await Dialogs.AskText(window.Root, L("Rename the Set “{0}”", old), L("Name"), old, L("Rename")) is not { } to || to == old) return;
+        var editing = model.EditingSet == old;
         Run(async () =>
         {
             await model.Api.RenameSet(old, to);
-            model.EditingSet = to.ToLowerInvariant();
+            if (editing) model.EditingSet = to.ToLowerInvariant();
         });
     }
 
-    async void Delete()
+    async void Delete(string s)
     {
-        var s = model.EditingSet;
         if (await Dialogs.Confirm(window.Root, L("Delete the set “{0}”?", s),
                 L("Its fixture list and patch are removed, and where it hung on every rig. The rigs themselves stay."), L("Delete"), destructive: true))
             Run(() => model.Api.DeleteSet(s));
@@ -708,6 +797,9 @@ public static class FixtureIcon
     {
         "moving_head" => "light.overhead.right",
         "moving_bar" or "par_bar" => "light.strip.2",
+        "tube" => "capsule.portrait",   // an LED tube (FixtureDefinition.Look)
+        "multi" => "rectangle.split.3x1",   // several lights on a bar: a GigBAR (FixtureDefinition.IconLook)
+        "effect" => "circle.hexagongrid",
         "laser" => "rays",
         "strobe" => "bolt",
         "blinder" => "light.panel",

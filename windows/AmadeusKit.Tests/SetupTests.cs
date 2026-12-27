@@ -137,6 +137,34 @@ public class DMXModelTests
     }
 
     [Fact]
+    public void ASetOnItsOwnOutputKeepsItUntilAUniverseGoesToADevice()
+    {
+        var m = new DMXModel();
+        m.ReadLayout(Layout(), "Art-Net → 192.168.2.18");
+        m.Add(DMXModel.NewArtNet());
+        Assert.False(m.WritesMapping);  // a device changed, nothing routed: an empty "dmx" would silence the set
+        m.SetRoute(1, new DMXModel.Route("node", 1));
+        Assert.True(m.WritesMapping);
+
+        var mapped = new DMXModel();
+        mapped.ReadLayout(Layout("""{"1": {"device": "node", "output": 1}}"""), null);
+        mapped.Add(DMXModel.NewArtNet());
+        mapped.SetRoute(1, new DMXModel.Route(null, 1));
+        Assert.True(mapped.WritesMapping);  // a mapped set can be taken off every device
+    }
+
+    [Fact]
+    public void ARouteOfAUniverseWithoutFixturesIsNotSaved()
+    {
+        // universe 9 has no fixtures left, so the page doesn't show it: its route must not keep output 1 taken
+        var m = new DMXModel();
+        m.Add(DMXModel.NewArtNet());
+        m.ReadLayout(Layout("""{"9": {"device": "node", "output": 1}}"""), null);
+        m.SetRoute(1, new DMXModel.Route("node", 1));
+        Assert.Equal(["1"], m.DmxBlock().Keys);
+    }
+
+    [Fact]
     public async Task ASetNeverReadIsNotSaved()
     {
         // the engine wasn't answering when the page opened: Save must not send a set without its fixtures
@@ -172,7 +200,7 @@ public class DMXModelTests
         Assert.Null(m.Target(6));
 
         var block = m.DmxBlock();
-        Assert.Equal(["1", "3", "5"], block.Keys);  // a route to a device you don't have isn't saved
+        Assert.Equal(["1", "3"], block.Keys);  // a route to a device you don't have isn't saved
         Assert.Equal("node-2", block["1"]["device"]!.String);
         Assert.Equal(2, block["1"]["output"]!.Number);
 
@@ -594,5 +622,61 @@ public class DJSourceWindowsTests
         Assert.Equal("not yet on Windows", DJSource.From(doc.RootElement, windows: true).Verified);
         Assert.Equal("macOS", DJSource.From(doc.RootElement, windows: false).Verified);
         Assert.Equal("Load a track.", DJSource.From(doc.RootElement, windows: true).Waiting);
+    }
+}
+
+public class LightGroupTests
+{
+    static LightGroup Decode(string json) => J.DecodeOrThrow(J.Utf8(json), LightGroup.From);
+
+    [Fact]
+    public void AGroupSaysWhetherItIsAutomaticAndWhy()
+    {
+        var g = Decode("""{"name": "front", "heads": true, "cls": "Head", "ids": ["h1", "h2"], "lead": true, "max": 0.6, "auto": false, "how": "grouped by hand"}""");
+        Assert.Equal("front", g.Name);
+        Assert.True(g.Heads);
+        Assert.Equal(["h1", "h2"], g.Ids);
+        Assert.True(g.Lead);
+        Assert.Equal(0.6, g.Max);
+        Assert.False(g.Auto);
+        Assert.Equal("grouped by hand", g.How);
+    }
+
+    [Fact]
+    public void AnOlderEnginesGroupIsAutomaticWithoutWords()
+    {
+        var g = Decode("""{"name": "pars", "heads": false, "ids": ["p1"]}""");
+        Assert.False(g.Lead);
+        Assert.Equal(1, g.Max);
+        Assert.True(g.Auto);
+        Assert.Equal("", g.How);
+    }
+}
+
+public class FavoritesTests
+{
+    [Fact]
+    public void FavoritesDecodeAndSaveOnlyTheKindGiven()
+    {
+        var f = J.DecodeOrThrow(J.Utf8("""
+            {"key": "acme/spot", "model": "Acme Spot",
+             "colors": [{"index": 1, "name": "Red", "rgb": [1, 0, 0], "favorite": true},
+                        {"index": 2, "name": "Deep blue", "rgb": [0, 0.1, 0.9], "favorite": false}],
+             "gobos": [{"number": 3, "name": "Dots", "picture": "iVBORw0KGgo=", "style": "dots", "favorite": false},
+                       {"number": 4, "name": "Lens", "picture": "", "style": "bee", "favorite": true}]}
+            """), Favorites.From);
+        Assert.Equal("acme/spot", f.Key);
+        Assert.Equal("Acme Spot", f.Model);
+        Assert.Equal([1, 2], f.Colors.Select(c => c.Id));
+        Assert.Equal([0, 0.1, 0.9], f.Colors[1].Rgb);
+        Assert.True(f.Colors[0].Favorite);
+        Assert.Equal([3, 4], f.Gobos.Select(g => g.Id));
+        Assert.Equal("", f.Gobos[1].Picture);
+        Assert.Equal("bee", f.Gobos[1].Style);
+        Assert.True(f.Gobos[1].Favorite);
+
+        var body = SetupAPI.FavoritesBody("acme/spot", [1], null);
+        Assert.Equal(["key", "colors"], body.Keys);
+        Assert.False(SetupAPI.FavoritesBody("acme/spot", null, []).ContainsKey("colors"));
     }
 }

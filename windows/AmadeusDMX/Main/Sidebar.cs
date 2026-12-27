@@ -1,5 +1,6 @@
 // The sidebar: the pages, and at the bottom the engine's state and this version with its updates.
 using System.Globalization;
+using Microsoft.UI.Xaml.Media;
 
 namespace AmadeusDMX;
 
@@ -15,7 +16,76 @@ public sealed class Sidebar(AppModel model, MainWindow window)
                 if (s == Section.Engine) i.InfoBadge = model.ShowState.Kind == ShowStateKind.Failed ? new InfoBadge { Value = -1 } : null;
             }));
 
-    public FrameworkElement Footer() => UI.VStack(6, new EngineFooter(model, window).Build(), new VersionFooter(model).Build()).Padding(10);
+    /// The engine's card and the version line, with "Amadeus DMX" on its side above them where there is room.
+    public FrameworkElement Footer(NavigationView nav)
+    {
+        var cards = UI.VStack(6, new EngineFooter(model, window).Build(), new VersionFooter(model).Build()).Padding(10);
+        var mark = new SidebarWordmark();
+        var footer = UI.VStack(0, mark.View, cards);
+        // the room between the last page and the cards: the pane's height less the pages and the cards (not the
+        // footer's own height, which holds the wordmark: that would chase itself)
+        void Fit()
+        {
+            var last = nav.MenuItems.OfType<FrameworkElement>().LastOrDefault();
+            if (last is null || last.ActualHeight == 0 || nav.ActualHeight == 0) { mark.Fit(0, 0); return; }
+            var pagesEnd = last.TransformToVisual(nav).TransformPoint(new Windows.Foundation.Point(0, last.ActualHeight)).Y;
+            mark.Fit(nav.ActualHeight - pagesEnd - cards.ActualHeight, nav.OpenPaneLength);
+        }
+        nav.SizeChanged += (_, _) => Fit();
+        cards.SizeChanged += (_, _) => Fit();
+        nav.Loaded += (_, _) => Fit();
+        return footer;
+    }
+}
+
+/// "Amadeus DMX" turned on its side, quietly, in the free space between the pages and the engine's card (as on the
+/// Mac). Only where it fits whole: a short window leaves it out rather than crowd the card. Decoration only: screen
+/// readers skip it (the version line names the app) and clicks go through it.
+public sealed class SidebarWordmark
+{
+    const double Margin = 28, Shortest = 150, Longest = 300, Thick = 60;
+
+    readonly Canvas _canvas = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    readonly Viewbox _box = new() { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Height = Thick };
+
+    public FrameworkElement View => _canvas;
+
+    public SidebarWordmark()
+    {
+        var text = new TextBlock { FontSize = 46, CharacterSpacing = -10, Foreground = Tint.Brush(Tint.White, 0.13) };
+        text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "Amadeus", FontWeight = Microsoft.UI.Text.FontWeights.Light });
+        text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
+        {
+            Text = "DMX", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Tint.Brush(Tint.Accent, 0.45),
+        });
+        _box.Child = text;
+        // read from the bottom up, like a book's spine
+        _box.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+        _box.RenderTransform = new RotateTransform { Angle = -90 };
+        _canvas.Children.Add(_box);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(_canvas, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+    }
+
+    double _width;
+
+    /// Give it the free height; too little and it steps aside.
+    public void Fit(double free, double width)
+    {
+        _width = width;
+        var length = free - 2 * Margin;
+        if (length < Shortest) { _canvas.Visibility = Visibility.Collapsed; return; }
+        _box.Width = Math.Min(length, Longest);
+        _canvas.Height = free;
+        _canvas.Visibility = Visibility.Visible;
+        Place();
+    }
+
+    // the canvas doesn't clip: the box, wider than the pane before it turns, stands centred in it
+    void Place()
+    {
+        Canvas.SetLeft(_box, (_width - _box.Width) / 2);
+        Canvas.SetTop(_box, (_canvas.Height - Thick) / 2);
+    }
 }
 
 /// The engine at a glance, at the bottom of the sidebar.
@@ -71,7 +141,7 @@ public sealed class EngineFooter(AppModel model, MainWindow window)
                 rows.Add(PowerWarning.Build(model.Power, () => model.SetMode(ShowMode.Perform)));
         }
         if (state.Kind == ShowStateKind.Failed)
-            rows.Add(UI.Text(state.Reason, Font.Caption).Secondary().Wrap(3));
+            rows.Add(UI.Text(state.Reason, Font.Caption).Secondary().Wrap(6));
         else if (model.Feed.Link is { } link && model.EngineRunning)
         {
             var line = UI.Label(link.Up ? "laptopcomputer" : "exclamationmark.triangle.fill", LinkLine(link), Font.Caption)
@@ -91,7 +161,7 @@ public sealed class EngineFooter(AppModel model, MainWindow window)
                 Content = UI.Label("cable.connector", set.IsVirtual || !model.SendArtNet ? L("Visualiser only") : set.OutputText, Font.Caption).Secondary(),
                 Padding = new Thickness(0),
             }.Tooltip(L("DMX Output (Ctrl+Shift+D)"));
-            output.Click += (_, _) => window.OpenDMX();
+            output.Click += (_, _) => { model.DmxSet = ""; window.OpenDMX(); };  // the show's output: the show's set
             rows.Add(output);
         }
         return UI.VStack(6, [.. rows]);
@@ -218,15 +288,16 @@ public static class PowerWarning
     {
         var ratio = (power.Stage.Cpu + power.Gpu) / Math.Max(power.Engine.Cpu, 0.05);
         string? why = power.Hot ? L("The computer is getting hot") : power.LowPower ? L("Battery saver is on") : power.OnBattery ? L("On battery") : null;
-        var cost = ratio >= 1.5 ? L("3D {0}× the lights", Math.Round(ratio)) : L("3D stage is heavy");
+        var cost = L("3D is heavy");
         var shortText = power.Hot ? L("Hot · {0}", cost) : power.LowPower ? L("Battery Saver · {0}", cost) : power.OnBattery ? L("Battery · {0}", cost) : cost;
         var longCost = ratio >= 1.5 ? L("the 3D stage takes {0}× what the lights do", Math.Round(ratio)) : L("the 3D stage adds to the load");
         var reason = why is null ? L("{0}. During a gig, Perform Only keeps the lights on time.", longCost)
             : L("{0}: {1}. During a gig, Perform Only keeps the lights on time.", why, longCost);
         var button = UI.Button(L("Perform Only"), performOnly).Font(Font.Caption).Padding(6, 2);
         return UI.HStack(6,
-            UI.Label("exclamationmark.triangle.fill", shortText, Font.Caption).Foreground(Tint.Orange),
-            UI.Spacer(4),
+            UI.Icon("exclamationmark.triangle.fill", Theme.Size(Font.Caption)).Foreground(Tint.Orange),
+            UI.Text(shortText, Font.Caption).Foreground(Tint.Orange).Lines(1),  // (on its own in the row: it gives way, not the button)
+            UI.Spacer(),
             button)
         .Tooltip(L("{0} Perform Only: the lights only, no 3D stage, so the computer's power goes to the show.", reason));
     }

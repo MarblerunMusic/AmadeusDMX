@@ -15,6 +15,13 @@ final class AppModel {
     let setup = EngineProcess(name: "setup")
     /// Installs an optional pack (Settings › General).
     let packInstall = EngineProcess(name: "packs")
+    /// The optional packs and whether they're there (nil: not read yet), the one being installed, and the last that
+    /// failed: Settings › General and the Show page's prompt share them.
+    var packs: [PackInfo]?
+    var packInstalling: String?
+    var packFailed: String?
+    /// "Not Now" on the prompt for Genre recognition: until the app starts again.
+    var genrePackLater = false
     /// Updates (Sparkle; a release build only).
     let updates = Updates()
     let feed = LiveFeed()
@@ -33,6 +40,19 @@ final class AppModel {
     var rigs: [RigSummary] = []
     var selectedSet: String = "" { didSet { if selectedSet != oldValue { selectionChanged() } } }
     var selectedRig: String = "" { didSet { if selectedRig != oldValue { selectionChanged() } } }
+    /// The DMX Output page: it outlives the page, so what you haven't saved is still there when you come back.
+    let dmx = DMXModel()
+    /// The Test Bench page: its lights and how you set them are still there when you come back.
+    let bench = BenchModel()
+    /// The set the DMX Output page shows, when you chose one there or came from the Sets page ("": the show's set).
+    var dmxSet = ""
+    var dmxSetName: String { sets.contains { $0.name == dmxSet } ? dmxSet : selectedSet }
+    /// The set whose lights are on the bench ("": the one the Sets page shows).
+    var benchSet = ""
+    var benchSetName: String {
+        for n in [benchSet, editingSet] where sets.contains(where: { $0.name == n }) { return n }
+        return selectedSet
+    }
     /// The set on the rig, in words: "showcase on club".
     var showLabel: String { selectedSet.isEmpty ? "No Set" : "\(selectedSet) on \(selectedRig)" }
     /// Sheets: a new rig (from a template), and "mount the set on this rig?" when it isn't yet.
@@ -88,6 +108,14 @@ final class AppModel {
 
     /// The sets placed on a rig.
     func setsOn(_ rig: String) -> [String] { combinations.filter { $0.rig == rig }.map(\.set) }
+
+    /// The rig the set being edited hangs on: the show's rig when it is placed there, else the first rig it is placed
+    /// on (else the show's). A light test, check or calibration must use it: on a rig where the set isn't placed its
+    /// fixtures don't take part, so they can't be found.
+    var editingSetRig: String {
+        setsOn(selectedRig).contains(editingSet) ? selectedRig
+            : combinations.first { $0.set == editingSet }?.rig ?? selectedRig
+    }
 
     /// The set on the rig the page in front edits, when it isn't the show's own choice: what Start plays. The Rigs
     /// page: its rig with the set shown on it; the Sets page: its set on the show's rig when it hangs there, else on
@@ -149,7 +177,14 @@ final class AppModel {
     @ObservationIgnored private var runningWithDMX = false
     @ObservationIgnored private var runningWallOnly = false
     @ObservationIgnored private var remoteCode: String?
+    /// The side column of the show: the night (the show arc's controls) and, as a second tab, the director's
+    /// reasoning phrase by phrase (the moment itself is on the track card; its Why opens the Director tab).
     var showInspector = true
+    var sideTab: SideTab = .night
+    enum SideTab: String { case night, director }
+    /// Clean Stage (for screen recordings): the stage alone in the window, no sidebar, toolbar, cards or inspector,
+    /// Show Cam filming. View ▸ Clean Stage (⌃⌘C) or Escape to leave it.
+    var cleanStage = false
 
     /// The brightness limiter (Workspace.limiterLevel): a ceiling on every light while testing and setting up.
     /// 1 is off. The app starts at 100 %: a limiter left on from the afternoon's setup never dims the night's show.
@@ -213,6 +248,20 @@ final class AppModel {
         section = .rig
     }
     var showZones = UserDefaults.standard.bool(forKey: "showZones")   // -showZones YES
+    /// Opens the main window again (set by the window): closing it during a show asks to quit, and Cancel keeps
+    /// the show and brings its window back.
+    @ObservationIgnored var reopenMain: (() -> Void)?
+
+    // MARK: What's New (Main/WhatsNewView.swift)
+
+    /// release-notes/whats-new.md as this version ships it (nil in a build without it).
+    @ObservationIgnored let releaseNotes = ReleaseNotes.bundled()
+    /// What the What's New window shows: the news at launch, or everything up to this version from the Help menu.
+    var whatsNewShown: [ReleaseNotes.Release] = []
+    /// The window comes up by itself at launch (MainView): the first start after an update with notes for the Mac.
+    @ObservationIgnored private(set) var whatsNewAtLaunch = false
+
+    func showWhatsNew() { whatsNewShown = releaseNotes?.upTo(updates.version) ?? [] }
     var playingFile: URL?
     /// How the track that plays is played: the show of looks, or as a timecode show (written for the song on this rig
     /// ahead of time; a live show switches it in the night card).
@@ -231,6 +280,14 @@ final class AppModel {
         return nil
     }
     var setupReady = false
+    /// Counts the changes of a set's decision model: the toolbar's menu and the Settings page both show it.
+    private(set) var directorChanges = 0
+
+    func setDirector(_ value: String) async throws {
+        try await api.setDirector(value, rig: selectedRig, set: selectedSet)
+        directorChanges += 1
+    }
+
     /// What the setup service found out about the key in use (it holds the current key), see `aiKeyWarning`.
     var aiKeyChecked: String?
     /// OpenAI refuses the key: the warning. The running show has the last word, it may hold an older key.
@@ -251,7 +308,14 @@ final class AppModel {
     }
 
     init() {
+        // nothing saved yet (here or under the old name): a first start, nothing is "new" to this person
+        let isNewUser = (UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?.isEmpty ?? true)
+            && UserDefaults.standard.persistentDomain(forName: "io.github.decisivelightning.app") == nil
         Self.adoptOldSettings()
+        if let notes = releaseNotes {
+            whatsNewShown = WhatsNewLaunch.releasesToShow(notes, version: updates.version, isNewUser: isNewUser)
+            whatsNewAtLaunch = !whatsNewShown.isEmpty
+        }
         updates.isBusy = { [weak self] in self?.engineRunning ?? false }
         engine.onLine = { [weak self] line in
             if line.contains("timecode show") { self?.timecodeLine = line.trimmingCharacters(in: .whitespaces) }
@@ -310,7 +374,27 @@ final class AppModel {
     }
 
     /// Installs an optional pack; afterwards the engine runs with it (a release: the packs' environment).
+    @discardableResult
     func installPack(_ name: String) async -> Bool {
+        guard packInstalling == nil else { return false }
+        packInstalling = name
+        packFailed = nil
+        let ok = await runPackInstall(name)
+        packs = await workspace?.packs() ?? []
+        packInstalling = nil
+        if !ok { packFailed = name }
+        return ok
+    }
+
+    func refreshPacks() async { packs = await workspace?.packs() ?? [] }
+
+    /// Instrument analysis, while it isn't installed (the decks' grey instruments icon installs it).
+    var missingInstrumentPack: PackInfo? { packs?.first { $0.name == "instruments" && !$0.installed } }
+
+    /// Genre recognition, while it isn't installed: without it a track's genre is a guess, so the apps ask for it.
+    var missingGenrePack: PackInfo? { packs?.first { $0.name == "genre" && !$0.installed } }
+
+    private func runPackInstall(_ name: String) async -> Bool {
         guard let ws = workspace, !packInstall.isRunning else { return false }
         packInstall.clearLog()
         packInstall.start(ws, ["packs", "install", name], environment: engineEnvironment)
@@ -389,7 +473,7 @@ final class AppModel {
 
     var showState: ShowState {
         switch engine.state {
-        case .failed(let why): return .failed(why)
+        case .failed(let why): return .failed(PlainFailure.text(why, dj: playingFile == nil ? djName : nil))
         case .starting: return .starting
         case .running:
             if playingFile != nil { return feed.state == .connected && feed.hello != nil ? .playing : .starting }

@@ -69,14 +69,18 @@ def stage(rig: dict) -> dict:
 
 def position(rig: dict, element: dict, fx: dict) -> tuple[float, float, float]:
     """Where an element is. A bar's cells sit along the bar: `offset_m` from its centre, turned by the
-    fixture's `rot_deg` (0: the bar runs across the stage)."""
+    fixture's `rot_deg` (0: the bar runs across the stage). An upright tube stands on its base at `z_m`: its cells go
+    up from there."""
     st = stage(rig)
     if element["kind"] == "head":
         y, z = MOUNTS[fx.get("mount", "stand")]
     else:
         y, z = -0.3, 0.4
     y, z = fx.get("y_m", y), fx.get("z_m", z)
-    if "offset_m" in element:
+    if element.get("upright"):
+        x = element["x"] * st["width_m"]
+        z = fx.get("z_m", 0.0) + element["length_m"] / 2 + element.get("offset_m", 0.0)
+    elif "offset_m" in element:
         r = math.radians(fx.get("rot_deg", 0.0))
         x = fx["x"] * st["width_m"] + element["offset_m"] * math.cos(r)
         y += element["offset_m"] * math.sin(r)
@@ -91,6 +95,8 @@ STATIC_AIM = {"par": (0.0, 80.0), "blinder": (0.0, 7.0), "strobe": (0.0, 8.0), "
 
 # a par hanging from a truss or bar: down over the floor in front (an uplighter's aim is up)
 HUNG_PAR_AIM = (0.0, -40.0)
+# the lights on a GigBAR standing on its stand face the dance floor, the bar tilted a little down
+STANDING_PART_AIM = (0.0, -20.0)
 
 
 def static_aim(fx: dict, kind: str) -> tuple[float, float]:
@@ -100,6 +106,8 @@ def static_aim(fx: dict, kind: str) -> tuple[float, float]:
         return tuple(fx["aim"])
     if kind == "par" and fx.get("mount") == "hang":
         return HUNG_PAR_AIM
+    if fx.get("part_of") and kind in ("par", "strobe"):
+        return STANDING_PART_AIM
     return STATIC_AIM.get(kind, (0.0, 80.0))
 
 
@@ -154,6 +162,30 @@ def fk(fx: dict, defn: dict, pan_norm: float, tilt_norm: float) -> np.ndarray:
     d = np.array([s * math.sin(phi), s * math.cos(phi), _up(fx) * math.cos(theta)])
     R = mount_roll(fx)
     return R @ d if R is not None else d
+
+
+class Aims:
+    """`fk` for many heads at once: what the visualisers get every frame, on a big rig the dearest part of it."""
+
+    def __init__(self, heads: list[tuple[dict, dict]]):
+        def each(f):
+            return np.array([f(fx, defn) for fx, defn in heads], dtype=float)
+
+        self.P, self.T, self.ph, self.th = each(_ranges).reshape(-1, 4).T
+        self.pan_way = each(lambda fx, _: -1 if fx.get("pan_invert") else 1)
+        self.tilt_way = each(lambda fx, _: -1 if fx.get("tilt_invert") else 1)
+        self.rot = each(lambda fx, _: fx.get("rot_deg", 0.0))
+        self.up = each(lambda fx, _: _up(fx))
+        self.rolled = [(k, R) for k, (fx, _) in enumerate(heads) if (R := mount_roll(fx)) is not None]
+
+    def __call__(self, pan, tilt) -> np.ndarray:
+        phi = np.radians((np.asarray(pan) * self.P - self.ph) * self.pan_way - self.rot)
+        theta = np.radians((np.asarray(tilt) * self.T - self.th) * self.tilt_way)
+        s = np.sin(theta)
+        d = np.stack([s * np.sin(phi), s * np.cos(phi), self.up * np.cos(theta)], axis=1)
+        for k, R in self.rolled:
+            d[k] = R @ d[k]
+        return d
 
 
 def ik(

@@ -3,9 +3,30 @@ const PALETTES = {
   cool: [[0,.3,1],[0,.8,1],[.45,0,1],[.1,.1,.9]],
   neon: [[1,0,.8],[.4,1,0],[0,1,.9],[.8,0,1]],
   fire: [[1,0,0],[1,.35,0],[1,.9,.7],[.8,.05,0]],
-  ice:  [[.85,.95,1],[.3,.8,1],[.1,.35,1],[1,1,1]],
+  ice: [[.85,.95,1],[.3,.8,1],[.1,.35,1],[1,1,1]],
+  sunset: [[1,.1,.45],[1,.4,0],[.5,0,.9],[1,.6,.1]],
+  ocean: [[0,.7,.65],[0,.25,.9],[0,1,.85],[.3,.9,1]],
+  ultraviolet: [[.45,0,1],[.9,0,.7],[.1,0,.85],[.7,.2,1]],
+  emerald: [[0,.85,.3],[0,.7,.6],[.85,1,.9],[.2,1,.2]],
+  aurora: [[.1,1,.5],[0,.75,1],[.55,0,1],[.9,0,.6]],
+  crimson: [[.85,0,.1],[1,0,.5],[1,.8,.85],[.55,0,.2]],
+  citrus: [[1,.85,0],[.5,1,0],[1,.45,0],[1,1,.4]],
+  candy: [[1,.3,.7],[.3,.7,1],[.75,.45,1],[1,.6,.85]],
+  miami: [[1,0,.6],[0,.85,1],[.6,0,1],[1,.3,.8]],
+  royal: [[.05,.15,.9],[1,.7,.1],[.3,0,.8],[1,.85,.4]],
+  rose: [[1,.25,.45],[.9,0,.15],[1,.75,.7],[1,.45,.6]],
+  tungsten: [[1,.5,.05],[1,.7,.3],[1,.95,.8],[.85,.35,0]],
+  contrast: [[1,0,.05],[.05,.15,1],[1,1,1],[.6,0,.9]],
   gold: [[1,.65,.1],[.55,0,.9],[1,.85,.45],[.9,.3,.6]],
+  disco: [[1,0,.55],[.55,0,1],[1,.7,.05],[0,.85,.8]],
+  rave: [[1,0,.5],[0,.55,1],[1,.85,0],[.3,1,0]],
+  fiesta: [[1,0,.45],[0,.8,.75],[1,.8,0],[.2,.9,0],[1,.35,0],[.55,0,1]],
+  tropical: [[0,.75,.8],[1,.3,.25],[1,.6,0],[.45,1,.1],[1,0,.5]],
+  toxic: [[.35,1,0],[.55,0,1],[0,.9,1],[1,0,.6]],
   stage: [[1,.85,.65],[1,.55,.1],[.1,.2,.9],[1,1,1]],
+  prydz: [[1,0,0],[.75,0,.02],[1,1,1],[1,.05,.05]],
+  prydz_blue: [[0,.06,.55],[1,0,0],[1,1,1],[0,.1,.8]],
+  prydz_green: [[0,.55,.12],[1,0,0],[1,1,1],[0,.7,.2]],
 };
 const SECTIONS = ["intro","groove","buildup","drop","breakdown","outro","verse","chorus","bridge"];
 const BANDS = ["sub","bass","mid","high","air"];
@@ -22,6 +43,8 @@ $("legend").innerHTML = SECTIONS.map(s => `<span><i style="background:var(--${s}
 
 // gobo pictures (the hello's): light passes where they are light; drawn tinted in the beam's colour into the spots
 let goboPics = [], goboTint = new Map(), goboTurn = {}, goboClock = performance.now();
+// over a gobo: how far a head's second wheel has scrolled (gobos) and its animation wheel's angle, on our own clock
+const layerScroll = {}, animTurn = {};
 let beeRoll = {};  // each bee eye's front, turned this far (radians)
 
 // A bee eye's lenses on its front, in the order of its pixels (amadeus/library/fixtures.py honeycomb, the Mac's
@@ -38,6 +61,23 @@ function honeycomb(n) {
     }
   }
   return { spots: out, rings: r };
+}
+// a second wheel's gobo as a shade: black where its metal holds the light back, clear where light passes
+const goboShades = new Map();
+function goboShade(k) {
+  const im = goboPics[k];
+  if (!im || !im.complete || !im.naturalWidth) return null;
+  if (goboShades.has(k)) return goboShades.get(k);
+  const cv2 = document.createElement("canvas"); cv2.width = cv2.height = 96;
+  const g = cv2.getContext("2d"); g.drawImage(im, 0, 0, 96, 96);
+  const px = g.getImageData(0, 0, 96, 96), d = px.data;
+  for (let p = 0; p < d.length; p += 4) {
+    const light = (d[p] + d[p + 1] + d[p + 2]) / 765;
+    d[p] = d[p + 1] = d[p + 2] = 0; d[p + 3] = Math.round(255 * (1 - light));
+  }
+  g.putImageData(px, 0, 0);
+  goboShades.set(k, cv2);
+  return cv2;
 }
 function goboTinted(k, c) {
   const im = goboPics[k];
@@ -58,7 +98,7 @@ function goboTinted(k, c) {
 function onHello(msg) {
   show = msg;
   goboPics = (msg.gobos || []).map(g => { const im = new Image(); im.src = `data:image/${g.img.startsWith("/9j") ? "jpeg" : "png"};base64,${g.img}`; return im; });
-  goboTint = new Map();
+  goboTint = new Map(); goboShades.clear();
   // how big the rig is: the camera, floor grid and back wall follow (a DJ booth or a 16 m truss grid)
   const ps = msg.fixtures.map(f => f.pos);
   const trussBack = (msg.trusses || []).map(t => t.vertical ? t.y_m          // the back wall clears the trusses too
@@ -74,14 +114,15 @@ function onHello(msg) {
   dir.textContent = msg.director === "openai" ? "Decisions API · gpt-6-luna" : "rule-based director";
   dir.className = "badge " + msg.director;
   const g = $("genre");  // the genre; a program of its own (cinematic) stands out
-  g.style.display = msg.genre ? "" : "none";
+  const unknown = !msg.genre && msg.genre_source === "unknown";  // nothing but a tempo to go by
+  g.style.display = msg.genre || unknown ? "" : "none";
   const styled = msg.style && msg.style !== msg.genre ? ` · ${msg.style.toUpperCase()} STYLE` : "";
   const banner = { cinematic: ["🎬 CINEMATIC PROGRAM", "Every hit played by its own fixtures, exactly on time"],
     lightshow: ["✨ LIGHTSHOW", "Every hit played, building up section by section (switched on by hand)"] }[msg.program];
-  g.textContent = banner ? banner[0] : (msg.genre || "").toUpperCase() + styled;
+  g.textContent = banner ? banner[0] : unknown ? "GENRE UNKNOWN" : msg.genre.toUpperCase() + styled;
   g.style.background = banner ? "linear-gradient(90deg, #f2731a, #8c1a99)" : "";
   g.style.color = banner ? "#fff" : "";
-  g.title = banner ? banner[1] : `genre (${msg.genre_source || "audio"})`;
+  g.title = banner ? banner[1] : unknown ? "It plays the everyday show. The Genre recognition pack lets Amadeus hear it (amadeus packs install genre)" : `genre (${msg.genre_source || "audio"})`;
   const tl = $("timeline");
   tl.querySelectorAll(".seg").forEach(e => e.remove());
   msg.plan.forEach((d, i) => {
@@ -393,6 +434,18 @@ function drawTruss(P, t, line) {
     for (let z = 0.25; z < z1; z += 0.5) line([t.x_m - h, t.y_m - h, z], [t.x_m + h, t.y_m - h, z + 0.25], "#2a2e3a");
     return;
   }
+  if (t.type === "case") {  // a flight case on the floor: its box, the lid at z_m, corner edges darker
+    const w = L / 2, d = (t.depth_m || 0.6) / 2, z = t.z_m || 0.7, c = Math.cos(r), s = Math.sin(r);
+    const at = (lx, ly, zz) => [t.x_m + c * lx - s * ly, t.y_m + s * lx + c * ly, zz];
+    const cs = [[-w, -d], [w, -d], [w, d], [-w, d]];
+    for (let k = 0; k < 4; k++) {
+      const [ax, ay] = cs[k], [bx, by] = cs[(k + 1) % 4];
+      line(at(ax, ay, z), at(bx, by, z), col);
+      line(at(ax, ay, 0), at(bx, by, 0), "#2a2e3a");
+      line(at(ax, ay, 0), at(ax, ay, z), col);
+    }
+    return;
+  }
   if (t.shape === "carre") {  // a carré: four straight trusses round it, a tower under each corner (to the floor)
     const w = (t.width_m || 3) / 2, d = (t.depth_m || 3) / 2, c = Math.cos(r), s = Math.sin(r);
     const at = (lx, ly) => [t.x_m + c * lx - s * ly, t.y_m + s * lx + c * ly];
@@ -544,7 +597,7 @@ function draw() {
   trusses.forEach(t => drawTruss(P, t, line));
   if (new URLSearchParams(location.search).has("zones")) (show.zones || []).forEach(z => drawZone(P, z));
   show.fixtures.forEach(fx => {
-    if (fx.kind !== "head" || trusses.length) return;
+    if (fx.kind !== "head" || trusses.length || fx.part_of) return;  // (a GigBAR's movers: its own stand, below)
     if (fx.mount === "hang") line([fx.pos[0], fx.pos[1], fx.pos[2] + 0.15], [fx.pos[0], fx.pos[1], fx.pos[2] + 0.6], "#2a2e3a");
     else line([fx.pos[0], fx.pos[1], 0], [fx.pos[0], fx.pos[1], fx.pos[2] - 0.15], "#2a2e3a");
   });
@@ -592,6 +645,10 @@ function draw() {
       // a gobo in the beam: [picture, next, slide, turns/s, shakes/s, prism]; it turns on our own clock
       const gobo = frame.gobo?.[i];
       if (gobo) goboTurn[i] = ((goboTurn[i] || 0) + gobo[3] * 2 * Math.PI * gdt) % (2 * Math.PI);
+      if (gobo?.length >= 10) {  // [6] second wheel's picture, [7] its scroll, [8] animation wheel, [9] its turn
+        layerScroll[i] = ((layerScroll[i] || 0) + gobo[7] * gdt) % 64;
+        animTurn[i] = ((animTurn[i] || 0) + gobo[9] * 2 * Math.PI * gdt) % (2 * Math.PI);
+      }
       // prism: three beams a few degrees apart (rotating for prism_spin, or with the gobo); frost: one wide, soft beam
       const rays = (fxName.startsWith("prism") || gobo?.[5]) ? [0, 1, 2].map(k => {
         const a = (gobo ? goboTurn[i] : fxName !== "prism" ? frame.t * 2.5 : 0) + k * 2.094, off = 0.07;
@@ -638,8 +695,11 @@ function draw() {
           if (b && lands) {
             const wobble = gobo[4] ? Math.sin(frame.t * gobo[4] * 2 * Math.PI) * 0.25 : 0;
             const pic = gobo[2] < 0.5 ? gobo[0] : gobo[1];  // the wheel between two: the nearer one
+            const more = gobo.length >= 10;
             spots.push({ ...b, c, dim: a * 0.75 * BeamLight.gain(R), surf: end.surf, d: rd, gobo: pic,
-                         turn: (gobo[5] ? 0 : goboTurn[i] || 0) + wobble });
+                         turn: (gobo[5] ? 0 : goboTurn[i] || 0) + wobble,
+                         layer: more && gobo[6] > -1.5 ? { pic: gobo[6], scroll: layerScroll[i] || 0 } : null,
+                         anim: more && gobo[8] ? animTurn[i] || 0 : null });
           }
           return;
         }
@@ -678,6 +738,13 @@ function draw() {
       g.addColorStop(1, "rgba(200,220,255,0)");
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, 7); ctx.fill();
       ctx.fillStyle = `rgba(255,255,255,${0.02 * dim})`; ctx.fillRect(0, 0, cv.width, cv.height);  // the room lights up
+    } else if (fx.body === "tube") {  // an LED tube glows all round, no beam: a soft halo along the cell
+      const p = P(fx.pos);
+      if (p) {
+        const r = Math.max(0.12, 1.5 * (fx.length || 1) / (fx.cells || 1)) * p[3], g = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], r);
+        g.addColorStop(0, rgb(c, 0.45 * dim)); g.addColorStop(1, rgb(c, 0));
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, 7); ctx.fill();
+      }
     } else {
       const d = fx.dir || [0, 0.18, 1], end = beamEnd(fx.pos, d, st);  // up-lighter, slightly towards the crowd
       // the cells of a bar share its light: many small beams, not many full-strength ones
@@ -694,13 +761,31 @@ function draw() {
     }
   });
   // where beams land: the clearest view of sync / mirror / focus / cross
-  spots.forEach(({ e, rEnd, c, dim, surf, d, gobo, turn }) => {
+  spots.forEach(({ e, rEnd, c, dim, surf, d, gobo, turn, layer, anim }) => {
     const squash = surf === "floor" ? Math.max(0.25, Math.min(1, Math.abs(d[2]) * 0.8)) : surf === "wall" ? 0.9 : 0.5;
     const pic = gobo >= 0 ? goboTinted(gobo, c) : null;
     if (pic) {  // the gobo's pattern where the beam lands, turning in its slot
       const r = rEnd * 1.15;
       ctx.save(); ctx.translate(e[0], e[1]); ctx.scale(1, squash); ctx.rotate(turn || 0);
       ctx.globalAlpha = Math.min(1, dim * 1.2); ctx.drawImage(pic, -r, -r, 2 * r, 2 * r);
+      if (layer || anim !== null) {  // what lies over the gobo: shade the spot where it holds the light back
+        ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.clip();
+        ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#000";
+        if (layer) {  // the second wheel's gobo sliding by: a picture's dark parts, or soft leaves
+          const off = (((layer.scroll % 1) + 1.5) % 1 - 0.5) * 2.3 * r;
+          const two = layer.pic >= 0 ? goboShade(layer.pic) : null;
+          ctx.globalAlpha = two ? 0.85 : 0.45;
+          if (two) ctx.drawImage(two, off - r, -r, 2 * r, 2 * r);
+          else for (let k = -3; k <= 3; k++) { ctx.beginPath(); ctx.ellipse(off + k * r * 0.55, (k % 2) * r * 0.3, r * 0.16, r * 0.3, k, 0, 7); ctx.fill(); }
+        }
+        if (anim !== null) {  // the animation wheel: slits of a big turning disc below the gate run across the beam
+          ctx.globalAlpha = 0.5;
+          for (let k = 0; k < 34; k++) {
+            const a = anim + k * 2 * Math.PI / 34;
+            ctx.beginPath(); ctx.moveTo(0, 2.4 * r); ctx.arc(0, 2.4 * r, 3.6 * r, a, a + Math.PI / 68); ctx.fill();
+          }
+        }
+      }
       ctx.restore();
       return;
     }
@@ -712,19 +797,48 @@ function draw() {
   // housings of bars (LED bars, moving bars, Sunstrips): one box along the bar, behind its cells
   ctx.globalCompositeOperation = "source-over";
   const bars = {};
-  show.fixtures.forEach(fx => { if (fx.cells > 1) (bars[fx.fixture] ||= []).push(fx); });
+  show.fixtures.forEach(fx => { if (fx.cells > 1 || fx.body === "tube") (bars[fx.fixture] ||= []).push(fx); });
   Object.values(bars).forEach(cells => {
     const f = cells[0], L = f.length || 1, r = (f.rot || 0) * Math.PI / 180;
     const cx = cells.reduce((t, c) => t + c.pos[0], 0) / cells.length, cy = cells.reduce((t, c) => t + c.pos[1], 0) / cells.length;
-    const a = P([cx - Math.cos(r) * L / 2, cy - Math.sin(r) * L / 2, f.pos[2]]), b = P([cx + Math.cos(r) * L / 2, cy + Math.sin(r) * L / 2, f.pos[2]]);
+    const cz = cells.reduce((t, c) => t + c.pos[2], 0) / cells.length;
+    // a standing tube: upright from its base; a bar (or a hung tube): along its rotation
+    const a = f.upright ? P([cx, cy, cz - L / 2]) : P([cx - Math.cos(r) * L / 2, cy - Math.sin(r) * L / 2, f.pos[2]]);
+    const b = f.upright ? P([cx, cy, cz + L / 2]) : P([cx + Math.cos(r) * L / 2, cy + Math.sin(r) * L / 2, f.pos[2]]);
     if (!a || !b) return;
-    ctx.strokeStyle = "#2a2e3a"; ctx.lineCap = "round"; ctx.lineWidth = Math.max(3, 0.14 * (a[3] + b[3]) / 2);
+    const tube = f.body === "tube";  // a slim frosted stick, not a box
+    ctx.strokeStyle = tube ? "#4a4e58" : "#2a2e3a"; ctx.lineCap = "round";
+    ctx.lineWidth = Math.max(tube ? 2 : 3, (tube ? 0.05 : 0.14) * (a[3] + b[3]) / 2);
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); ctx.lineCap = "butt";
+  });
+
+  // a GigBAR (several lights on one bar, part_of): the black rail under its lights, a T-bar post down to the floor
+  const gigs = {};
+  show.fixtures.forEach(fx => { if (fx.part_of) (gigs[fx.part_of] ||= []).push(fx); });
+  Object.values(gigs).forEach(parts => {
+    const f = parts[0], r = (f.rot || 0) * Math.PI / 180, ux = Math.cos(r), uy = Math.sin(r);
+    const cx = parts.reduce((t, q) => t + q.pos[0], 0) / parts.length, cy = parts.reduce((t, q) => t + q.pos[1], 0) / parts.length;
+    const reach = Math.max(...parts.map(q => Math.abs((q.pos[0] - cx) * ux + (q.pos[1] - cy) * uy))) + 0.08;
+    const z = f.pos[2] + (f.mount === "hang" ? 0.1 : -0.1);
+    const a = P([cx - ux * reach, cy - uy * reach, z]), b = P([cx + ux * reach, cy + uy * reach, z]);
+    if (!a || !b) return;
+    ctx.strokeStyle = "#2a2e3a";
+    if (f.mount === "stand" && !f.truss) {  // its stand
+      const top = P([cx, cy, z]), foot = P([cx, cy, 0]);
+      if (top && foot) {
+        ctx.lineWidth = Math.max(1, 0.03 * top[3]);
+        ctx.beginPath(); ctx.moveTo(top[0], top[1]); ctx.lineTo(foot[0], foot[1]); ctx.stroke();
+      }
+    }
+    ctx.lineWidth = Math.max(2, 0.06 * (a[3] + b[3]) / 2);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
   });
 
   // fixture bodies and lenses on top
   show.fixtures.forEach((fx, i) => {
-    const p = P(fx.pos), f = frame.fx[i]; if (!p || !f) return;
+    const p0 = P(fx.pos), f = frame.fx[i]; if (!p0 || !f) return;
+    // a light on a GigBAR is small: ~11 cm apart along its bar
+    const p = fx.part_of ? [p0[0], p0[1], p0[2], p0[3] * 0.45] : p0;
     const { c, dim } = colourOf(f);
     ctx.globalCompositeOperation = "source-over";
     ctx.fillStyle = "#2a2e3a";
@@ -744,6 +858,16 @@ function draw() {
       ctx.fillStyle = rgb(c, Math.min(1, dim * 1.2));
       ctx.beginPath(); ctx.arc(p[0], p[1], s * 0.62, 0, 7); ctx.fill();
       for (const x of [-1, 1]) for (const y of [-1, 1]) ctx.fillRect(p[0] + x * s * 1.05 - s * 0.15, p[1] + y * s * 0.45 - s * 0.15, s * 0.3, s * 0.3);
+      return;
+    }
+    if (fx.body === "tube") {  // its stretch of the stick, lit in its colour
+      const L = (fx.length || 1) / (fx.cells || 1) / 2, r = (fx.rot || 0) * Math.PI / 180;
+      const ax = fx.upright ? [0, 0, L] : [Math.cos(r) * L, Math.sin(r) * L, 0];
+      const a = P(fx.pos.map((v, k) => v - ax[k])), b = P(fx.pos.map((v, k) => v + ax[k]));
+      if (!a || !b || dim <= 0.01) return;
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = rgb(c, Math.min(1, dim * 1.3)); ctx.lineWidth = Math.max(1.5, 0.045 * p[3]);
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
       return;
     }
     const size = (fx.cells > 1 ? 0.05 : fx.kind === "head" ? 0.16 : fx.kind === "strobe" ? 0.2 : 0.1) * p[3];

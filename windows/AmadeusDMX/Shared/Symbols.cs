@@ -25,13 +25,13 @@ public static class Symbols
         ["music.note.list"] = "", ["music.quarternote.3"] = "", ["music.mic"] = "",
         ["sun.max"] = "", ["sun.max.trianglebadge.exclamationmark.fill"] = "",
         ["cable.connector"] = "", ["cable.connector.slash"] = "", ["shippingbox"] = "", ["shippingbox.fill"] = "",
-        ["link.circle.fill"] = "",
+        ["link.circle.fill"] = "", ["link"] = "\uE71B", ["link.badge.plus"] = "\uE71B", ["square.on.square.dashed"] = "\uE8C8",
         // common actions
         ["plus"] = "", ["plus.circle"] = "\uECC8", ["minus"] = "", ["minus.circle"] = "", ["minus.circle.fill"] = "",
         ["checkmark"] = "", ["checkmark.circle"] = "", ["checkmark.circle.fill"] = "", ["checkmark.seal.fill"] = "",
         ["checklist"] = "", ["xmark.circle.fill"] = "", ["trash"] = "", ["pencil"] = "",
         ["folder"] = "", ["printer"] = "", ["magnifyingglass"] = "", ["key"] = "", ["key.fill"] = "",
-        ["clock"] = "", ["info.circle"] = "", ["doc.on.doc"] = "", ["doc.text"] = "", ["doc.badge.arrow.up"] = "\uE8B5", ["doc"] = "\uE8A5", ["doc.richtext"] = "\uE8A5", ["ruler"] = "\uED5E",
+        ["calendar"] = "\uE787", ["slider.horizontal.below.rectangle"] = "\uE9E9", ["clock"] = "", ["info.circle"] = "", ["doc.on.doc"] = "", ["doc.text"] = "", ["doc.badge.arrow.up"] = "\uE8B5", ["doc"] = "\uE8A5", ["doc.richtext"] = "\uE8A5", ["ruler"] = "\uED5E",
         ["questionmark.circle.fill"] = "\uE9CE",
         ["plus.square.on.square"] = "", ["arrow.counterclockwise"] = "", ["arrow.triangle.2.circlepath"] = "",
         ["arrow.down.circle"] = "", ["arrow.up.circle"] = "", ["arrow.down.to.line"] = "", ["arrow.up.to.line"] = "",
@@ -45,9 +45,9 @@ public static class Symbols
         ["puzzlepiece.extension"] = "", ["puzzlepiece.extension.fill"] = "",
         // the show
         ["bolt.fill"] = "", ["lightbulb.fill"] = "", ["lightbulb.max"] = "", ["light.strip.2"] = "",
-        ["light.panel"] = "", ["light.recessed"] = "", ["cloud.fog"] = "", ["cloud.fog.fill"] = "", ["timer"] = "", ["metronome"] = "\uE916", ["externaldrive.badge.checkmark"] = "\uE74E", ["repeat"] = "", ["moon.stars"] = "",
-        ["moon.zzz"] = "", ["person.2"] = "", ["person.3"] = "", ["person.3.fill"] = "",
-        ["person.3.sequence"] = "", ["figure.dance"] = "", ["figure.run"] = "", ["figure.walk.motion"] = "",
+        ["rectangle.split.3x1"] = "\uE8A9", ["light.panel"] = "", ["light.recessed"] = "", ["cloud.fog"] = "", ["cloud.fog.fill"] = "", ["timer"] = "", ["metronome"] = "\uE916", ["externaldrive.badge.checkmark"] = "\uE74E", ["repeat"] = "", ["moon.stars"] = "",
+        ["moon.haze"] = "\uE708", ["wind"] = "", ["moon.zzz"] = "", ["person.2"] = "", ["person.3"] = "", ["person.3.fill"] = "",
+        ["person.3.sequence"] = "", ["figure.dance"] = "", ["figure.run"] = "", ["figure.walk.motion"] = "", ["video"] = "", ["figure.walk"] = "",
         ["film.stack"] = "", ["chart.bar"] = "", ["building.2"] = "", ["building.columns"] = "",
         ["square.grid.2x2"] = "", ["square.grid.3x3"] = "", ["squareshape.split.3x3"] = "",
         ["square.3.layers.3d.down.right"] = "", ["rectangle.stack"] = "", ["rectangle.dashed"] = "",
@@ -59,9 +59,13 @@ public static class Symbols
         ["tv"] = "\uE7F4", ["paintpalette"] = "\uE790", ["bolt"] = "\uE945", ["cloud"] = "\uE753", ["guitars"] = "\uE8D6",
         ["airplane"] = "\uE709", ["headphones"] = "\uE7F6", ["gamecontroller"] = "\uE7FC", ["circle"] = "\uEA3A",
         // the Set page, the wizard
-        ["rays"] = "\uE945", ["lightbulb"] = "\uEA80",
+        ["rays"] = "\uE945", ["lightbulb"] = "\uEA80", ["heart"] = "\uEB51",
         // the rig editor
-        ["lamp.floor"] = "\uEA80", ["square"] = "\uE739", ["star.circle"] = "\uE734", ["star.circle.fill"] = "\uE735",
+        ["lamp.floor"] = "\uEA80", ["capsule.portrait"] = "", ["square"] = "\uE739", ["star.circle"] = "\uE734", ["star.circle.fill"] = "\uE735",
+        // the groups panel
+        ["star"] = "\uE734", ["star.fill"] = "\uE735", ["square.3.layers.3d"] = "\uE81E",
+        // the rig editor's group table
+        ["plus.rectangle.on.rectangle"] = "\uE8C8", ["ellipsis.circle"] = "\uE712",
     };
 
     public static string Glyph(string symbol) =>

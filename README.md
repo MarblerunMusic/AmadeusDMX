@@ -21,7 +21,7 @@ from a gentle warm-up to the final party bangers, beat-exact, phrase by phrase.
 
 ![macOS 26](https://img.shields.io/badge/macOS-26%2B-555?style=flat-square)
 ![Windows 10 22H2 · 11](https://img.shields.io/badge/Windows-10_22H2_·_11-555?style=flat-square)
-![Free and open source](https://img.shields.io/badge/free_and_open_source-MIT-2ea44f?style=flat-square)
+![Free, source available](https://img.shields.io/badge/free,_source_available-PolyForm_Shield-2ea44f?style=flat-square)
 ![Art-Net · sACN · USB DMX](https://img.shields.io/badge/Art--Net_·_sACN_·_USB_DMX-555?style=flat-square)
 ![Status: beta](https://img.shields.io/badge/status-beta-orange?style=flat-square)
 
@@ -355,9 +355,10 @@ instead of writing the same one again. You need a free GitHub account.
      the software to do.
 3. **Attach what helps us see it.** A short phone video of the lights with the music audible is gold. Add the
    app's version (Settings › General), your fixtures and DMX interface, and when it matters the files from your
-   data folder: your set and rig (`config/sets/`, `config/rigs/`) and the live show's log (`.cache/live.log`).
-   The data folder is `~/Library/Application Support/Amadeus DMX` on a Mac and `%LOCALAPPDATA%\Amadeus DMX` on
-   Windows. Drag the files into the issue.
+   data folder: your set and rig (`config/sets/`, `config/rigs/`) and the live show's log (`.cache/live.log`;
+   earlier runs, after a restart, are in `.cache/logs/`). The data folder is
+   `~/Library/Application Support/Amadeus DMX` on a Mac and `%LOCALAPPDATA%\Amadeus DMX` on Windows. Drag the
+   files into the issue.
 4. **We reply on the issue**, label it (`fixture`, `sync`, `windows`, `safety`, …) and may ask you to try
    something. Fixes ship in the next release and the app updates itself; when it's fixed, we close the issue
    with the version that has it.
@@ -447,8 +448,9 @@ python3 -m venv .venv
 
 ### Contributing and license
 
-Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Amadeus DMX is MIT licensed
-([LICENSE](LICENSE)); fixture definitions converted from QLC+ are Apache-2.0, from the Open Fixture Library MIT
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Amadeus DMX is free to use, gigs
+included, under the [PolyForm Shield License 1.0.0](LICENSE): you may use, change and share it, but not offer a
+product that competes with it (versions up to 1.12.1 stay MIT); fixture definitions converted from QLC+ are Apache-2.0, from the Open Fixture Library MIT
 and from the DMXControl DDF library CC BY-SA 4.0 (a data file of its own), and the optional instrument models
 are non-commercial, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

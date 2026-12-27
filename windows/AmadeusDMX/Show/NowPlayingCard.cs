@@ -5,13 +5,54 @@ namespace AmadeusDMX;
 
 public sealed class NowPlayingCard(AppModel model)
 {
+    /// The banner's program: the track's own, else the operator's Sequencing Boost on the show of looks.
+    string Program(Hello h) => h.Program.Length == 0 && model.Feed.Arc?.SequencingBoost == true ? "sequencing" : h.Program;
+
+    /// The banner's off button: the program switched on by hand, switched off where it was switched on.
+    Action? ProgramOff(string program, bool playing) => program switch
+    {
+        "ambience" => () => model.Feed.Send(ArcMessage.Prefs(new() { ["ambience"] = "off" })),
+        // (the show of looks with the operator's Boost: back to the show's own way)
+        "sequencing" => () => model.Feed.Send(ArcMessage.Prefs(new() { ["sequencing"] = "auto" })),
+        "timecode" or "lightshow" when playing => () => model.SetPlayProgram(PlayProgram.Looks),   // a track on its own
+        "timecode" or "lightshow" => () => model.Feed.Send(ArcMessage.Lightshow(false)),          // the night card's Timecode Show
+        _ => null,
+    };
+
+    /// Turn Off pressed: on which program, when (it says so until the program has gone, or for a while).
+    (string Program, DateTime At)? _turningOff;
+    string? _bannerShown;   // the banner as last built: program and note (the arc only rebuilds the card when it changes)
+
+    /// What the banner says after Turn Off while the program still plays: the new plan waiting for the next phrase,
+    /// or being made (null: not pressed, or long ago: the button again).
+    string? OffNote(string program)
+    {
+        if (_turningOff is not { } t || t.Program != program || (DateTime.Now - t.At).TotalSeconds >= 60) return null;
+        var replan = model.Feed.Arc?.Replan;
+        if (replan is { State: "waiting", In: { } s }) return L("Off in {0} s", (int)Math.Ceiling(s));
+        if (replan is { State: "waiting" }) return L("Off with the next track");
+        return L("Turning off…");
+    }
+
+    FrameworkElement? Banner(Hello h, bool playing)
+    {
+        var program = Program(h);
+        if (_turningOff?.Program != program) _turningOff = null;   // gone (or another one now): switched on again, the button
+        _bannerShown = BannerKey();
+        var off = ProgramOff(program, playing);
+        return ProgramBanner.Build(program, off is null ? null : () => { _turningOff = (program, DateTime.Now); off(); }, OffNote(program));
+    }
+
+    string BannerKey() => model.Feed.Hello is { } h ? $"{Program(h)}|{OffNote(Program(h))}" : "";
+
     readonly PadsCard _pads = new(model);  // (one for the card's life: its MIDI and keys outlive a rebuild)
 
     public FrameworkElement Build()
     {
         // rebuilt when the state, the track, the phrase or the guard changes; the times follow the feed by themselves
         var live = UI.Live(model, Content, nameof(AppModel.ShowState), nameof(AppModel.ShowTitle), nameof(AppModel.DjWaiting), nameof(AppModel.CurrentSet), nameof(AppModel.TimecodeNote))
-            .Bind(model.Feed, [nameof(LiveFeed.Hello), nameof(LiveFeed.Phrase), nameof(LiveFeed.LaserGuard)], c => c.Rebuild(Content));
+            .Bind(model.Feed, [nameof(LiveFeed.Hello), nameof(LiveFeed.Phrase), nameof(LiveFeed.LaserGuard)], c => c.Rebuild(Content))
+            .Bind(model.Feed, nameof(LiveFeed.Arc), c => { if (BannerKey() != _bannerShown) c.Rebuild(Content); });
         return ShowUI.Glass(live).MaxWidth(420).Leading();
     }
 
@@ -34,13 +75,13 @@ public sealed class NowPlayingCard(AppModel model)
             next is null ? null : Metric.Build("", $"→ {next.Section}", bind: t => t.Text = NowPlaying.NextValue(next, feed.Time), feed: feed));
         var rows = new List<UIElement?>
         {
-            ProgramBanner.Build(h.Program),
+            Banner(h, state.Kind == ShowStateKind.Playing),
             UI.HStack(8,
                 UI.Icon(state.Kind == ShowStateKind.Playing ? "music.note" : "dot.radiowaves.left.and.right").Secondary(),
                 UI.Text(h.Title, Font.Headline).Lines(1),
                 GenreChip.Build(h.Genre, h.GenreSource, h.Style)),
             metrics.Leading(),
-            d is null ? null : IntensityPips.Build(d.Intensity).Leading(),
+            d is null ? null : MomentLine.Build(model, d, i, h.Plan.Count),
             _pads.Build(),  // a timecode show playing live: the feel dial and the expressive pads
             state.Kind == ShowStateKind.Playing ? TimecodeSwitch() : null,  // a track on its own (a live show: the night card)
             state.Kind == ShowStateKind.Playing && model.TimecodeNote is { } note  // writing it (step by step), or where it came from
@@ -86,6 +127,33 @@ public static class Metric
         if (color is not null) v.Foreground = color;
         if (bind is not null && feed is not null) v.Bind(feed, nameof(LiveFeed.Time), bind);
         return UI.VStack(1, v, UI.Text(label, Font.Caption).Secondary().Leading());
+    }
+}
+
+/// The moment the director is lighting (it used to head the inspector): intensity, palette, which phrase, and Why,
+/// which opens the director's reasoning for it.
+public static class MomentLine
+{
+    public static FrameworkElement Build(AppModel model, Decision decision, int phrase, int phrases)
+    {
+        var swatches = UI.HStack(3, [.. Palettes.Colors(decision.Palette).Select(c => (UIElement)new Border
+        {
+            Width = 9, Height = 9, CornerRadius = new CornerRadius(2), Background = Tint.Brush(Tint.From(c)),
+        })]).Tooltip(L("Palette: {0}", Capitalized(decision.Palette)));
+        // the side column open on the Director tab: back to the night; else the Director tab, opening the column
+        bool Showing() => model.ShowInspector && model.SideTab == SideTab.Director;
+        var why = UI.Button("", () =>
+            {
+                if (Showing()) model.SideTab = SideTab.Night;
+                else { model.SideTab = SideTab.Director; model.ShowInspector = true; }
+            }).Borderless().Font(Font.Caption)
+            .Bind(model, [nameof(AppModel.ShowInspector), nameof(AppModel.SideTab)], b =>
+            {
+                b.Content = Showing() ? L("Why ‹") : L("Why ›");
+                b.Tooltip(Showing() ? L("Back to the night's controls") : L("What the director decided for this phrase, and how sure it was"));
+            });
+        var count = UI.Text(L("phrase {0}/{1}", phrase + 1, phrases), Font.Caption2).Secondary();
+        return UI.HStack(10, IntensityPips.Build(decision.Intensity), swatches, count, UI.Spacer(4), why);
     }
 }
 

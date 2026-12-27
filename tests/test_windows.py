@@ -129,9 +129,10 @@ def test_requirements_pick_each_systems_packages():
         return {r.name for r in reqs if r.marker is None or r.marker.evaluate(env)}
 
     win, mac = wanted("win32"), wanted("darwin")
-    assert {"comtypes", "zeroconf", "aalink"} <= win and not {"python-rtmidi", "pyobjc-core"} & win
-    assert {"python-rtmidi", "pyobjc-core", "pyobjc-framework-ApplicationServices", "aalink"} <= mac
+    assert {"comtypes", "zeroconf"} <= win and not {"python-rtmidi", "pyobjc-core"} & win
+    assert {"python-rtmidi", "pyobjc-core", "pyobjc-framework-ApplicationServices"} <= mac
     assert not {"comtypes", "zeroconf"} & mac
+    assert "aalink" not in win | mac  # GPL: never shipped inside the apps (PolyForm Shield, see LICENSE)
     assert all("==" in str(r.specifier) for r in reqs)  # pinned, as the apps ship them
 
 
@@ -184,11 +185,11 @@ def test_sysex_is_put_together_across_winmms_buffers():
     assert sx.feed(b"\x05\xf7") == []  # stray bytes outside a message
 
 
-def test_mixxx_on_windows_says_how_to_get_the_port(monkeypatch):
+def test_mixxx_on_windows_says_how_to_get_the_port(monkeypatch, tmp_path):
     from amadeus.show.sources import mixxx, winmidi
 
     monkeypatch.setattr(mixxx.sys, "platform", "win32")
-    monkeypatch.setattr(mixxx, "SETTINGS", [])
+    monkeypatch.setattr(mixxx, "SETTINGS", [tmp_path / "Mixxx"])
     monkeypatch.setattr(mixxx, "Resolver", lambda: None)
     monkeypatch.setattr(winmidi, "input_names", lambda: ["Microsoft GS Wavetable Synth"])
     with pytest.raises(SystemExit, match="loopMIDI"):
@@ -334,6 +335,31 @@ def test_djays_window_is_looked_for_with_ui_automation():
     w = djay.UiaWindow()
     assert w.scan() is False and w.decks() == []  # no djay on the test machine: nothing found, nothing raised
     assert w.value(djay.label(djay.ELAPSED, 1)) is None
+
+
+@windows_only
+def test_djays_window_needs_nothing_written_in_the_program_folder():
+    """Installed for all users, with Windows' files dated otherwise than on the build machine: comtypes made its
+    wrapper again, in Program Files, and the show stopped as it started."""
+    if importlib.util.find_spec("comtypes") is None:
+        pytest.skip("needs comtypes")
+    code = """
+import builtins, comtypes.client
+from comtypes.client import _generate
+_generate._get_existing_module = lambda tlib: None  # as when the dates differ
+real = builtins.open
+def guarded(file, mode="r", *a, **kw):
+    if "w" in mode and "gen" in str(file):
+        raise PermissionError(13, "Permission denied", str(file))
+    return real(file, mode, *a, **kw)
+builtins.open = guarded
+from amadeus.show.sources import djay
+djay.UiaWindow().scan()
+print("window ok")
+"""
+    code = "import sys; sys.coinit_flags = 0" + code
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert "window ok" in r.stdout, r.stderr
 
 
 @windows_only

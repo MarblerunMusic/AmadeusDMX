@@ -49,6 +49,11 @@ function Write-Settings($App, $Dir) {
         $settings.UpdateFeedUrl = $App.Feed
         $settings.UpdatePublicEdKey = (Get-Content -Raw $PublicKey).Trim()
     }
+    # Send Feedback's relay (feedback-relay/): from the build ($env:FEEDBACK_RELAY, a GitHub secret in releases), never
+    # from the source; without it the window opens the mail app
+    # from the build ($env:FEEDBACK_RELAY), or a local build: `git config amadeus.feedbackRelay https://…` (not committed)
+    $relay = if ($env:FEEDBACK_RELAY) { $env:FEEDBACK_RELAY } else { try { (git -C $Root config --get amadeus.feedbackRelay 2>$null) } catch { $null } }
+    if ($relay -and $App.Name -eq 'AmadeusDMX') { $settings.FeedbackRelay = "$relay".Trim() }
     $settings | ConvertTo-Json | Set-Content -Encoding utf8NoBOM (Join-Path $Dir 'appsettings.json')
 }
 

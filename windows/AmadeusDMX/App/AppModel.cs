@@ -19,6 +19,27 @@ public sealed class AppModel : Observable
     public EngineProcess Setup { get; } = new("setup");
     /// Installs an optional pack (Settings › General).
     public EngineProcess PackInstall { get; } = new("packs");
+    /// The optional packs and whether they're there (null: not read yet), the one being installed, and the last that
+    /// failed: Settings › General and the Show page's prompt share them.
+    IReadOnlyList<PackInfo>? _packs;
+    public IReadOnlyList<PackInfo>? Packs { get => _packs; private set => Set(ref _packs, value); }
+    string? _packInstalling, _packFailed;
+    public string? PackInstalling { get => _packInstalling; private set => Set(ref _packInstalling, value); }
+    public string? PackFailed { get => _packFailed; private set => Set(ref _packFailed, value); }
+    /// "Not Now" on the prompt for Genre recognition: until the app starts again. "Don't Ask Again": for good.
+    bool _genrePackLater;
+    public bool GenrePackLater { get => _genrePackLater || Defaults.Standard.Bool("genrePackNever"); private set => Set(ref _genrePackLater, value); }
+    public void HideGenrePack(bool forGood)
+    {
+        if (forGood) Defaults.Standard.Set("genrePackNever", true);
+        GenrePackLater = true;
+    }
+    /// Instrument analysis, while it isn't installed (the decks' grey instruments icon installs it).
+    public PackInfo? MissingInstrumentPack => Packs?.FirstOrDefault(p => p.Name == "instruments" && !p.Installed);
+    /// Genre recognition, while it isn't installed: without it a track's genre is a guess, so the apps ask for it.
+    public PackInfo? MissingGenrePack => Packs?.FirstOrDefault(p => p.Name == "genre" && !p.Installed);
+    public async Task RefreshPacks() => Packs = Workspace is { } ws ? await ws.Packs() : [];
+
     /// Updates (NetSparkle; a release build only: App.cs gives it its updater).
     public Updates Updates { get; }
     public LiveFeed Feed { get; } = new();
@@ -49,7 +70,7 @@ public sealed class AppModel : Observable
     }
 
     /// Everything computed from the sets, rigs and the selection.
-    void Derived() => Changed(nameof(ShowLabel), nameof(Combinations), nameof(CurrentSet), nameof(CurrentRig), nameof(Mounted));
+    void Derived() => Changed(nameof(ShowLabel), nameof(Combinations), nameof(CurrentSet), nameof(CurrentRig), nameof(Mounted), nameof(DmxSetName), nameof(BenchSetName));
 
     /// The set on the rig, in words: "showcase on club".
     public string ShowLabel => SelectedSet.Length == 0 ? L("No Set") : L("{0} on {1}", SelectedSet, SelectedRig);
@@ -77,7 +98,20 @@ public sealed class AppModel : Observable
     public (string Rig, string Set)? MountPrompt { get => _mountPrompt; set => Set(ref _mountPrompt, value); }
     /// The Sets page edits this set (it has nothing to do with the show's choice).
     string _editingSet = "";
-    public string EditingSet { get => _editingSet; set => Set(ref _editingSet, value); }
+    public string EditingSet { get => _editingSet; set { if (Set(ref _editingSet, value)) Changed(nameof(BenchSetName)); } }
+    /// The DMX Output page: it outlives the page, so what you haven't saved is still there when you come back.
+    public DMXModel Dmx { get; } = new();
+    /// The set the DMX Output page shows, when you chose one there or came from the Sets page ("": the show's set).
+    string _dmxSet = "";
+    public string DmxSet { get => _dmxSet; set { if (Set(ref _dmxSet, value)) Changed(nameof(DmxSetName)); } }
+    public string DmxSetName => Sets.Any(s => s.Name == _dmxSet) ? _dmxSet : SelectedSet;
+    /// The Test Bench page: its lights and how you set them are still there when you come back.
+    public BenchModel Bench { get; } = new();
+    /// The set whose lights are on the bench ("": the one the Sets page shows).
+    string _benchSet = "";
+    public string BenchSet { get => _benchSet; set { if (Set(ref _benchSet, value)) Changed(nameof(BenchSetName)); } }
+    public string BenchSetName =>
+        Sets.Any(s => s.Name == _benchSet) ? _benchSet : Sets.Any(s => s.Name == EditingSet) ? EditingSet : SelectedSet;
     /// The Rigs page edits this rig, and the set placed on it whose placement is shown ("": the rig alone).
     /// Opening a rig shows a set on it (RigSetDefault), not the bare rig: that is what you came to see.
     string _editingRig = "", _editingRigSet = "";
@@ -140,6 +174,13 @@ public sealed class AppModel : Observable
 
     /// The sets placed on a rig.
     public IReadOnlyList<string> SetsOn(string rig) => Combinations.Where(c => c.Rig == rig).Select(c => c.Set).ToList();
+
+    /// <summary>The rig the set being edited hangs on: the show's rig when it is placed there, else the first rig it
+    /// is placed on (else the show's). A light test, check or calibration must use it: on a rig where the set isn't
+    /// placed its fixtures don't take part, so they can't be found.</summary>
+    public string EditingSetRig =>
+        SetsOn(SelectedRig).Contains(EditingSet) ? SelectedRig
+            : Combinations.FirstOrDefault(x => x.Set == EditingSet).Rig is { Length: > 0 } r ? r : SelectedRig;
 
     /// The set on the rig the page in front edits, when it isn't the show's own choice: what Start plays. The Rigs
     /// page: its rig with the set shown on it; the Sets page: its set on the show's rig when it hangs there, else on
@@ -214,8 +255,20 @@ public sealed class AppModel : Observable
     bool _runningWithDMX;
     bool _runningWallOnly;
     string? _remoteCode;
+    /// The side column of the show: the night (the show arc's controls) and, as a second tab, the director's
+    /// reasoning phrase by phrase (the moment itself is on the track card; its Why opens the Director tab).
     bool _showInspector = true;
     public bool ShowInspector { get => _showInspector; set => Set(ref _showInspector, value); }
+    /// The toolbar is short on room (a narrow window): the set, AI and mode menus show their icon only, so Start/Stop
+    /// and the Night Panel button never fall off its edge. Set by the toolbar itself (MainWindow.Toolbar).
+    bool _compactToolbar;
+    public bool CompactToolbar { get => _compactToolbar; set => Set(ref _compactToolbar, value); }
+    SideTab _sideTab = SideTab.Night;
+    public SideTab SideTab { get => _sideTab; set => Set(ref _sideTab, value); }
+    bool _cleanStage;
+    /// Clean Stage (for screen recordings): the stage alone in the window, no sidebar, toolbar, cards or inspector,
+    /// Show Cam filming. View › Clean Stage (Ctrl+Shift+C) or Escape to leave it.
+    public bool CleanStage { get => _cleanStage; set => Set(ref _cleanStage, value); }
 
     /// The brightness limiter (Workspace.LimiterLevel): a ceiling on every light while testing and setting up.
     /// 1 is off. The app starts at 100 %: a limiter left on from the afternoon's setup never dims the night's show.
@@ -301,6 +354,16 @@ public sealed class AppModel : Observable
         : line.Contains("written and saved") ? L("Written and saved for this set and rig: it plays from the saved show next time")
         : line.Contains("playing the saved show") ? L("Playing the saved show, written earlier for this set and rig")
         : null;
+    /// Counts the changes of a set's decision model: the toolbar's menu and the Settings page both show it.
+    int _directorChanges;
+    public int DirectorChanges { get => _directorChanges; private set => Set(ref _directorChanges, value); }
+
+    public async Task SetDirector(string value)
+    {
+        await Api.SetDirector(value, SelectedRig, SelectedSet);
+        DirectorChanges++;
+    }
+
     bool _setupReady;
     public bool SetupReady { get => _setupReady; private set => Set(ref _setupReady, value); }
     string? _aiKeyChecked;
@@ -330,7 +393,8 @@ public sealed class AppModel : Observable
         Engine.PropertyChanged += (_, e) => { if (e.PropertyName is nameof(EngineProcess.State) or nameof(EngineProcess.IsRunning)) ShowChanged(); };
         Feed.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(LiveFeed.State) or nameof(LiveFeed.Hello) or nameof(LiveFeed.Decks)) ShowChanged();
+            if (e.PropertyName is nameof(LiveFeed.State) or nameof(LiveFeed.Hello) or nameof(LiveFeed.Decks) or nameof(LiveFeed.Dj)) ShowChanged();
+            if (e.PropertyName is nameof(LiveFeed.Dj) && Feed.Dj == "sending" && FollowsDjay) Defaults.Standard.Set(DjayHelp.WorkedKey, true);
         };
         EngineProcess.StopLeftover("show");
         EngineProcess.StopLeftover("setup");
@@ -383,6 +447,18 @@ public sealed class AppModel : Observable
 
     /// Installs an optional pack; afterwards the engine runs with it (a release: the packs' environment).
     public async Task<bool> InstallPack(string name)
+    {
+        if (PackInstalling is not null) return false;
+        PackFailed = null;
+        PackInstalling = name;
+        var ok = await RunPackInstall(name);
+        await RefreshPacks();
+        PackInstalling = null;
+        if (!ok) PackFailed = name;
+        return ok;
+    }
+
+    async Task<bool> RunPackInstall(string name)
     {
         if (Workspace is not { } ws || PackInstall.IsRunning) return false;
         // the setup service first: it may run the packs' own python.exe, which Windows won't let the install
@@ -480,7 +556,7 @@ public sealed class AppModel : Observable
 
     public ShowState ShowState => Engine.State.Kind switch
     {
-        EngineStateKind.Failed => ShowState.Failed(Engine.State.Reason),
+        EngineStateKind.Failed => ShowState.Failed(PlainFailure.Text(Engine.State.Reason, PlayingFile is null ? DjName : null)),
         EngineStateKind.Starting => ShowState.Starting,
         EngineStateKind.Running when PlayingFile is not null =>
             Feed.State == FeedState.Connected && Feed.Hello is not null ? ShowState.Playing : ShowState.Starting,
@@ -500,15 +576,65 @@ public sealed class AppModel : Observable
     /// Who the show waits for or follows, for people: the DJ laptop, else the DJ software.
     public string DjName => RemoteDJ ?? LiveSource?.App ?? "VirtualDJ";
 
+    /// The live show follows djay on this computer (not a DJ laptop's, through Amadeus Link).
+    bool FollowsDjay => RemoteDJ is null && LiveSource?.Name == DjayHelp.Source;
+
     /// What to do while the show waits for the DJ software.
     public string DjWaiting => RemoteDJ is { } r ? L("Waiting for {0}…", r)
+        : FollowsDjay ? DjayHelp.Waiting(Feed.Dj)
         : LiveSource?.Waiting ?? L("Load a track in VirtualDJ with AmadeusLink as master effect.");
 
     /// The show's state for people: "Waiting for djay Pro" rather than a fixed name.
     public string ShowTitle => ShowState.Kind == ShowStateKind.WaitingForDJ ? L("Waiting for {0}", DjName) : ShowState.Title;
 
     /// The DJ software Start (Ctrl+R) follows: the last one chosen in the Start menu.
-    public string NextSourceName => Workspace?.DJSource(Defaults.Standard.String("djSource") ?? "vdj")?.App ?? "VirtualDJ";
+    public string NextSourceName => Workspace?.DJSource(NextSource)?.App ?? "VirtualDJ";
+    static string NextSource => Defaults.Standard.String("djSource") ?? "vdj";
+
+    /// Start a live show as the operator asks for it (the Start button, its menu, Ctrl+R): with djay on this computer
+    /// first what it needs, until it has been followed here once; with Mixxx how to make its MIDI port, while there is
+    /// none (without it the engine can't start). `edited`: plays what is being edited.
+    public async Task AskAndStartLive(XamlRoot? root, string? source = null, bool edited = true)
+    {
+        if ((source ?? NextSource) == DjayHelp.Source && root is not null && !Defaults.Standard.Bool(DjayHelp.WorkedKey))
+        {
+            if (_asking) return;  // (Ctrl+R again while the note is open)
+            _asking = true;
+            ContentDialogResult answer;
+            try
+            {
+                answer = await Dialogs.Show(new ContentDialog
+                {
+                    XamlRoot = root, Title = DjayHelp.NoteTitle, Content = UI.Text(DjayHelp.Note).Wrap(), PrimaryButtonText = L("Start Show"),
+                    SecondaryButtonText = L("Open the Guide"), CloseButtonText = L("Cancel"), DefaultButton = ContentDialogButton.Primary,
+                });
+            }
+            finally { _asking = false; }
+            if (answer == ContentDialogResult.Secondary) Dialogs.OpenURL(HelpLinks.DjayWindows);
+            if (answer != ContentDialogResult.Primary || EngineRunning) return;
+        }
+        if ((source ?? NextSource) == MixxxHelp.Source && root is not null && MixxxHelp.NeedsPort(MidiPorts.Inputs(), Workspace?.IntegrationText(MixxxHelp.Source, "port")))
+        {
+            if (_asking) return;
+            _asking = true;
+            ContentDialogResult answer;
+            try
+            {
+                answer = await Dialogs.Show(new ContentDialog
+                {
+                    XamlRoot = root, Title = MixxxHelp.NoPortTitle, Content = UI.Text(MixxxHelp.Port).Wrap(), PrimaryButtonText = L("Get loopMIDI"),
+                    SecondaryButtonText = L("Open the Guide"), CloseButtonText = L("Cancel"), DefaultButton = ContentDialogButton.Primary,
+                });
+            }
+            finally { _asking = false; }
+            if (answer == ContentDialogResult.Primary) Dialogs.OpenURL(HelpLinks.LoopMidi);
+            if (answer == ContentDialogResult.Secondary) Dialogs.OpenURL(HelpLinks.MixxxWindows);
+            return;  // the port has to be there before Mixxx and the show start
+        }
+        if (edited) TakeEdited();
+        StartLive(source: source);
+    }
+    bool _asking;
 
     /// With a DJ laptop: whether Windows Firewall keeps its decks (UDP) away from the engine.
     FirewallWatch? _engineFirewall;
@@ -688,6 +814,9 @@ public sealed class AppModel : Observable
         return input;
     }
 }
+
+/// The show's side column: the night's controls, or the director's reasoning.
+public enum SideTab { Night, Director }
 
 /// How a track on its own is played (Start › Play a Track…).
 public enum PlayProgram { Looks, Timecode }

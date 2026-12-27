@@ -71,6 +71,7 @@ struct EditorInspector: View {
                 Text("Drag a group or a fixture onto a truss in the stage: a group hangs in a row. Click a group to select it all.")
             }
         }
+        MainCharacterSection(editor: editor)
         SwiftUI.Section("Fixtures by Model") {
             if fixtures.isEmpty {
                 Text("The set has no fixtures yet.").foregroundStyle(.secondary)
@@ -152,10 +153,10 @@ struct EditorInspector: View {
             ForEach(editor.doc.trusses) { t in
                 Button { editor.selection = .truss(t.id) } label: {
                     HStack {
-                        Image(systemName: t.vertical ? "building.columns" : t.isRing ? "circle" : t.isCarre ? "square" : t.isScaffold ? "squareshape.split.3x3" : "square.split.bottomrightquarter")
+                        Image(systemName: t.vertical ? "building.columns" : t.isRing ? "circle" : t.isCarre ? "square" : t.isScaffold ? "squareshape.split.3x3" : t.isCase ? "shippingbox" : "square.split.bottomrightquarter")
                         Text(t.id)
                         Spacer()
-                        Text("\(t.isRing ? ringName(t) : t.isCarre ? carreName(t) : t.isScaffold ? scaffoldName(t) : "\(t.lengthM.formatted()) m") · \(fixtures.filter { $0.truss == t.id }.count) fixtures")
+                        Text("\(t.isRing ? ringName(t) : t.isCarre ? carreName(t) : t.isScaffold ? scaffoldName(t) : t.isCase ? caseName(t) : "\(t.lengthM.formatted()) m") · \(fixtures.filter { $0.truss == t.id }.count) fixtures")
                             .foregroundStyle(.secondary).font(.caption)
                     }
                 }
@@ -222,7 +223,7 @@ private struct ModelGroupRow: View {
             }
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: FixtureIcon.symbol(def?.kind)).foregroundStyle(.tint).frame(width: 20)
+                Image(systemName: FixtureIcon.symbol(def?.iconLook)).foregroundStyle(.tint).frame(width: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(fixtures.count)× \(def?.name ?? key)").lineLimit(1)
                     Text(waiting.isEmpty ? "all mounted" : "\(waiting.count) waiting")
@@ -235,7 +236,7 @@ private struct ModelGroupRow: View {
             .contentShape(.rect)
             .onTapGesture { editor.select(fixtures: fixtures.map(\.id)) }
             .draggable(RigEditorModel.payload(dragIDs)) {
-                Label("\(dragIDs.count)× \(def?.model ?? key)", systemImage: FixtureIcon.symbol(def?.kind))
+                Label("\(dragIDs.count)× \(def?.model ?? key)", systemImage: FixtureIcon.symbol(def?.iconLook))
                     .padding(8).background(.regularMaterial, in: .capsule)
             }
         }
@@ -286,7 +287,11 @@ private struct MultiFixtureInspector: View {
                 .pickerStyle(.segmented)
             }
         }
-        let heads = fixtures.filter { !$0.waiting && editor.definition($0.key)?.isMoving == true }
+        let lights = fixtures.filter { !$0.waiting && DjSpotSection.can(editor.definition($0.key)) }
+        if !lights.isEmpty {
+            DjSpotSection(editor: editor, ids: Set(lights.map(\.id)))
+        }
+        let heads = fixtures.filter { !$0.waiting && editor.definition($0.key)?.isMoving == true && !editor.doc.djSpot($0.id) }
         if !heads.isEmpty {
             HeadGroupSection(editor: editor, ids: Set(heads.map(\.id)))
         }
@@ -374,6 +379,39 @@ struct HeadGroupSection: View {
     }
 }
 
+/// The selected lights as DJ spots (amadeus/engine/djspot.py): they light the DJ all night and play in no look. Kept
+/// on the rig: the same light lights the DJ in one venue and plays in the show in another.
+struct DjSpotSection: View {
+    let editor: RigEditorModel
+    let ids: Set<String>
+
+    /// A light that can light the DJ: a head, a par, a bar, a blinder (not a laser, a strobe or smoke).
+    static func can(_ def: FixtureDefinition?) -> Bool {
+        guard let def else { return false }
+        return [.head, .par, .blinder].contains(def.elementKind)
+    }
+
+    var body: some View {
+        let on = ids.filter { editor.doc.djSpot($0) }
+        SwiftUI.Section {
+            Toggle(isOn: Binding(get: { !on.isEmpty && on.count == ids.count },
+                                 set: { editor.setDjSpot(ids, $0) })) {
+                Text(ids.count == 1 ? "Lights the DJ" : "Light the DJ")
+            }
+            .help("A DJ spot takes no part in the show: it lights the DJ all night, with just enough light")
+            if !on.isEmpty && on.count < ids.count {
+                Text("\(on.count) of the \(ids.count) light the DJ.").font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("DJ Spot")
+        } footer: {
+            Text("A DJ spot lights the DJ all night, through blackouts, strobes and between tracks, in a soft warm white. "
+                 + "Amadeus works out how much light it gives from how strong it is, how far it is from the DJ and how "
+                 + "bright the stage is around them. A moving head aims at the DJ and zooms to frame them.")
+        }
+    }
+}
+
 /// Where the row of the selected tilting bars points (amadeus/engine/barrow.py). The show plays the bars standing
 /// side by side as one row, so the choice goes to the whole row.
 struct BarRowSection: View {
@@ -422,6 +460,11 @@ func scaffoldName(_ t: Truss) -> String { "\(t.lengthM.formatted()) × \(t.zM.fo
 /// "3 × 3 m".
 func carreName(_ t: Truss) -> String { "\(t.carreWidth.formatted()) × \(t.carreDepth.formatted()) m" }
 
+/// "1 × 0.6 m, lid at 0.7 m".
+func caseName(_ t: Truss) -> String {
+    "\(t.lengthM.formatted()) × \(t.caseDepth.formatted()) m, lid at \(t.zM.formatted(.number.precision(.fractionLength(0...2)))) m"
+}
+
 /// "Ø 4 m circle" / "Ø 6 m half circle".
 func ringName(_ t: Truss) -> String {
     let d = (t.diameterM ?? 4).formatted()
@@ -437,13 +480,14 @@ struct TrussInspector: View {
         SwiftUI.Section {
             HStack {
                 Image(systemName: truss.vertical ? "building.columns" : truss.isRing ? "circle" : truss.isCarre ? "square" : truss.isScaffold ? "squareshape.split.3x3"
-                      : truss.isStand ? "lamp.floor" : "square.split.bottomrightquarter")
+                      : truss.isStand ? "lamp.floor" : truss.isCase ? "shippingbox" : "square.split.bottomrightquarter")
                     .font(.title2).foregroundStyle(.tint)
                 VStack(alignment: .leading) {
                     Text(truss.id).font(.headline)
                     Text(truss.vertical ? "Tower, box truss 30 cm" : truss.isRing ? "Round truss, \(ringName(truss))"
                          : truss.isCarre ? "Carré \(carreName(truss)), on four legs"
                          : truss.isScaffold ? "Scaffold \(scaffoldName(truss)), \(truss.scaffoldBays) bays, \(truss.scaffoldLifts) lifts"
+                         : truss.isCase ? "Flight case \(caseName(truss))"
                          : truss.type == "tbar" ? "T-bar stand, on one tripod" : truss.isStand ? "Light bridge, on two tripods"
                          : "Box truss (quatro), 30 cm").font(.caption).foregroundStyle(.secondary)
                 }
@@ -457,6 +501,10 @@ struct TrussInspector: View {
             }
             if truss.isScaffold {
                 Text("A wall of tube, standing on the floor. Drag fixtures up and down it: they clamp to its ledgers, and the LED wall hangs on its front.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if truss.isCase {
+                Text("A road case on the floor as a riser: one or two fixtures stand on its lid, one in the middle or two side by side.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if truss.isCarre {
@@ -518,6 +566,15 @@ struct TrussInspector: View {
                 }), in: 0.5...3, step: 0.25) {
                     LabeledContent("Lift", value: metres(truss.liftM ?? 1))
                 }
+            } else if truss.isCase {
+                Stepper(value: binding(\.lengthM), in: 0.4...2.5, step: 0.1) {
+                    LabeledContent("Length", value: metres(truss.lengthM))
+                }
+                Stepper(value: Binding(get: { truss.caseDepth }, set: { v in
+                    editor.updateTruss(truss.id, "Change Depth") { $0.depthM = v }
+                }), in: 0.3...1.5, step: 0.1) {
+                    LabeledContent("Depth", value: metres(truss.caseDepth))
+                }
             } else {
             Stepper(value: binding(\.lengthM), in: 0.5...20, step: 0.5) {
                 LabeledContent("Length", value: metres(truss.lengthM))
@@ -527,9 +584,9 @@ struct TrussInspector: View {
             ValueSlider(title: "Depth (y)", value: binding(\.yM), range: -14...4, step: 0.25)
             if !truss.vertical {
                 if !truss.isScaffold {
-                ValueSlider(title: "Height", value: binding(\.zM), range: truss.isStand
+                ValueSlider(title: truss.isCase ? "Lid height" : "Height", value: binding(\.zM), range: truss.isCase ? 0.3...1.8 : truss.isStand
                             ? (truss.minHeightM ?? 1)...max((truss.minHeightM ?? 1) + 0.1, truss.maxHeightM ?? 4)
-                            : 0.5...max(2, editor.doc.stage.ceilingM), step: truss.isStand ? 0.05 : 0.1)
+                            : 0.5...max(2, editor.doc.stage.ceilingM), step: truss.isStand || truss.isCase ? 0.05 : 0.1)
                 }
                 ValueSlider(title: "Rotation", value: binding(\.rotDeg), range: -180...180, step: 15, unit: "°")
             }
@@ -545,7 +602,7 @@ struct TrussInspector: View {
                 .help("What the stand carries: a plain tube, or a triangle of deco truss")
             }
         }
-        if !truss.vertical {
+        if !truss.vertical && !truss.isCase {
             SwiftUI.Section("Lights") {
                 Picker("Aim", selection: Binding(get: { truss.aim ?? "" }, set: { v in
                     editor.updateTruss(truss.id, "Change Aim") { $0.aim = v.isEmpty ? nil : v }
@@ -588,7 +645,7 @@ struct FixtureInspector: View {
         let truss = editor.doc.trusses.first { $0.id == fixture.truss }
         SwiftUI.Section {
             HStack {
-                Image(systemName: icon(def?.kind)).font(.title2).foregroundStyle(.tint)
+                Image(systemName: icon(def?.iconLook)).font(.title2).foregroundStyle(.tint)
                 VStack(alignment: .leading) {
                     Text(fixture.id).font(.headline)
                     Text(def?.name ?? fixture.key).font(.caption).foregroundStyle(.secondary)
@@ -693,7 +750,10 @@ struct FixtureInspector: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        if def?.isMoving == true && !fixture.waiting {
+        if !fixture.waiting && DjSpotSection.can(def) {
+            DjSpotSection(editor: editor, ids: [fixture.id])
+        }
+        if def?.isMoving == true && !fixture.waiting && !editor.doc.djSpot(fixture.id) {
             HeadGroupSection(editor: editor, ids: [fixture.id])
         }
         if def?.kind == "moving_bar" && !fixture.waiting {
@@ -799,5 +859,46 @@ private struct ScreenPixelsRow: View {
         .help(px == nil ? "Not given: the wall is 16:9. Its pixels give it its shape, and the LED Wall Output and the hang sheet use them."
                         : "The wall's resolution as its LED processor maps it: its shape follows")
         .onAppear { if let p = editor.screenPanelPx { panel = p } }
+    }
+}
+
+/// The rig's one main character (amadeus/rig/group_settings.py): the heads of one model, or a group named by hand.
+struct MainCharacterSection: View {
+    @Environment(AppModel.self) private var model
+    let editor: RigEditorModel
+
+    private static let footer = "The heads the show is built around on this rig: the calm parts are theirs, they lead build-ups and grooves, carry the melody, and when one group takes the front in a drop it is them. Nothing else is dimmed for them: set how bright each group is with Groups in the toolbar. From the next track."
+
+    private func row(_ c: MainChoice) -> some View {
+        Text("\(c.label) (\(c.ids.count))").tag(c.id)
+    }
+
+    var body: some View {
+        let models = editor.mainChoices.filter { $0.kind == "model" }
+        let named = editor.mainChoices.filter { $0.kind != "model" }
+        let chosen = editor.mainChoices.first { $0.id == editor.mainCurrent }
+        let pick = Binding<String>(get: { editor.mainCurrent }, set: { v in Task { await editor.setMain(model, v) } })
+        SwiftUI.Section {
+            Picker("Show built around", selection: pick) {
+                Text("Nobody: every group alike").tag("")
+                if !models.isEmpty {
+                    SwiftUI.Section("Heads of one model") { ForEach(models) { row($0) } }
+                }
+                if !named.isEmpty {
+                    SwiftUI.Section("A group you named") { ForEach(named) { row($0) } }
+                }
+            }
+            if let chosen {
+                Button("Select These \(chosen.ids.count) on the Stage", systemImage: "scope") {
+                    editor.select(fixtures: chosen.ids)
+                }
+                .buttonStyle(.link)
+            }
+        } header: {
+            Text("Main Character")
+        } footer: {
+            Text(Self.footer)
+        }
+        .task(id: editor.rigName + "|" + editor.setName) { await editor.loadMain(model) }
     }
 }

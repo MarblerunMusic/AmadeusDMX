@@ -2,7 +2,9 @@
 
 Two kinds of client:
 - full (the 3D stage, the web visualiser): every fixture's colour, level and beam direction, every tick;
-- lite (the Mac app in Perform mode): a small status frame a few times a second (time, phrase, decks).
+- lite (the Mac app in Perform mode): a small status frame a few times a second (time, phrase, decks), and the
+  lights in short ("glow", GLOW_HZ a second: stage left's and stage right's colour and level), which the track
+  card's picture glows with.
 
 Full frames are only built while a full client is connected, so a show without a visualiser costs nothing.
 Clients may also talk back: each JSON message they send goes to `on_message` (the show arc's knobs).
@@ -11,6 +13,7 @@ Clients may also talk back: each JSON message they send goes to `on_message` (th
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -28,6 +31,7 @@ from amadeus.rig import geometry
 from amadeus.rig.trusses import screen_pixels
 
 LITE_HZ = 5  # status frames per second for lite clients
+GLOW_HZ = 20  # the lights in short for lite clients: fast enough to follow a kick
 
 
 def is_lite(ws) -> bool:
@@ -55,15 +59,21 @@ def element_info(rig: dict, e: dict, real=None) -> dict:
             if fxlib.cell_motors(defn, fx["mode"])
             else "effect"
             if fxlib.effect_light(defn)
+            else "tube"  # an LED tube: a stick that glows all round (upright when standing)
+            if fxlib.tube(defn)
             else defn["kind"]
         ),
         "rot": fx.get("rot_deg", 0.0),
         "truss": fx.get("truss"),
         "size": [round(v / 1000, 3) for v in defn["physical"].get("size_mm", [])] or None,
     }
-    if "offset_m" in e:
+    if e.get("part_of"):  # one light of a fixture made of several (a GigBAR's par, derby, mover…)
+        info["part_of"] = e["part_of"]
+    elif "offset_m" in e:
         info["cells"] = len(fxlib.heads(defn, fx["mode"]))
         info["length"] = round(fxlib.bar_length_m(fx, defn), 3)
+    if e.get("upright"):  # a standing tube: its cells stacked from its base (geometry.position)
+        info["upright"], info["length"] = True, e["length_m"]
     if e["kind"] == "head":
         info["up"] = [round(float(v), 3) for v in geometry.mount_up(fx)]
         if lenses := fxlib.bee_eye(defn):  # a honeycomb of lenses, a beam each
@@ -139,6 +149,7 @@ class Feed:
             for e in rig["elements"]
             if e["kind"] == "head"
         }
+        self.aims: geometry.Aims | None = None  # (their directions, all at once: made with the first frame)
         # heads with an LED ring round the lens (a ring_color channel): its colour is drawn round the lens
         self.rings = {
             e: (fx["id"], defn)
@@ -156,6 +167,9 @@ class Feed:
             if fxlib.party_laser(defn) and (cols := party_lasers.colours(defn, f["mode"])):
                 self.party[e["id"]] = (party_lasers.aim(f, e["kind"]), cols, n)
         self.lite_every = max(1, round(1.0 / (period * LITE_HZ)))
+        self.glow_every = max(1, round(1.0 / (period * GLOW_HZ)))
+        lit = [e for e in self.ids if e not in self.dark]
+        self.halves = (lit[: max(1, len(lit) // 2)], lit[len(lit) // 2 :])  # stage left's elements, stage right's
         self.tick = 0
         self.on_message: Callable[[dict], None] | None = None  # what a client asks for (the operator's controls)
 
@@ -191,10 +205,27 @@ class Feed:
         self.hello = msg
         broadcast(self.full | self.lite, msg)
 
-    def send(self, status: dict, fixtures: Callable[[], dict]):
+    def glow(self, states: dict) -> list[list[float]]:
+        """The lights in short: per half of the rig [level, r, g, b], the colour the lit elements shine weighted by
+        how bright each is (at full colour), the level their mean brightness. The track card's glow (CardGlow)."""
+        out = []
+        for half in self.halves:
+            r = g = b = w = 0.0
+            for e in half:
+                s = states[e]
+                lit = s.lit * max(s.r, s.g, s.b)
+                if lit > 0.02:
+                    r, g, b, w = r + s.r * lit, g + s.g * lit, b + s.b * lit, w + lit
+            m = max(r, g, b) / w if w else 1.0
+            colour = [round(c / w / m, 3) for c in (r, g, b)] if w else [0, 0, 0]
+            out.append([round(w / max(1, len(half)), 3), *colour])
+        return out
+
+    def send(self, status: dict, fixtures: Callable[[], dict], states: dict | None = None):
         """`status`: t, phrase, bp and whatever else both kinds of client get (decks, link, guard; `limit` is added
         while the brightness limiter is on).
-        `fixtures()`: the full frame's extra fields, only called when a full client is connected."""
+        `fixtures()`: the full frame's extra fields, only called when a full client is connected.
+        `states`: the elements' states, for the lite clients' glow."""
         from websockets.asyncio.server import broadcast
 
         self.tick += 1
@@ -206,6 +237,8 @@ class Feed:
             return
         if self.lite and self.tick % self.lite_every == 0:
             broadcast(self.lite, json.dumps({"type": "frame", "lite": True, **status}))
+        if self.lite and states is not None and self.tick % self.glow_every == 0:
+            broadcast(self.lite, json.dumps({"type": "glow", "fx": self.glow(states)}))
         if self.full:
             broadcast(self.full, json.dumps({"type": "frame", **status, **fixtures()}))
 
@@ -221,16 +254,15 @@ class Feed:
             dim, r, g, b, w = shown.get(e, (s.lit, s.r, s.g, s.b, s.white))
             if e in self.dark:
                 dim = w = 0.0
-            fx.append([round(v, 3) for v in (dim, r, g, b, w, s.pan, s.tilt)])
+            fx += (dim, r, g, b, w, s.pan, s.tilt)
+        if self.aims is None:
+            self.aims = geometry.Aims(list(self.head_fk.values()))
+        aims = np.round(self.aims([states[e].pan for e in self.head_fk], [states[e].tilt for e in self.head_fk]), 3)
+        dirs = dict(zip(self.head_fk, aims.tolist(), strict=True))
         out = {
-            "fx": fx,
+            "fx": np.round(np.array(fx, dtype=float).reshape(-1, 7), 3).tolist(),  # (at once: 7 numbers per light)
             "beam": [beams[e][0] if e in beams else None for e in self.ids],
-            "dirs": [
-                [round(float(v), 3) for v in geometry.fk(*self.head_fk[e], states[e].pan, states[e].tilt)]
-                if e in self.head_fk
-                else None
-                for e in self.ids
-            ],
+            "dirs": [dirs.get(e) for e in self.ids],
         }
         # the lights strobe: how much of the rig does, and its flash on the beat grid now (0 dark .. 1 lit). The LED
         # wall flashes with it: whatever holds a strobe back (the flash limit, a strobe-free set, the arc) holds this
@@ -242,7 +274,9 @@ class Feed:
         if gates:
             lights = max(1, len(self.ids) - len(self.dark))
             out["strobe"] = [round(len(gates) / lights, 2), round(sum(gates) / len(gates), 2)]
-        if any(b[1] for b in beams.values()):  # a gobo in a beam: [picture, next, wheel turn, rotation, shake, prism]
+        # a gobo in a beam: [picture, next, wheel turn, rotation, shake, prism, the second wheel's picture, its
+        # scroll, animation wheel 0/1, its turn] (realism.beams)
+        if any(b[1] for b in beams.values()):
             out["gobo"] = [beams[e][1] if e in beams else None for e in self.ids]
         if any(b[2] is not None for b in beams.values()):  # zoom 0 (tightest) .. 1 (widest), lights that have one
             out["zoom"] = [round(beams[e][2], 3) if e in beams and beams[e][2] is not None else None for e in self.ids]
@@ -265,6 +299,14 @@ class Feed:
         return out
 
 
+COPY_ID = re.compile(r" \[(?:streamed-[0-9a-f]{12}|spotify-[0-9A-Za-z]{22}|[a-z]+-[0-9]{5,})\](?=(?:\.\w+)?$)")
+
+
+def shown(name: str) -> str:
+    """A track's file name as people read it: a streamed track's copy without the id at its end."""
+    return COPY_ID.sub("", name)
+
+
 def track_title(file: str | Path, deck: int | None = None) -> str:
-    name = Path(file).name
+    name = shown(Path(file).name)
     return f"Deck {deck}: {name}" if deck is not None else name

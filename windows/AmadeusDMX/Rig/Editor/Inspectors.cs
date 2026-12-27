@@ -16,11 +16,7 @@ public sealed class EditorInspector(AppModel model, RigEditorModel editor)
     {
         var body = EditorUI.Keyed(editor, Key, Panel);
         var scroll = UI.Scroll(new Border { Child = body, Padding = new Thickness(14) });
-        return new Border
-        {
-            Child = scroll, Background = Theme.Brush("LayerFillColorDefaultBrush"), BorderBrush = Theme.Brush("DividerStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(1, 0, 0, 0), MinWidth = 300,
-        };
+        return new Border { Child = scroll, MinWidth = 300 };  // (the editor's right column draws its background and line)
     }
 
     Truss? TrussOf(PlacedFixture f) => f.Truss is { } t ? editor.Doc.Trusses.FirstOrDefault(x => x.Id == t) : null;
@@ -41,7 +37,7 @@ public sealed class EditorInspector(AppModel model, RigEditorModel editor)
         {
             case { Kind: EditorSelectionKind.Truss, Id: var id }:
                 return d.Trusses.FirstOrDefault(t => t.Id == id) is { } t
-                    ? string.Join("|", "truss", id, t.Vertical, t.IsRing, t.IsCarre, t.IsScaffold, t.Arc, t.DiameterM, d.Fixtures.Count(f => f.Truss == id)) : "none";
+                    ? string.Join("|", "truss", id, t.Vertical, t.IsRing, t.IsCarre, t.IsScaffold, t.IsCase, t.Arc, t.DiameterM, d.Fixtures.Count(f => f.Truss == id)) : "none";
             case { Kind: EditorSelectionKind.Fixture, Id: var id }:
                 return d.Fixtures.FirstOrDefault(f => f.Id == id) is { } f
                     ? string.Join("|", "fixture", id, f.Truss, TrussOf(f)?.Vertical, TrussOf(f)?.IsLoop, TrussOf(f)?.IsScaffold, f.Waiting, f.Universe, f.Address, f.Mode) : "none";
@@ -69,6 +65,28 @@ public sealed class EditorInspector(AppModel model, RigEditorModel editor)
                 return d.Zones.FirstOrDefault(z => z.Id == id) is { } z ? new ZoneInspector(editor, z.Id).Build() : Overview();
         }
         return Overview();
+    }
+
+    /// The rig's one main character (amadeus/rig/group_settings.py): the heads of one model, or a group named by hand.
+    UIElement MainCharacter()
+    {
+        UIElement Body()
+        {
+            string Text(MainChoice c) => $"{c.Label} ({c.Ids.Count})";
+            var items = new List<(string Id, string Label)> { ("", L("Nobody: every group alike")) };
+            items.AddRange(editor.MainChoices.Where(c => c.Kind == "model").Select(c => (c.Id, L("Model: {0}", Text(c)))));
+            items.AddRange(editor.MainChoices.Where(c => c.Kind != "model").Select(c => (c.Id, L("Group: {0}", Text(c)))));
+            var picker = (ComboBox)UI.Picker(items.Select(i => i.Id).ToArray(), editor.MainCurrent,
+                id => items.First(i => i.Id == id).Label, v => _ = editor.SetMain(_host, v));
+            var rows = UI.VStack(8, UI.Row(L("Show built around"), picker));
+            if (editor.MainChoices.FirstOrDefault(c => c.Id == editor.MainCurrent) is { } chosen)
+                rows.Children.Add(UI.Link(L("Select These {0} on the Stage", chosen.Ids.Count), () => editor.Select(chosen.Ids.ToList())));
+            return rows;
+        }
+        var body = EditorUI.Keyed(editor, () => editor.MainCurrent + "|" + string.Join(";", editor.MainChoices.Select(c => c.Id + c.Ids.Count)), Body);
+        _ = editor.LoadMain(_host);
+        return EditorUI.Section(L("Main Character"), [body],
+            L("The heads the show is built around on this rig: the calm parts are theirs, they lead build-ups and grooves, carry the melody, and when one group takes the front in a drop it is them. Nothing else is dimmed for them: set how bright each group is with Groups in the toolbar. From the next track."));
     }
 
     UIElement Overview()
@@ -113,6 +131,7 @@ public sealed class EditorInspector(AppModel model, RigEditorModel editor)
             }
             foreach (var g in fixtures.GroupBy(f => f.Key))  // in the set's order (GroupBy keeps the first appearance's)
                 groups.Add(ModelGroupRow(g.Key, g.ToList()));
+            sections.Children.Add(MainCharacter());
             sections.Children.Add(EditorUI.Section(L("Fixtures by Model"), groups));
         }
 
@@ -165,8 +184,8 @@ public sealed class EditorInspector(AppModel model, RigEditorModel editor)
         foreach (var t in d.Trusses)
         {
             var id = t.Id;
-            trusses.Add(ListRow(t.Vertical ? "building.columns" : t.IsRing ? EditorUI.Symbol("circle") : t.IsCarre ? "square" : t.IsScaffold ? "squareshape.split.3x3" : "square.split.bottomrightquarter", null, t.Id,
-                L("{0} · {1} fixtures", t.IsRing ? TrussInspector.RingName(t) : t.IsCarre ? TrussInspector.CarreName(t) : t.IsScaffold ? TrussInspector.ScaffoldName(t) : L("{0} m", Strings.Number(t.LengthM, "0.###")),
+            trusses.Add(ListRow(t.Vertical ? "building.columns" : t.IsRing ? EditorUI.Symbol("circle") : t.IsCarre ? "square" : t.IsScaffold ? "squareshape.split.3x3" : t.IsCase ? "shippingbox" : "square.split.bottomrightquarter", null, t.Id,
+                L("{0} · {1} fixtures", t.IsRing ? TrussInspector.RingName(t) : t.IsCarre ? TrussInspector.CarreName(t) : t.IsScaffold ? TrussInspector.ScaffoldName(t) : t.IsCase ? TrussInspector.CaseName(t) : L("{0} m", Strings.Number(t.LengthM, "0.###")),
                   fixtures.Count(f => f.Truss == t.Id)),
                 () => editor.Selection = EditorSelection.Truss(id)));
         }
@@ -208,7 +227,7 @@ public sealed class EditorInspector(AppModel model, RigEditorModel editor)
         var ids = fixtures.Select(f => f.Id).ToList();
 
         var header = UI.HStack(8,
-            UI.Icon(EditorUI.FixtureSymbol(def?.Kind)).Foreground(Tint.Accent).Frame(width: 20),
+            UI.Icon(EditorUI.FixtureSymbol(def?.IconLook)).Foreground(Tint.Accent).Frame(width: 20),
             UI.VStack(1,
                 UI.Text(L("{0}× {1}", fixtures.Count, def?.Name ?? key)).Lines(1),
                 UI.Text(waiting.Count == 0 ? L("all mounted") : L("{0} waiting", waiting.Count), Font.Caption)
@@ -293,7 +312,9 @@ public sealed class MultiFixtureInspector(RigEditorModel editor, IRigEditorHost 
                 EditorUI.Segmented(editor, ["front", "left", "right", "back", "top"], () => Shared("front"),
                     FixtureInspector.SideName, v => editor.SetSide(ids, v))));
         }
-        var heads = fixtures.Where(f => !f.Waiting && editor.Definition(f.Key)?.IsMoving == true).Select(f => f.Id).ToList();
+        var lights = fixtures.Where(f => !f.Waiting && DjSpotSection.Can(editor.Definition(f.Key))).Select(f => f.Id).ToList();
+        if (lights.Count > 0) s.Children.Add(DjSpotSection.Build(editor, lights));
+        var heads = fixtures.Where(f => !f.Waiting && editor.Definition(f.Key)?.IsMoving == true && !editor.Doc.DjSpot(f.Id)).Select(f => f.Id).ToList();
         if (heads.Count > 0) s.Children.Add(HeadGroupSection.Build(editor, heads));
         var bars = fixtures.Where(f => !f.Waiting && editor.Definition(f.Key)?.Kind == "moving_bar").Select(f => f.Id).ToList();
         if (bars.Count > 0) s.Children.Add(BarRowSection.Build(editor, bars));
@@ -364,6 +385,32 @@ public static class HeadGroupSection
     }
 }
 
+/// The selected lights as DJ spots (amadeus/engine/djspot.py): they light the DJ all night and play in no look. Kept
+/// on the rig: the same light lights the DJ in one venue and plays in the show in another.
+public static class DjSpotSection
+{
+    /// A light that can light the DJ: a head, a par, a bar, a blinder (not a laser, a strobe or smoke).
+    public static bool Can(FixtureDefinition? def) =>
+        def is not null && def.ElementKind is FixtureKind.Head or FixtureKind.Par or FixtureKind.Blinder;
+
+    public static FrameworkElement Build(RigEditorModel editor, IReadOnlyCollection<string> ids)
+    {
+        int On() => ids.Count(editor.Doc.DjSpot);
+        var toggle = UI.Toggle(ids.Count == 1 ? L("Lights the DJ") : L("Light the DJ"), On() == ids.Count, on => editor.SetDjSpot(ids, on))
+            .Tooltip(L("A DJ spot takes no part in the show: it lights the DJ all night, with just enough light"));
+        var some = UI.Text("", Font.Caption).Secondary();
+        var rows = UI.VStack(10, toggle, some).Bind(editor, [nameof(RigEditorModel.Version)], _ =>
+        {
+            var n = On();
+            toggle.SetOn(n == ids.Count);
+            some.Text = n > 0 && n < ids.Count ? L("{0} of the {1} light the DJ.", n, ids.Count) : "";
+            some.Visibility = some.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        });
+        return EditorUI.Section(L("DJ Spot"), [rows],
+            L("A DJ spot lights the DJ all night, through blackouts, strobes and between tracks, in a soft warm white. Amadeus works out how much light it gives from how strong it is, how far it is from the DJ and how bright the stage is around them. A moving head aims at the DJ and zooms to frame them."));
+    }
+}
+
 /// Where the row of the selected tilting bars points (amadeus/engine/barrow.py). The show plays the bars standing
 /// side by side as one row, so the choice goes to the whole row.
 public static class BarRowSection
@@ -404,6 +451,10 @@ public sealed class TrussInspector(RigEditorModel editor, string id)
     /// "3 × 3 m".
     public static string CarreName(Truss t) => L("{0} × {1} m", N(t.CarreWidth), N(t.CarreDepth));
 
+    /// "1 × 0.6 m, lid at 0.7 m".
+    public static string CaseName(Truss t) =>
+        L("{0} × {1} m, lid at {2} m", N(t.LengthM), N(t.CaseDepth), Strings.Number(t.ZM, "0.##"));
+
     /// A measure as shown, to the millimetre at most.
     static string N(double v) => Strings.Number(v, "0.###");
 
@@ -434,12 +485,13 @@ public sealed class TrussInspector(RigEditorModel editor, string id)
         static string Kind(Truss t) => t.Vertical ? L("Tower, box truss 30 cm") : t.IsRing ? L("Round truss, {0}", RingName(t))
             : t.IsCarre ? L("Carré {0}, on four legs", CarreName(t))
             : t.IsScaffold ? L("Scaffold {0}, {1} bays, {2} lifts", ScaffoldName(t), t.ScaffoldBays, t.ScaffoldLifts)
+            : t.IsCase ? L("Flight case {0}", CaseName(t))
             : t.Type == "tbar" ? L("T-bar stand, on one tripod") : t.IsStand ? L("Light bridge, on two tripods")
             : L("Box truss (quatro), 30 cm");
         s.Children.Add(EditorUI.Section(null,
             UI.HStack(10, UI.Icon(truss.Vertical ? "building.columns" : truss.IsRing ? EditorUI.Symbol("circle") : truss.IsCarre ? "square"
                                   : truss.IsScaffold ? "squareshape.split.3x3"
-                                  : truss.IsStand ? "lamp.floor" : "square.split.bottomrightquarter", 22)
+                                  : truss.IsStand ? "lamp.floor" : truss.IsCase ? "shippingbox" : "square.split.bottomrightquarter", 22)
                               .Foreground(Tint.Accent),
                       UI.VStack(2, UI.Text(truss.Id, Font.Headline),
                                 UI.Text(Kind(truss), Font.Caption).Secondary().Bind(editor, nameof(RigEditorModel.Version), k => k.Text = Kind(T)))),
@@ -448,6 +500,8 @@ public sealed class TrussInspector(RigEditorModel editor, string id)
             truss.IsRing ? UI.Text(L("Heads on a ring play it as a circle: crowns of beams out of it, cones, twisters, waves running round."), Font.Caption)
                 .Secondary().Wrap() : null,
             truss.IsScaffold ? UI.Text(L("A wall of tube, standing on the floor. Drag fixtures up and down it: they clamp to its ledgers, and the LED wall hangs on its front."), Font.Caption)
+                .Secondary().Wrap() : null,
+            truss.IsCase ? UI.Text(L("A road case on the floor as a riser: one or two fixtures stand on its lid, one in the middle or two side by side."), Font.Caption)
                 .Secondary().Wrap() : null,
             truss.IsCarre ? UI.Text(L("A square of truss standing on its own legs. Heads on it play it like a ring: crowns of beams out of it, cones, twisters, waves running round."), Font.Caption)
                 .Secondary().Wrap() : null));
@@ -493,6 +547,15 @@ public sealed class TrussInspector(RigEditorModel editor, string id)
                 () => editor.UpdateTruss(id, L("Change Lifts"), t => t.LiftM = Math.Max(0.5, (t.LiftM ?? 1) - 0.25)),
                 () => editor.UpdateTruss(id, L("Change Lifts"), t => t.LiftM = Math.Min(3, (t.LiftM ?? 1) + 0.25))));
         }
+        else if (truss.IsCase)
+        {
+            size.Add(EditorUI.Stepper(editor, () => L("Length {0}", Metres(T.LengthM)),
+                () => editor.UpdateTruss(id, t => t.LengthM = Math.Max(0.4, Math.Round((t.LengthM - 0.1) * 10) / 10)),
+                () => editor.UpdateTruss(id, t => t.LengthM = Math.Min(2.5, Math.Round((t.LengthM + 0.1) * 10) / 10))));
+            size.Add(EditorUI.Stepper(editor, () => L("Depth {0}", Metres(T.CaseDepth)),
+                () => editor.UpdateTruss(id, L("Change Depth"), t => t.DepthM = Math.Max(0.3, Math.Round((t.CaseDepth - 0.1) * 10) / 10)),
+                () => editor.UpdateTruss(id, L("Change Depth"), t => t.DepthM = Math.Min(1.5, Math.Round((t.CaseDepth + 0.1) * 10) / 10))));
+        }
         else
         {
             size.Add(EditorUI.Stepper(editor, () => L("Length {0}", Metres(T.LengthM)),
@@ -504,7 +567,9 @@ public sealed class TrussInspector(RigEditorModel editor, string id)
         if (!truss.Vertical)
         {
             if (!truss.IsScaffold)
-                size.Add(truss.IsStand
+                size.Add(truss.IsCase
+                    ? EditorUI.ValueSlider(editor, L("Lid height"), () => T.ZM, v => editor.UpdateTruss(id, t => t.ZM = v), 0.3, 1.8, 0.05)
+                    : truss.IsStand
                     ? EditorUI.ValueSlider(editor, L("Height"), () => T.ZM, v => editor.UpdateTruss(id, t => t.ZM = v),
                                            () => T.MinHeightM ?? 1, () => Math.Max((T.MinHeightM ?? 1) + 0.1, T.MaxHeightM ?? 4), 0.05)
                     : EditorUI.ValueSlider(editor, L("Height"), () => T.ZM, v => editor.UpdateTruss(id, t => t.ZM = v),
@@ -522,7 +587,7 @@ public sealed class TrussInspector(RigEditorModel editor, string id)
                 .Bind(editor, [nameof(RigEditorModel.Version)], _ => bar.Select(T.Bar ?? ""))));
         }
 
-        if (!truss.Vertical)
+        if (!truss.Vertical && !truss.IsCase)
         {
             var aims = new[] { "", "audience", "down" };
             string Automatic() => T.IsScaffold ? L("Automatic (audience)") : T.YM >= Truss.OverCrowdM ? L("Automatic (down)") : L("Automatic");
@@ -599,7 +664,7 @@ public sealed class FixtureInspector(AppModel model, RigEditorModel editor, IRig
         void Move(Action<PlacedFixture> body) => editor.UpdateFixture(id, L("Move Fixture"), body);
         var s = UI.VStack(18);
         s.Children.Add(EditorUI.Section(null,
-            UI.HStack(10, UI.Icon(EditorUI.FixtureSymbol(def?.Kind), 22).Foreground(Tint.Accent),
+            UI.HStack(10, UI.Icon(EditorUI.FixtureSymbol(def?.IconLook), 22).Foreground(Tint.Accent),
                       UI.VStack(2, UI.Text(fixture.Id, Font.Headline), UI.Text(def?.Name ?? fixture.Key, Font.Caption).Secondary())),
             EditorUI.Labeled(L("Patch"), $"{fixture.PatchText} · {fixture.Mode}"),
             LightTest(def)));
@@ -679,7 +744,8 @@ public sealed class FixtureInspector(AppModel model, RigEditorModel editor, IRig
             orientation.Add(UI.Text(L("Moving fixtures aim themselves; the rotation tells the engine where their front is."), Font.Caption).Secondary().Wrap());
         }
         s.Children.Add(EditorUI.Section(L("Orientation"), orientation));
-        if (def?.IsMoving == true && !fixture.Waiting) s.Children.Add(HeadGroupSection.Build(editor, [id]));
+        if (!fixture.Waiting && DjSpotSection.Can(def)) s.Children.Add(DjSpotSection.Build(editor, [id]));
+        if (def?.IsMoving == true && !fixture.Waiting && !editor.Doc.DjSpot(id)) s.Children.Add(HeadGroupSection.Build(editor, [id]));
         if (def?.Kind == "moving_bar" && !fixture.Waiting) s.Children.Add(BarRowSection.Build(editor, [id]));
 
         s.Children.Add(EditorUI.Section(null, [

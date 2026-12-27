@@ -17,33 +17,41 @@ import dataclasses
 
 import numpy as np
 
-from amadeus.audio import cumbia, drums, hardstyle, kickruns
+from amadeus.audio import afro, cumbia, drums, hardstyle, kickruns
 from amadeus.audio.dembow import boom, breathers, tac
 from amadeus.audio.model import DROP_THRESHOLD, Analysis
 from amadeus.director import Decision
 from amadeus.director.style import style_for
 from amadeus.engine import zones
+from amadeus.engine.ambience import NAME as AMBIENCE
+from amadeus.engine.ambience import AmbienceMixin
 from amadeus.engine.barrow import BarRowMixin
 from amadeus.engine.blinders import BlindersMixin
 from amadeus.engine.cinematic import CinematicMixin
+from amadeus.engine.djspot import DjSpots, without
 from amadeus.engine.fog import FogMixin
 from amadeus.engine.growl import GrowlMixin
+from amadeus.engine.interleave import InterleaveMixin
 from amadeus.engine.lasers import LasersMixin
+from amadeus.engine.lead import LeadMixin
 from amadeus.engine.looks import DROP_DARK_FROM, XFADE, LooksMixin
 from amadeus.engine.motion import DMX_LEAD_S, MOTION_FPS, MotionMixin, camera_heads
 from amadeus.engine.party_lasers import PartyLasersMixin
 from amadeus.engine.rings import RingsMixin
 from amadeus.engine.rolls import RollsMixin
+from amadeus.engine.sequence import SequenceMixin
 from amadeus.engine.state import State
 from amadeus.engine.strobing import StrobingMixin
 from amadeus.engine.timecode import TimecodeMixin
 from amadeus.engine.timing import TimingMixin, _ease, note_env, pick_stabs
+from amadeus.engine.tubes import TubesMixin
 from amadeus.engine.uplights import UplightsMixin
 from amadeus.engine.wheels import WheelsMixin
 from amadeus.engine.zoom import ZoomMixin
 from amadeus.library import fixtures as fxlib
 from amadeus.library import gobos, strobe
 from amadeus.rig import geometry
+from amadeus.rig.group_settings import CapsMixin
 
 PICKUP_LEAD = 0.65  # a section that leads in early: how far its look has come in by the downbeat (which lands it)
 
@@ -51,7 +59,9 @@ PICKUP_LEAD = 0.65  # a section that leads in early: how far its look has come i
 def program_of(analysis: Analysis, plan: list[Decision]) -> str:
     """The program a track plays, if one of its own: "timecode" for a show written for the song ahead of time,
     "lightshow" for a plan the lightshow director made (both switched on by hand), "cinematic" for a film score;
-    "" for the show of looks."""
+    "ambience" for the operator's slow light (show/prefs.py); "" for the show of looks."""
+    if plan and plan[0].ambience:
+        return AMBIENCE
     if getattr(analysis, "hits", None) is None:
         return ""
     if plan and plan[0].source.startswith("timecode"):
@@ -69,6 +79,7 @@ class Engine(
     BlindersMixin,
     MotionMixin,
     RingsMixin,
+    InterleaveMixin,
     LasersMixin,
     PartyLasersMixin,
     TimecodeMixin,
@@ -78,7 +89,12 @@ class Engine(
     ZoomMixin,
     WheelsMixin,
     UplightsMixin,
+    TubesMixin,
     BarRowMixin,
+    LeadMixin,
+    SequenceMixin,
+    AmbienceMixin,
+    CapsMixin,
 ):
     def __init__(
         self,
@@ -92,6 +108,10 @@ class Engine(
         """`real_output`: the DMX goes to real lights, so the laser guard insists on laser zones. `fog_carry`: a
         track in a live set: the room is already hazy from the one before (engine/fog.py). `level`: the operator's
         intensity level, for the programs that write their own show (the timecode show)."""
+        # the DJ spots light the DJ, whatever plays: in no look, lit last (engine/djspot.py)
+        self.full_rig = rig
+        self.dj_spots = DjSpots(rig)
+        rig = without(rig)
         self.a = analysis
         self.op_level = level  # the operator's intensity level (show/arc.py, 1..5; None: as designed)
         self.real_output = real_output
@@ -101,7 +121,10 @@ class Engine(
         self.plan = plan
         self.rig = rig
         self.starts = [d.start for d in plan]
-        self.pars = sorted([e for e in rig["elements"] if e["kind"] == "par"], key=lambda e: e["x"])
+        # (a par on the floor by a wall is a wall uplighter too: engine/uplights.py plays it)
+        self.pars = sorted(
+            [e for e in rig["elements"] if e["kind"] == "par" and not e.get("uplight")], key=lambda e: e["x"]
+        )
         # (a tilting bar on the floor by a wall is no head: it lights up the wall, engine/uplights.py)
         self.heads = sorted(
             [e for e in rig["elements"] if e["kind"] == "head" and not e.get("uplight")], key=lambda e: e["x"]
@@ -142,6 +165,7 @@ class Engine(
         self.kick_t, self.kick_s = analysis.onsets["kick"]
         style = style_for(getattr(analysis, "style", ""))
         self.short_hits = bool(style and style.short_hits)  # a hard style: hits are short shots
+        self.on_grid = bool(style and style.on_grid)  # simple four-on-the-floor music: every light on the beat
         if style and style.kick_grid:  # a kick the onsets lose (hardstyle's distorted tail): the grid plays it
             self.kick_t, self.kick_s = hardstyle.grid_kicks(analysis, plan, style.kick_grid)
         self.snare_t, self.snare_s = analysis.onsets["snare"]
@@ -158,6 +182,14 @@ class Engine(
             self.dance_boom, self.dance_cha = (bt, bs), (ct, cs)
         else:
             self.dance_boom = self.dance_cha = (np.zeros(0), np.zeros(0, np.float32))
+        # Afrobeats' groove (afro: the kick and the percussion's part) and amapiano's log drum (log: its notes and
+        # the claps' part), each two voices (amadeus/audio/afro.py)
+        used = {d.trigger for d in plan}
+        self.afro_voices = {
+            name: voices(analysis)
+            for name, voices in (("afro", afro.afro_voices), ("log", afro.log_voices))
+            if name in used
+        }
         # the drum kit (the drums trigger, rock): kick and snare from the separated drums when there are some
         self.kit = drums.kit(analysis) if any(d.trigger == "drums" for d in plan) else drums.Kit.empty()
         # dubstep (the dubstep trigger): the growl for the main group, the half-time kick and snare for the others
@@ -193,7 +225,6 @@ class Engine(
         self.camera, self.camera_heads = camera_heads(self.stage, len(self.heads), self.camera_parts)
         self.zones = zones.Zones(rig)  # where beams may (not) go: drawn in the rig editor
         self.head_fx = [(fixtures[e["fixture"]], fxlib.get(fixtures[e["fixture"]]["fixture"])) for e in self.heads]
-        self._init_high_risk(rig, fixtures)
         self._init_truss_aims(rig, fixtures)
         self._init_rings(rig, fixtures)
         self._init_groups(rig)
@@ -213,9 +244,18 @@ class Engine(
         self.stab_t, self.stab_s = pick_stabs(self.syn_t, self.syn_s)  # the synth's key hits, for accent lights
         self.accent_family: list[str] = [""] * len(plan)  # per phrase: the instrument the accent lights follow
         self._stabs_per_instrument(analysis)
+        if self.on_grid:  # disco, pop: every light keeps to the beat, the accent lights hit the snare
+            self._init_on_grid(analysis)
         self.gobo_groups = [gobos.groups(defn) for _, defn in self.head_fx]  # hand-made, else from the pictures
         self.gobo_needles = [gobos.needles(defn) for _, defn in self.head_fx]  # the ones that look like lasers
         self.gobo_all = [gobos.usable(defn) for _, defn in self.head_fx]  # a style the fixture hasn't: any of these
+        # what each head can lay over its gobo: a second wheel (still, scrolling), an animation wheel, a prism
+        self.head_textures = [fxlib.textures(defn, fxlib.channels(defn, f["mode"])) for f, defn in self.head_fx]
+        n_gobos = [fxlib.gobo_count(defn) for _, defn in self.head_fx]
+        self.gobo_favs = [  # the user's favourite gobos of each head's model (fxlib.favorites): preferred
+            [g for g in fxlib.favorites(defn, "gobo") if 1 <= g <= n] for (_, defn), n in zip(self.head_fx, n_gobos)
+        ]
+        self._gobo_turns: dict[tuple[int, str], list[int]] = {}
         self.drop_idx = {i for i, d in enumerate(plan) if getattr(d, "drop_score", 0) >= DROP_THRESHOLD}
         on = analysis.onsets
         self.fill_t = np.sort(np.concatenate([on["snare"][0], on["accent"][0]])) if on else np.zeros(0)  # fill hits
@@ -234,11 +274,19 @@ class Engine(
         self._init_blinders(rig)
         self._init_party_lasers(rig)
         self._init_uplights(rig, fixtures)
+        self._init_tubes(rig, fixtures)
+        self._init_lead(rig)  # the rig's main character: the plan told around its heads (lead.py)
+        self._init_sequence(rig)  # lines of neighbours for the phrases' sequences (sequence.py)
+        self._init_caps(rig)  # each group's ceiling, set by eye (rig/group_settings.py)
         self.program = program_of(analysis, plan)
-        if self.program:
+        if self.program == AMBIENCE:
+            self._init_ambience(rig)
+        elif self.program:
             self._init_cinematic(rig)
         self.traj = self._cached_trajectories()
         self._share_motors()
+        if self.program == AMBIENCE:
+            self._amb_hide()
         self.traj_n = len(next(iter(self.traj.values()))[0]) if self.traj else 2
 
     def _init_groups(self, rig: dict):
@@ -277,9 +325,22 @@ class Engine(
         self._wheels_play(t, states)
         return i, states
 
+    def _xfade_held(self, i: int, d: Decision) -> dict[str, tuple[float, float]]:
+        """The light of phrase i's look before it as phrase i starts (dimmer, white), per fixture: where the old look
+        is held while it fades out."""
+        if getattr(self, "_held_for", None) != i:
+            before = self._scene(self.plan[i - 1], max(d.start - 1e-3, 0.0))
+            self._held = {fid: (s.dimmer, s.white) for fid, s in before.items()}
+            self._held_for = i
+        return self._held
+
     def _look(self, t: float, peek: bool = False) -> tuple[int, dict[str, State]]:
         """The look at time t, as the show wants it. `peek`: only to see what's coming (wheels.py), not played."""
         i, d = self.decision_at(t)
+        if self.program == AMBIENCE:
+            states = self._ambience_scene(t)
+            self._caps(states)
+            return i, self._finish(states, t, peek)
         if self.program:
             states = self._cinematic_scene(t)
             self._blinders(t, states)
@@ -287,6 +348,7 @@ class Engine(
             for eid in (*self.blinder_ids, *self.uplight_ids):
                 states[eid].dimmer *= self.rig["safety"]["master"]
             self._party_lasers(i, d, states)
+            self._caps(states)
             return i, self._finish(states, t, peek)
         states = self._scene(d, t)
         big = self.drop_strength is None or self.drop_strength >= DROP_DARK_FROM  # (small drops: no moving in black)
@@ -302,12 +364,22 @@ class Engine(
         # drops: a hard cut; and a run's shots (two runs blended play two rhythms on a light: flicker)
         if i > 0 and t - d.start < XFADE and i not in self.drop_idx and not self._led_in(i) and not runs:
             prev = self._scene(self.plan[i - 1], t)
+            # the light as notes: the new look hits on time, the old one only lets go, held where it was as the phrase
+            # changed and fading out under it (colours and aims still blend). Played on under a blend, the old look's
+            # next hit came up as a ghost blip and a light switching on and off (flick, random) dipped out and back
+            # in, and the new look's first hit, faded in, peaked late, just before its second: flicker at the change
+            held = self._xfade_held(i, d)
             k = _ease((t - d.start) / XFADE)
             lines = self._row_lines_cut(self.plan[i - 1], d)  # (as a run: two lines blended are two rhythms)
             mixed = {  # (a strobe cuts: blended, its last flashes would land just before the new look's first hit)
                 fid: s if s.strobe_hz > 0 or prev[fid].strobe_hz > 0 or fid in lines else prev[fid].blend(s, k)
                 for fid, s in states.items()
             }
+            for fid, m in mixed.items():
+                if m is not states[fid]:
+                    was_dim, was_white = held.get(fid, (0.0, 0.0))
+                    m.dimmer = max(states[fid].dimmer, (1 - k) * was_dim)
+                    m.white = max(states[fid].white, (1 - k) * was_white)
             states = self._wheel_colours(mixed, states)
         up = {eid: dataclasses.replace(states[eid]) for eid in self.uplight_ids}
         dark = self._dark_heads(d)  # heads the look keeps dark wait for their moment through rolls and returns
@@ -318,7 +390,9 @@ class Engine(
         self._kick_return(t, states, skip=dark)
         self._drop_moment(t, states)
         states.update(up)  # the wall uplighters keep to their run: no roll, kick return or drop flash lights them
+        self._tubes(d, t, states)  # LED tubes: the look's light spread along their cells (engine/tubes.py)
         self._party_lasers(i, d, states)
+        self._caps(states)  # each group under the ceiling set for it on the rig
         return i, self._finish(states, t, peek)
 
     def _pickup_of(self, i: int):
@@ -360,19 +434,6 @@ class Engine(
                 s.r, s.g, s.b = accent
         return states
 
-    def _init_high_risk(self, rig: dict, fixtures: dict):
-        """Risk group 2 and 3 fixtures (fixtures.high_risk) stay dark when the DMX goes to real lights: this is
-        alpha software, not for a powerful rig in front of an audience. The visualiser still shows them."""
-        risky = sorted({f["id"] for f in fixtures.values() if fxlib.high_risk(fxlib.get(f["fixture"]))})
-        self.dark_high_risk = [e["id"] for e in rig["elements"] if e["fixture"] in risky] if self.real_output else []
-        if self.dark_high_risk:
-            notes = self.__dict__.setdefault("guard_notes", {})
-            for eid in self.dark_high_risk:
-                notes[eid] = "dark: risk group 2/3 fixture (not driven by this alpha version)"
-            print(
-                f"  ⚠ {', '.join(risky)}: risk group 2/3, stays dark with real lights in this alpha version", flush=True
-            )
-
     def _finish(self, states: dict[str, State], t: float, peek: bool = False) -> dict[str, State]:
         """What every look gets last: the heads' real and target positions, dark while crossing the eye band,
         colours the wheels can make, the smoke machines, and the laser guard."""
@@ -395,24 +456,26 @@ class Engine(
             fx, defn = self.head_fx[j]
             if geometry.in_eye_band(geometry.fk(fx, defn, s.pan, s.tilt), self.head_pos[j][2], self.stage):
                 s.dimmer, s.white = 0.0, 0.0
-        for eid in self.dark_high_risk:  # risk group 2/3 with real lights: dark (alpha software)
-            states[eid].dimmer, states[eid].white = 0.0, 0.0
         for eid, like in self.wheel_as.items():  # a stand-in: the colour the fixture it replaces can make
             s = states[eid]
             s.r, s.g, s.b = fxlib.nearest_slot(like, (s.r, s.g, s.b))["rgb"]
         for eid, defn in self.wheels.items():  # show only colours the wheel can actually make
             s = states[eid]
+            if self.program == AMBIENCE and eid in self.amb_mixers:  # (CMY next to its wheel: the colour as it melts)
+                continue
             # A mechanical wheel can't follow 70 ms white flashes: those become a dimmer bump instead.
             slot = fxlib.nearest_slot(defn, (s.r, s.g, s.b))
             s.r, s.g, s.b = slot["rgb"]
             s.dimmer, s.white = max(s.dimmer, s.white), 0.0
         if self.lasers and not peek:  # the very last word: nothing after this may light a laser again
             self._laser_guard(states, t)
+        if self.dj_spots:
+            self.dj_spots.light(states, t, update=not peek)
         return states
 
     def dmx(self, states: dict[str, State]) -> dict[int, bytearray]:
         """Patch element states into one 512-byte buffer per universe."""
         unis: dict[int, bytearray] = {}
-        for f in self.rig["fixtures"]:
+        for f in self.full_rig["fixtures"]:
             fxlib.patch(unis.setdefault(f["universe"], bytearray(512)), f, states)
         return unis

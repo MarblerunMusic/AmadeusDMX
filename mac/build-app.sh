@@ -50,6 +50,13 @@ updates_plist() {
 FEED_URL="${FEED_URL:-}"
 LINK_FEED_URL="${LINK_FEED_URL:-${FEED_URL:+${FEED_URL%/*}/appcast-link.xml}}"
 UPDATES="$(updates_plist "$FEED_URL")"
+# Send Feedback goes through the feedback relay (feedback-relay/): its address comes from the build
+# (FEEDBACK_RELAY, a GitHub secret in releases), never from the source. Without it the window opens the mail app.
+# A local build finds it in this repository's own git config, shared by every worktree and never committed:
+#   git config amadeus.feedbackRelay https://…workers.dev
+FEEDBACK_RELAY="${FEEDBACK_RELAY:-$(git -C "$ROOT" config --get amadeus.feedbackRelay 2>/dev/null || true)}"
+FEEDBACK_PLIST=""
+if [ -n "$FEEDBACK_RELAY" ]; then FEEDBACK_PLIST="  <key>AmadeusFeedbackRelay</key><string>${FEEDBACK_RELAY}</string>"; fi
 LINK_UPDATES="$(updates_plist "$LINK_FEED_URL")"
 
 # signing, the best there is on this Mac: the Developer ID certificate (Gatekeeper opens the app without asking,
@@ -154,6 +161,10 @@ cp "$BIN" "$APP/Contents/MacOS/AmadeusDMX"
 embed_sparkle "$APP" AmadeusDMX
 
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp "$ROOT/release-notes/whats-new.md" "$APP/Contents/Resources/whats-new.md"  # the What's New window (WhatsNew.swift)
+rm -rf "$APP/Contents/Resources/artwork"
+cp -R "$ROOT/artwork" "$APP/Contents/Resources/artwork"  # the genres' pictures behind the track card (GenreArt.swift)
+rm -f "$APP/Contents/Resources/artwork/"*.md  # (the brief and the guide stay in the repository)
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -176,6 +187,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <string>Amadeus DMX sends DMX to your lights and can receive VirtualDJ LED wall controls on the local network.</string>
   <key>NSBonjourServices</key><array><string>_os2l._tcp</string><string>_amadeuslink._tcp</string></array>
 ${ENGINE_ROOT}
+${FEEDBACK_PLIST}
 ${UPDATES}
 </dict>
 </plist>

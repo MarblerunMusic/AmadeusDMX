@@ -44,22 +44,27 @@ from pathlib import Path
 
 import numpy as np
 
+from amadeus.audio import form as formlib
 from amadeus.audio import notes as notelib
 from amadeus.audio import stems as stemlib
 from amadeus.audio.genre import BEATLESS, CINEMATIC_GROOVE
 from amadeus.director.lightshow import ranks
+from amadeus.director.style import NAMED
 from amadeus.dmx import flashlimit
 from amadeus.engine.cinematic import GRID_HZ, VERSION, WHITE
 from amadeus.engine.lightshow import NOTE_HZ, LightshowMixin
+from amadeus.engine.state import State
+from amadeus.engine.timing import STRIKE
+from amadeus.engine.uplights import JOE_LEVEL
 from amadeus.library import fixtures as fxlib
-from amadeus.library import strobe
+from amadeus.library import gobos, strobe
 from amadeus.timecode import choreo, pads, tape
 from amadeus.timecode import score as scorelib
 
 NAME = "timecode"
 STEPS = 4  # what writing a show says it is doing, step by step (`progress`)
 progress = threading.local()  # .report(step, text): who wants to know (a live show's deck status), per thread
-PROGRAM_VERSION = 16  # bump when the written shows change: shows saved by an older version are written again
+PROGRAM_VERSION = 19  # bump when the written shows change: shows saved by an older version are written again
 KICK = (0.08, 0.3)  # a kick's bump on the base: held, let go over
 KICK_BUMP = 0.3  # how far above the base it bumps
 SNARE_HOLD = (0.1, 0.25)
@@ -93,6 +98,8 @@ CALM_JOIN = (0.55, 0.8, 0.93)  # from these shares of the song's bars (by energy
 CALM_LEVEL = (0.65, 1.0)  # how bright the lit groups glow (the quietest turn, the loudest)
 CALM_COLOUR_BARS = 8  # calm music: a new colour takes this many bars to fade in (the washes)
 CALM_BED = (0.2, 0.45)  # calm music: every hit light glows this much under the leading groups (quietest, loudest)
+# the colours of the named shows (director/style.py): a calm part in one of them takes its colours, not a calm mood
+NAMED_PALETTES = frozenset(p for s in NAMED.values() for p in s.palettes)
 CALM_MOODS = (  # calm music's moods, cold to warm (a section takes one by how big it is): the washes' colour, the hit
     # lights' one colour, and the gobo style the heads project (None: open shafts, for the big moments)
     ((0.0, 0.33, 0.72), (0.75, 0.9, 1.0), "curves"),  # sea: teal, cold white beams through waves
@@ -103,6 +110,9 @@ CALM_MOODS = (  # calm music's moods, cold to warm (a section takes one by how b
 )
 CALM_MOOD_S = 30.0  # calm music: a mood holds at least this long (whole sections)
 CALM_GOBO_SPEED = 0.12
+CALM_WALL = (0.15, 0.45)  # calm music: the wall uplighters glow this much (the song's quietest bars, its biggest),
+# in the mood's wash colour, fading like the groups (CALM_UP_S, CALM_DOWN_S): no run on the beat, under the heads
+CALM_WALL_STEP = 0.25
 # the feel (0 tranquil … 1 epic): a film score that drives (Pirates, a live Lion King) plays the same moods bigger.
 # The constants above are the tranquil end; these the epic end, the feel goes between them
 CALM_EPIC = {"up": 1.5, "down": 3.0, "turn": 4.0, "join": (0.25, 0.5, 0.75), "bed": (0.35, 0.65), "sway_s": 7.0,
@@ -110,6 +120,12 @@ CALM_EPIC = {"up": 1.5, "down": 3.0, "turn": 4.0, "join": (0.25, 0.5, 0.75), "be
 CALM_HIT_FEEL = 0.5  # from this feel the orchestra's big hits lift the lit groups to full, and let go slowly
 FEEL_GAP_DB = (9.0, 4.0)  # auto feel: how far the song's middle stays under its loud parts (tranquil, epic)…
 FEEL_KICKS = (1.1, 1.6)
+# music with a groove, auto feel: a club track (its genre, or produced copies / synth-led) plays epic; anything else
+# by its tempo, from the first feel at the first BPM to the second at the second (a 90 BPM ballad steps on the beat)
+GROOVE_FEEL = (0.35, 0.85)
+GROOVE_FEEL_BPM = (90.0, 130.0)
+SONG_FEEL_TOP = 0.6  # …and a sung song (verses and choruses) no higher: its chase steps on the beat, not the eighths
+STAB_FEEL = (0.95, 2.0)  # a tranquil groove: only stabs this strong, at least this many bars apart (epic: as written)
 # expressive pads (timecode/pads.py): the user's taps, read into an expression, played with the rig there is
 PAD_ATTACK = (0.03, 0.4)  # an accent comes up this quickly (a hit, a swell)…
 PAD_RELEASE = (0.35, 1.4)  # …and lets go over this
@@ -132,7 +148,8 @@ CALM_LIFT_DEG = 9.0  # …and this far up and down…
 CALM_SWAY_S = 20.0  # …once per this many seconds
 MIRROR_TOL = choreo.MIRROR_TOL
 # the picture a kind of section holds (index into the pictures that fit the room)
-PICTURE_OF = {"intro": 0, "groove": 1, "buildup": 2, "drop": 3, "breakdown": 4, "outro": 0}
+PICTURE_OF = {"intro": 0, "groove": 1, "buildup": 2, "drop": 3, "breakdown": 4, "outro": 0, "verse": 1, "chorus": 3,
+              "bridge": 4}  # fmt: skip
 
 
 def _plain(v):
@@ -236,7 +253,7 @@ class TimecodeMixin(LightshowMixin):
             bool(self.a.path and Path(self.a.path).exists() and stemlib.separated(self.a.path)),
             notelib.available(),  # written without the note model: again once it is there
             self.tc_calm,
-            self.tc_feel if self.tc_calm else None,
+            self.tc_feel,
             self.tc_drive,  # (the operator's level and the set's size, in calm music)
             pads.key(self.a.path) if self.a.path else "",  # (trained again: written again)
             [round(d.start, 2) for d in self.plan],
@@ -246,6 +263,7 @@ class TimecodeMixin(LightshowMixin):
             [round(float(p), 3) for pos in self.head_pos for p in pos],
             round(self.tc_hz, 3),  # (the flash limits as the set and the app have them now)
             round(self.tc_gap, 4),
+            sorted(getattr(self, "lead_ids", ())),  # (the rig's main character: cast around it)
         ]
         return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:12]
 
@@ -334,6 +352,7 @@ class TimecodeMixin(LightshowMixin):
             lv = np.interp(grid, k[:, 0], k[:, 1], left=0.0, right=0.0)
             rgb = np.stack([np.interp(grid, k[:, 0], k[:, j]) for j in (2, 3, 4)])
             self.tc_base.append((f["ids"], lv, rgb))
+        self.tc_wall = self._tc_wall_glow(saved) if saved.get("calm") and self.uplight_ids else None
         self.tc_pauses = [(float(a), float(b)) for a, b in (self.a.pauses if self.a.pauses is not None else [])]
         self.tc_look_of = {}  # calm: per head, its mood over the song (its gobo), as (times, moods)
         head_j = {e["id"]: j for j, e in enumerate(self.heads)}
@@ -366,7 +385,8 @@ class TimecodeMixin(LightshowMixin):
             group = (self.gobo_groups[j].get(style) or []) if style else []
             if s is None or not group:
                 continue
-            s.fx, s.gobo, s.fx_speed = "gobo_rotate", group[0] - 1, CALM_GOBO_SPEED
+            favs = self.gobo_favs[j] if getattr(self, "gobo_favs", None) else []
+            s.fx, s.gobo, s.fx_speed = "gobo_rotate", gobos.calm_pick(group, favs) - 1, CALM_GOBO_SPEED
             s.fx_reverse = float(self.heads[j].get("x", 0.5)) > 0.5  # (mirror images turn opposite ways)
         return out
 
@@ -377,13 +397,13 @@ class TimecodeMixin(LightshowMixin):
         self._tc_say(2, "casting the rig")
         fams = self._tc_beams(self.cine_sections)
         x_of = {e["id"]: float(e.get("x", 0.0)) for e in self.rig["elements"]}
-        roles = choreo.roles(sc, fams, x_of)
+        roles = choreo.roles(sc, fams, x_of, lead=set(getattr(self, "lead_ids", ())))
         sections = [(d.start, d.end, d.section) for d in self.plan]
         edges = self._tc_edges()
         loud = np.maximum(self.a.bands_db["mid"], self.a.bands_db["bass"])
         self._tc_say(3, "planning bar by bar")
         energy, audible = choreo.bar_energy(loud, self.a.fps, edges, sc)
-        bars = choreo.parts(sc, roles, sections, edges, energy, audible, calm=self.tc_calm)
+        bars = choreo.parts(sc, roles, sections, edges, energy, audible, calm=self.tc_calm, feel=self.tc_feel)
         self._tc_say(4, "writing the cues")
         self.tc_moods = self._tc_moods(bars, sections) if self.tc_calm else [(0.0, 0)]
         self.tc_lanes = {n: np.asarray(ln.t, float) for n, ln in sc.lanes.items()}
@@ -436,8 +456,12 @@ class TimecodeMixin(LightshowMixin):
         out: dict[float, list[tuple]] = {}
         cur = None
         for p in bars:
-            if self.tc_calm:  # (calm: the section's mood)
+            pal = self.decision_at(p.start + 1e-3)[1]
+            if self.tc_calm and getattr(pal, "palette", "") not in NAMED_PALETTES:  # (calm: the section's mood)
                 want = [tuple(map(float, c)) for c in CALM_MOODS[self._tc_mood_at(p.start + 1e-3)][:2]]
+            elif self.tc_calm:  # (calm in a named show: its colours, the base and the accent)
+                cs = self._colours(pal)
+                want = [tuple(float(x) for x in c) for c in (cs[0], cs[2 % len(cs)])]
             else:
                 want = [tuple(float(x) for x in c) for c in self._colours(self.decision_at(p.start + 1e-3)[1])]
             if self.tc_calm and cur is not None:
@@ -460,13 +484,16 @@ class TimecodeMixin(LightshowMixin):
 
     @property
     def tc_feel(self) -> float:
-        """How the calm show plays, 0 tranquil … 1 epic: the song's own dial when the user set one, else heard: a
-        song that stays near its loud parts with a lot of low hits drives (an energetic film score)."""
+        """How the show plays, 0 tranquil … 1 epic: the song's own dial when the user set one, else heard. Calm
+        music: a song that stays near its loud parts with a lot of low hits drives (an energetic film score). Music
+        with a groove: a club track is epic; anything else by its tempo (a ballad tranquil, a stomper epic)."""
         dial = getattr(self, "tc_feel_dial", None)
         if dial is None and self.a.path:
             dial = pads.feel(self.a.path)  # (the song's own dial, set in the app)
         if dial is not None:
             return float(np.clip(dial, 0.0, 1.0))
+        if not self.tc_calm:
+            return self._tc_groove_feel()
         b = self.a.bands_db
         loud = np.maximum(b["mid"], b["bass"])
         gap = float(np.percentile(loud, 90) - np.percentile(loud, 50))
@@ -475,6 +502,24 @@ class TimecodeMixin(LightshowMixin):
         a = (FEEL_GAP_DB[0] - gap) / (FEEL_GAP_DB[0] - FEEL_GAP_DB[1])
         k = (kicks - FEEL_KICKS[0]) / (FEEL_KICKS[1] - FEEL_KICKS[0])
         return round(float(np.clip((np.clip(a, 0, 1) + np.clip(k, 0, 1)) / 2, 0.0, 1.0)), 2)
+
+    def _tc_groove_feel(self) -> float:
+        """Music with a groove, heard: a club track (its genre says so, or the audio: produced copies, synth-led)
+        plays epic, as written for the club; a song, or anything it can't tell, by its tempo."""
+        a = self.a
+        facts = getattr(a, "form_facts", None) or {}
+        club = (
+            getattr(a, "genre", "") in formlib.CLUB_GENRES
+            or facts.get("copies", 1.0) <= formlib.COPIES
+            or facts.get("synth_led", 0.0) >= formlib.SYNTH_LED
+        )
+        if club:
+            return 1.0
+        x = (float(a.bpm) - GROOVE_FEEL_BPM[0]) / (GROOVE_FEEL_BPM[1] - GROOVE_FEEL_BPM[0])
+        f = GROOVE_FEEL[0] + (GROOVE_FEEL[1] - GROOVE_FEEL[0]) * float(np.clip(x, 0.0, 1.0))
+        if getattr(a, "form", "") == "song":
+            f = min(f, SONG_FEEL_TOP)
+        return round(f, 2)
 
     def _calm(self, name: str):
         """A calm knob at this show's feel, between the tranquil constant and CALM_EPIC's."""
@@ -626,6 +671,56 @@ class TimecodeMixin(LightshowMixin):
                 out.append((0.0 if not out else float(a), m))
         return out or [(0.0, 0)]
 
+    def _tc_wall_glow(self, saved: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Calm music: the wall uplighters' glow over the song, as (times, level, colour per time). Their own run
+        steps on the beat (engine/uplights.py), which blinks against a tranquil show; here they breathe instead:
+        brighter in the song's bigger bars, up over CALM_UP_S and down over CALM_DOWN_S, out to dark where the mood
+        changes and back in its new wash colour."""
+        bars = [b for b in saved.get("bars", []) if b.get("wave")]
+        moods = [(float(a), int(m)) for a, m in saved.get("moods") or [[0.0, 0]]]
+        mood_at = lambda t: moods[max(bisect.bisect_right([a for a, _ in moods], t) - 1, 0)][1]  # noqa: E731
+        changes = [a for a, _ in moods[1:]]
+        up_s, down_s = self._calm("up"), self._calm("down")
+        step = CALM_WALL_STEP
+        ts = np.arange(0.0, float(self.a.duration) + down_s + step, step)
+        want = np.zeros(len(ts))
+        song = np.sort([float(b["rank"]) for b in bars])
+        for b in bars:
+            big = float(np.searchsorted(song, float(b["rank"]), side="right")) / max(len(song), 1)
+            want[(ts >= b["start"]) & (ts < b["end"])] = CALM_WALL[0] + (CALM_WALL[1] - CALM_WALL[0]) * big
+        env = np.zeros(len(ts))
+        cur = np.zeros(len(ts), int)
+        m = cur[0] = mood_at(0.0)
+        for i in range(1, len(ts)):
+            t, w = float(ts[i]), want[i]
+            nxt = next((c for c in changes if c > t - 0.5), None)
+            if nxt is not None and m != mood_at(nxt + 1e-3) and nxt - t <= down_s * env[i - 1] + step:
+                w = 0.0  # (breathe out: dark right when the mood changes)
+            if mood_at(t) != m:
+                if env[i - 1] <= 1e-6:
+                    m = mood_at(t)  # (the new colour only in the dark)
+                else:
+                    w = 0.0
+            cur[i] = m
+            env[i] = env[i - 1] + float(np.clip(w - env[i - 1], -step / down_s, step / up_s))
+        rgb = np.array([CALM_MOODS[k % len(CALM_MOODS)][0] for k in cur], float)
+        return ts, env, rgb
+
+    def _uplight_states(self, d, t: float, out: dict) -> None:
+        wall = getattr(self, "tc_wall", None) if self.program == NAME else None
+        if wall is None:
+            return super()._uplight_states(d, t, out)
+        ts, env, rgb = wall
+        i = min(max(int(t / CALM_WALL_STEP), 0), len(ts) - 1)
+        v = float(np.interp(t, ts, env))
+        if self.uncle_joe:  # (the uplighting never dark: engine/uplights.py)
+            v = max(v, JOE_LEVEL)
+        for eid in self.uplight_ids:  # (straight up all song: no lean, no run)
+            pan, up, _, _ = self.up_aim[eid]
+            out[eid] = State(
+                dimmer=v, r=rgb[i, 0], g=rgb[i, 1], b=rgb[i, 2], pan=pan, tilt=up, dmx_pan=pan, dmx_tilt=up
+            )
+
     def _tc_mood_at(self, t: float) -> int:
         moods = getattr(self, "tc_moods", None) or [(0.0, 0)]
         return moods[max(bisect.bisect_right([a for a, _ in moods], t) - 1, 0)][1]
@@ -643,7 +738,9 @@ class TimecodeMixin(LightshowMixin):
         if not groups or not any(p.wave for p in bars):
             return []
         n = len(groups)
-        walk = list(range(n)) + list(range(n - 2, 0, -1)) or [0]  # the lead moves across and back
+        mine = [g for g in roles.lead if g < n]  # (a main character: lit in every turn, the others join beside it)
+        rest = [g for g in range(n) if g not in mine] or list(range(n))
+        walk = rest + rest[-2:0:-1] or [0]  # the lead moves across and back
         turns: list[tuple[float, float, set[int], float, float]] = []  # (start, end, lit groups, level, bed)
         song = np.sort([p.rank for p in bars if p.wave])  # (how big a moment is: against the song itself)
 
@@ -663,7 +760,10 @@ class TimecodeMixin(LightshowMixin):
             big = share(float(np.mean([p.rank for p in run])))
             join = 1 + sum(big >= j for j in joins)
             lead = walk[q % len(walk)]
-            lit = set(sorted(range(n), key=lambda g: (abs(g - lead), g))[: min(join, n)])
+            if mine:  # the main character alone in the quietest turns; the others join it as the music swells
+                lit = set(mine) | set(sorted(rest, key=lambda g: (abs(g - lead), g))[: join - 1])
+            else:
+                lit = set(sorted(range(n), key=lambda g: (abs(g - lead), g))[: min(join, n)])
             lv = CALM_LEVEL[0] + (CALM_LEVEL[1] - CALM_LEVEL[0]) * big
             bed = beds[0] + (beds[1] - beds[0]) * big
             turns.append((a, run[-1].end, lit, lv, bed))
@@ -704,13 +804,13 @@ class TimecodeMixin(LightshowMixin):
             cur[0] = int(mood[0])
             if len(hits):  # (epic: a big hit lifts a lit group to full at once, and it lets go slowly)
                 lift = np.zeros(len(ts))
-                for t0, _, strength in hits:
+                for t0, _, _ in hits:
                     if any(0.0 <= c - t0 < down_s + 1.0 for c in changes):
                         continue  # (none just before a mood changes: the beam is dark by then, as it breathes)
                     i0 = int(np.ceil(t0 / step))
                     if i0 < len(ts):
                         span = np.arange(len(ts) - i0)
-                        lift[i0:] = np.maximum(lift[i0:], min(1.0, 0.6 + 0.4 * strength) - span * step / down_s)
+                        lift[i0:] = np.maximum(lift[i0:], STRIKE - span * step / down_s)
                 raw = np.where(env > 0.1, np.maximum(env, lift), env)
                 env = raw.copy()
                 for i in range(1, len(ts)):  # (and it lets go no quicker than a fade)
@@ -783,12 +883,16 @@ class TimecodeMixin(LightshowMixin):
             return []
         top = float(np.percentile(loud, 95))
         fps = self.a.fps
+        # a groove at a tranquil feel: only the strongest, far apart (the drums' share of the rig, choreo.drum_share)
+        s = 1.0 if self.tc_calm else choreo.drum_share(self.tc_feel)
+        strength = STAB_FEEL[0] + (STAB_STRENGTH - STAB_FEEL[0]) * s
+        gap = max(STAB_GAP, (1.0 - s) * STAB_FEEL[1] * self._tc_bar())
         out: list[tuple[float, float, float]] = []
         for t, s_, d in zip(h.t, h.strength, h.decay):
             k = int(t * fps)
-            if s_ < STAB_STRENGTH or k >= len(loud) or float(np.max(loud[k : k + 5])) < top - STAB_DB:
+            if s_ < strength or k >= len(loud) or float(np.max(loud[k : k + 5])) < top - STAB_DB:
                 continue
-            if out and t - out[-1][0] < STAB_GAP:
+            if out and t - out[-1][0] < gap:
                 continue
             out.append((float(t), float(d), float(s_)))
         return out
@@ -844,7 +948,14 @@ class TimecodeMixin(LightshowMixin):
         pauses = [(float(a), float(b)) for a, b in (self.a.pauses if self.a.pauses is not None else [])]
         beats = np.asarray(self.beats, float)
         beat = float(np.median(np.diff(beats))) if len(beats) > 1 else 0.5
-        grid = {2.0: beats[::2], 1.0: beats, 0.5: np.asarray(self.eighth_t), 0.25: np.asarray(self.sixteenth_t)}
+        downbeats = np.asarray(self.downbeat_times, float)
+        grid = {
+            4.0: downbeats if len(downbeats) else beats[::4],
+            2.0: beats[::2],
+            1.0: beats,
+            0.5: np.asarray(self.eighth_t),
+            0.25: np.asarray(self.sixteenth_t),
+        }
 
         def dark(t):
             return any(a <= t < b - 0.01 for a, b in pauses)
@@ -947,7 +1058,9 @@ class TimecodeMixin(LightshowMixin):
         # 4. the melody, on the groups, as swells: a bowed or sung line is one light that fades in, holds while
         # it sounds and fades out, never a flash per note; its pitch picks the group (low outside, high in the
         # middle), and it moves to another group only once it has held on one a while
-        swells = self._tc_swells(sc, plan, groups, roles.pitch_range, dark, cols_of, count)
+        # (a main character on the rig: the melody is theirs, on their own groups)
+        sing = [groups[k] for k in roles.lead] or groups
+        swells = self._tc_swells(sc, plan, sing, roles.pitch_range, dark, cols_of, count)
         # 5. the chases: across the groups, there and back, in time; a build runs faster each quarter
         order = list(range(len(groups))) + list(range(len(groups) - 2, 0, -1))
         for p in plan:

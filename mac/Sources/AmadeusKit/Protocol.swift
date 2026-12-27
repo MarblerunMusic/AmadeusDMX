@@ -155,6 +155,8 @@ public struct FixtureInfo: Codable, Sendable, Identifiable {
     public var truss: String?
     /// A bee eye's lenses: a honeycomb on its front, a narrow beam each (nil: one lens).
     public var lenses: Int?
+    /// One light of a fixture made of several (a GigBAR's par, derby, mover): the set's fixture it belongs to.
+    public var partOf: String?
 
     public init(id: String, kind: FixtureKind, label: String, pos: SIMD3<Double>, mount: String, beamDeg: Double,
                 beamWide: Double? = nil) {
@@ -164,7 +166,7 @@ public struct FixtureInfo: Codable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, kind, label, pos, mount, beamDeg = "beam_deg", beamWide = "beam_wide", flux, field
-        case fixture, body, rot, size, cells, length, dir, up, truss, lenses
+        case fixture, body, rot, size, cells, length, dir, up, truss, lenses, partOf = "part_of"
     }
 
     public init(from decoder: Decoder) throws {
@@ -189,6 +191,7 @@ public struct FixtureInfo: Codable, Sendable, Identifiable {
         if let u = try c.decodeIfPresent([Double].self, forKey: .up), u.count == 3 { up = SIMD3(u[0], u[1], u[2]) }
         truss = try c.decodeIfPresent(String.self, forKey: .truss)
         lenses = try c.decodeIfPresent(Int.self, forKey: .lenses)
+        partOf = try c.decodeIfPresent(String.self, forKey: .partOf)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -317,6 +320,7 @@ public struct TrackStatus: Decodable, Sendable, Equatable {
     public var aiTotal: Int?
     public var lights: String?
     public var elapsed: Int?
+    public var writing: Bool?  // its show is being written for this rig (the plan is there)
     public var stream: String?  // a streamed track ("spotify"): its local copy is fetched first
     public var copy: String?
     /// The timecode show (the night card's switch): "running" while it is written, "done", "failed"; the step it
@@ -328,7 +332,7 @@ public struct TrackStatus: Decodable, Sendable, Equatable {
     public var timecodeFrom: String?
 
     enum CodingKeys: String, CodingKey {
-        case analysis, stems, ai, aiDone = "ai_done", aiTotal = "ai_total", lights, elapsed, stream, copy, timecode
+        case analysis, stems, ai, aiDone = "ai_done", aiTotal = "ai_total", lights, elapsed, writing, stream, copy, timecode
         case timecodeStep = "timecode_step", timecodeSteps = "timecode_steps", timecodeText = "timecode_text"
         case timecodeFrom = "timecode_from"
     }
@@ -342,8 +346,12 @@ public struct DeckInfo: Decodable, Sendable, Identifiable, Equatable {
     public var ready: Bool
     public var status: TrackStatus?
     public var genre: String?
+    /// "unknown": nothing but its tempo to go by (genre is empty then).
+    public var genreSource: String?
     public var style: String?
     public var id: Int { deck }
+
+    enum CodingKeys: String, CodingKey { case deck, track, vol, play, ready, status, genre, genreSource = "genre_source", style }
 }
 
 /// A gobo picture from the fixture libraries (amadeus/library/gobos.py): how much light it lets through.
@@ -368,9 +376,19 @@ public struct GoboState: Sendable, Equatable {
     public var shake: Float
     /// A prism splits the gobo beam into three.
     public var prism: Bool
+    /// Over it, a second wheel's gobo: its picture (-1: none, -2: one without a picture) and its wheel scrolling
+    /// (gobos per second, minus the other way).
+    public var layerPicture: Int
+    public var layerScroll: Float
+    /// An animation wheel turning in front of the gobo (flames, water), and its turn per second.
+    public var animation: Bool
+    public var animationTurn: Float
 
-    public init(picture: Int, next: Int = -1, slide: Float = 0, turn: Float = 0, shake: Float = 0, prism: Bool = false) {
+    public init(picture: Int, next: Int = -1, slide: Float = 0, turn: Float = 0, shake: Float = 0, prism: Bool = false,
+                layerPicture: Int = -1, layerScroll: Float = 0, animation: Bool = false, animationTurn: Float = 0) {
         self.picture = picture; self.next = next; self.slide = slide; self.turn = turn; self.shake = shake; self.prism = prism
+        self.layerPicture = layerPicture; self.layerScroll = layerScroll; self.animation = animation
+        self.animationTurn = animationTurn
     }
 }
 
@@ -398,6 +416,10 @@ public struct ArcStatus: Decodable, Sendable, Equatable {
     /// [key, title] per event type.
     public var events: [[String]]
     public var locked: Bool
+    /// The operator picked the stage the night is in (the arc carries on from there; nil: an older engine).
+    public var picked: Bool?
+    /// The stages the arc won't go back to now: the ones before the operator's pick (nil: an older engine).
+    public var closed: [String]?
     public var heat: Double
     public var trend: Double
     public var bpm: Double?
@@ -423,19 +445,57 @@ public struct ArcStatus: Decodable, Sendable, Equatable {
     /// The operator's intensity level, 1 … `levels` (2: the show as designed; nil: an engine without levels).
     public var level: Int?
     public var levels: Int?
+    /// Uncle Joe: the uplighting never goes dark (nil: an engine without it).
+    public var uncleJoe: Bool?
+    /// How many wall uplighters the rig has (Uncle Joe is offered when it has any).
+    public var uplighters: Int?
+    /// The operator's show preferences, in order (show/prefs.py; nil: an engine without them).
+    public var prefs: [ShowPref]?
+    /// The tracks being planned again after a change (a level, a knob, a preference), or the playing track's new
+    /// plan waiting for the next phrase (nil: nothing on its way).
+    public var replan: Replan?
 
     enum CodingKeys: String, CodingKey {
-        case on, length, elapsed, running, stage, stages, event, events, locked, heat, trend, bpm, baseBpm = "base_bpm"
+        case on, length, elapsed, running, stage, stages, event, events, locked, picked, closed, heat, trend, bpm, baseBpm = "base_bpm"
         case values, manual, groups, playing, movementLevel = "movement_level", hold, hazers, haze, lightshow
-        case named, namedShows = "named_shows", level, levels
+        case named, namedShows = "named_shows", level, levels, uncleJoe = "uncle_joe", uplighters, prefs, replan
     }
 
+    /// The operator's Ambience is on: slow light, whatever the intensity level.
+    public var ambience: Bool { prefs?.contains(where: \.isAmbienceOn) == true }
+    /// The operator's Sequencing at Boost: lights taking turns in every energetic part (Ambience rests it).
+    public var sequencingBoost: Bool { !ambience && prefs?.contains { $0.name == "sequencing" && $0.value == "boost" } == true }
     public var stageName: String { stages.first { $0.first == stage }?.last ?? stage }
     /// The named show that plays, if any.
     public var namedShow: NamedShow? { namedShows?.first { $0.key == named } }
     public var remaining: Double? { elapsed.map { length - $0 } }
     /// The night waits for the operator: the stage stays where it is until Start Night.
     public var standingBy: Bool { running == false }
+    /// The stage is the operator's pick (the music hasn't moved the night on from it yet).
+    public var isPicked: Bool { picked == true }
+}
+
+/// A change on its way to the lights (amadeus/show/live.py, replan_status): "planning" (the tracks planned again),
+/// or "waiting" (the playing track's new plan takes over as the next phrase starts, `inSeconds` from now; nil: in
+/// its last phrase, the next track brings it).
+public struct Replan: Decodable, Sendable, Equatable {
+    public var state: String
+    public var inSeconds: Double?
+
+    enum CodingKeys: String, CodingKey { case state, inSeconds = "in" }
+}
+
+/// One of the operator's show preferences (amadeus/show/prefs.py): its steps (the first: the show's own way) and where
+/// it stands, for the whole night.
+public struct ShowPref: Decodable, Sendable, Equatable, Identifiable {
+    public var name: String
+    public var steps: [String]
+    public var value: String
+    public var id: String { name }
+    /// At its first step: the show's own way.
+    public var isDefault: Bool { value == steps.first }
+    /// The operator's Ambience (amadeus/engine/ambience.py), switched on: slow light, the other preferences rest.
+    public var isAmbienceOn: Bool { name == "ambience" && value == "on" }
 }
 
 /// A named show (amadeus/director/style.py, NAMED): a style of its own within a genre, for a DJ's whole set.
@@ -522,8 +582,13 @@ public struct Frame: Decodable, Sendable {
             }
         }
         gobo = ((try? c.decodeIfPresent([[Float]?].self, forKey: .gobo)) ?? nil ?? []).map { g in
-            g.flatMap { $0.count >= 6 ? GoboState(picture: Int($0[0]), next: Int($0[1]), slide: $0[2], turn: $0[3], shake: $0[4],
-                                                  prism: $0[5] > 0.5) : nil }
+            g.flatMap { v in
+                guard v.count >= 6 else { return nil }
+                let more = v.count >= 10   // (an engine before the second wheel and the animation wheel sends six)
+                return GoboState(picture: Int(v[0]), next: Int(v[1]), slide: v[2], turn: v[3], shake: v[4], prism: v[5] > 0.5,
+                                 layerPicture: more ? Int(v[6]) : -1, layerScroll: more ? v[7] : 0,
+                                 animation: more && v[8] > 0.5, animationTurn: more ? v[9] : 0)
+            }
         }
         zoom = (try? c.decodeIfPresent([Float?].self, forKey: .zoom)) ?? nil ?? []
         ring = ((try? c.decodeIfPresent([[Float]?].self, forKey: .ring)) ?? nil ?? []).map { r in
@@ -576,6 +641,8 @@ public struct PadStatus: Decodable, Sendable, Equatable {
 public enum FeedMessage: Sendable {
     case hello(Hello)
     case frame(Frame)
+    /// Perform Only: the lights in short, per half of the rig [level, r, g, b] (amadeus/show/feed.py Feed.glow).
+    case glow([[Float]])
 
     public static func decode(_ data: Data) -> FeedMessage? {
         struct Kind: Decodable { var type: String }
@@ -583,6 +650,9 @@ public enum FeedMessage: Sendable {
         switch kind.type {
         case "hello": return (try? JSONDecoder().decode(Hello.self, from: data)).map(FeedMessage.hello)
         case "frame": return (try? JSONDecoder().decode(Frame.self, from: data)).map(FeedMessage.frame)
+        case "glow":
+            struct Glow: Decodable { var fx: [[Float]] }
+            return (try? JSONDecoder().decode(Glow.self, from: data)).map { FeedMessage.glow($0.fx) }
         default: return nil
         }
     }

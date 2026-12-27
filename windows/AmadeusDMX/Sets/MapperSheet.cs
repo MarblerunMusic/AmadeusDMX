@@ -45,6 +45,8 @@ public sealed class MapperSheet
     IReadOnlyList<FixtureMapping.Slot> _loadedRing = [];
     bool _hasKey;                        // an OpenAI key in the app: manuals can be read
     CancellationTokenSource? _reading;   // a manual is being read with AI
+    readonly ManualReadingClock _readClock = new();
+    TextBlock? _readText;                // "Reading the manual with AI… 0:42" while it is
 
     static ContentControl Host() => new()
     {
@@ -176,6 +178,9 @@ public sealed class MapperSheet
                 : UI.Text(L("Give each channel what the show plays on it, or hold it at a value (programs off, a shutter open, a macro on a colour). Every {0} in your sets plays by it.", m?.Name ?? L("fixture of this model")),
                           Font.Caption).Secondary().Wrap();
         Attention();
+        // _attention outlives the header: take it out of the one before, or WinUI refuses it a second parent (it threw
+        // on the first rebuild, after the mapping loaded, and the sheet stayed on its spinner: Jorge, issue #2)
+        if (_header.Content is Panel before) before.Children.Remove(_attention);
         _header.Content = UI.VStack(8, title, line, buttons, _attention, note).Margin(0, 0, 0, 10);
     }
 
@@ -217,7 +222,7 @@ public sealed class MapperSheet
     void SwitchTo(string id)
     {
         if (id == _on) return;
-        var (old, rig, set) = (_on, _model.SelectedRig, _model.EditingSet);
+        var (old, rig, set) = (_on, _model.EditingSetRig, _model.EditingSet);
         var lit = _trying || _checkLoop is not null;
         _on = id;
         if (lit)
@@ -239,8 +244,8 @@ public sealed class MapperSheet
         {
             var wait = UI.VStack(12,
                 UI.Spinner(32),
-                UI.Text(L("Reading the manual with AI…")),
-                UI.Text(L("This can take a minute or two."), Font.Callout).Secondary(),
+                _readText = UI.Text(L("Reading the manual with AI… {0}", _readClock.Elapsed)),
+                UI.Text(L("This usually takes a minute or two."), Font.Callout).Secondary(),
                 UI.Button(L("Cancel"), () => _reading?.Cancel()));
             wait.HorizontalAlignment = HorizontalAlignment.Center;
             wait.VerticalAlignment = VerticalAlignment.Center;
@@ -274,11 +279,77 @@ public sealed class MapperSheet
                 if (i % 2 == 1) row.Background(Theme.Brush("SubtleFillColorSecondaryBrush"));
                 list.Children.Add(row);
             }
-            _body.Content = UI.Scroll(list);
+            var scroll = UI.Scroll(list);
+            var whole = new Grid();
+            whole.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            whole.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            var bar = LightsBar(m);
+            whole.Children.Add(bar);
+            Grid.SetRow(scroll, 1);
+            whole.Children.Add(scroll);
+            _body.Content = whole;
         }
         else if (_error is { } e)
             _body.Content = UI.Unavailable("exclamationmark.triangle", L("Couldn’t Read the Fixture"), e);
     }
+
+    /// The lights of a party bar (a GigBAR: pars, derbies, a laser, small moving heads on one address): each a name
+    /// and a kind; the channels say which they belong to (Swift's lightsBar).
+    FrameworkElement LightsBar(FixtureMapping m)
+    {
+        if (m.Lights.Count == 0)
+            return UI.HStack(8,
+                UI.Text(L("One light. A party bar or GigBAR (pars, derbies, a laser, small moving heads on one address) is several: give it its lights."), Font.Callout).Secondary().Wrap().Grow(),
+                UI.Button(L("Split into Lights"), () => { _m.SplitIntoLights(); Body(); })
+                    .Tooltip(L("Say which lights the fixture is made of, then which light each channel belongs to: the show plays each as what it is")))
+                .Margin(0, 0, 0, 8);
+        var chips = UI.HStack(10);
+        for (var k = 1; k <= m.Lights.Count; k++)
+        {
+            var at = k;
+            var light = m.Lights[k - 1];
+            var name = new TextBox { Text = light.Name, Width = 110, PlaceholderText = L("Name") };
+            name.LostFocus += (_, _) =>
+            {
+                if (_m.Mapping?.Lights.ElementAtOrDefault(at - 1)?.Name == name.Text) return;
+                _m.SetLightPart(at, l => l with { Name = name.Text });
+                Body();
+            };
+            var kind = new ComboBox { MinWidth = 130 };
+            foreach (var (key, label) in m.LightKinds.OrderBy(p => p.Value, StringComparer.Ordinal))
+            {
+                var item = new ComboBoxItem { Content = KindLabel(key, label), Tag = key };
+                kind.Items.Add(item);
+                if (key == light.Kind) kind.SelectedItem = item;
+            }
+            kind.SelectionChanged += (_, _) =>
+            {
+                if (kind.SelectedItem is ComboBoxItem { Tag: string k2 }) _m.SetLightPart(at, l => l with { Kind = k2 });
+            };
+            var remove = UI.Button(L("Remove"), () => { _m.RemoveLight(at); Body(); })
+                .Tooltip(L("Remove this light: its channels go to the whole fixture"));
+            chips.Children.Add(UI.HStack(6, UI.Text($"{at}", Font.Caption).Secondary(), name, kind, remove));
+        }
+        var head = UI.HStack(8,
+            UI.Text(L("Lights"), Font.Headline),
+            UI.Text(L("Give each channel below the light it belongs to; programs and masters belong to the whole fixture."), Font.Caption).Secondary().Wrap().Grow(),
+            UI.Button(L("Add Light"), () => { _m.AddLight(); Body(); }),
+            UI.Button(L("One Light"), () => { _m.OneLight(); Body(); })
+                .Tooltip(L("It is one light after all: every channel belongs to the whole fixture")));
+        var scroller = new ScrollViewer
+        {
+            Content = chips, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Enabled,
+            VerticalScrollMode = ScrollMode.Disabled,
+        };
+        return UI.VStack(6, head, scroller).Margin(0, 0, 0, 8);
+    }
+
+    static string KindLabel(string kind, string label) => kind switch
+    {
+        "moving_head" => L("Moving head"), "par" => L("Par"), "effect" => L("Derby / effect"), "strobe" => L("Strobe"),
+        "laser" => L("Laser"), _ => label,
+    };
 
     void Footer()
     {
@@ -363,6 +434,8 @@ public sealed class MapperSheet
         StopTrying();
         _problemList = [];
         var reading = _reading = new CancellationTokenSource();
+        _readClock.Tick = () => { if (_readText is not null) _readText.Text = L("Reading the manual with AI… {0}", _readClock.Elapsed); };
+        _readClock.Start();
         Header();
         Body();
         Footer();
@@ -380,7 +453,11 @@ public sealed class MapperSheet
         catch (Exception x) when (SetView.IsApiError(x)) { if (!reading.IsCancellationRequested) _problemList = [x.Message]; }
         finally
         {
-            if (_reading == reading) _reading = null;
+            if (_reading == reading)
+            {
+                _reading = null;
+                _readClock.Stop();
+            }
             Header();
             Body();
             Footer();
@@ -427,7 +504,7 @@ public sealed class MapperSheet
         var cts = _checkLoop = new CancellationTokenSource();
         Header();
         Body();
-        var (id, rig, set) = (_on, _model.SelectedRig, _model.EditingSet);
+        var (id, rig, set) = (_on, _model.EditingSetRig, _model.EditingSet);
         var up = true;
         while (!cts.IsCancellationRequested && (_checking ? _check.Index : _colours) is { } i && _m.Mapping is { } m)
         {
@@ -460,7 +537,7 @@ public sealed class MapperSheet
         _checking = false;
         _checkLoop?.Cancel();
         _checkLoop = null;
-        var (id, rig, set) = (_on, _model.SelectedRig, _model.EditingSet);
+        var (id, rig, set) = (_on, _model.EditingSetRig, _model.EditingSet);
         _ = Task.Run(async () =>
         {
             try { await _model.Api.TestLight(id, false, rig: rig, set: set); }
@@ -483,7 +560,7 @@ public sealed class MapperSheet
         if (!_trying) return;
         _trying = false;
         _sending?.Cancel();
-        var (id, rig, set) = (_on, _model.SelectedRig, _model.EditingSet);
+        var (id, rig, set) = (_on, _model.EditingSetRig, _model.EditingSet);
         _ = Task.Run(async () =>
         {
             try { await _model.Api.TestLight(id, false, rig: rig, set: set); }
@@ -498,7 +575,7 @@ public sealed class MapperSheet
     {
         _sending?.Cancel();
         var cts = _sending = new CancellationTokenSource();
-        var (values, lit, id, rig, set) = (_m.Raw, _m.Light, _on, _model.SelectedRig, _model.EditingSet);
+        var (values, lit, id, rig, set) = (_m.Raw, _m.Light, _on, _model.EditingSetRig, _model.EditingSet);
         try { await Task.Delay(50, cts.Token); }
         catch (TaskCanceledException) { return; }
         if (!_trying) return;
@@ -519,9 +596,7 @@ public sealed class ChannelRow(MapperModel m, int index, int? address, int unive
 {
     FixtureMapping.Channel Channel => m.Mapping!.Channels[index];
     readonly ContentControl _cell = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false, Width = 110 };
-    Slider? _slider;
-    TextBox? _value;
-    bool _quiet;
+    Fader? _fader;
 
     public FrameworkElement Build()
     {
@@ -542,17 +617,17 @@ public sealed class ChannelRow(MapperModel m, int index, int? address, int unive
         name.Width = 200;
 
         var role = RolePicker().Frame(width: 150);
-        _slider = UI.Slider(c.Value, 0, 255, v => SetValue((int)Math.Round(v)), step: 1).MinWidth(120)
-            .Tooltip(c.Role == "hold" ? L("The value it is held at") : L("A value to try on the lights (the show plays this channel)"));
-        _value = new TextBox { Text = c.Value.ToString(), Width = 56, TextAlignment = TextAlignment.Right };
-        _value.TextChanged += (_, _) =>
-        {
-            if (_quiet || !int.TryParse(_value.Text, out var v)) return;
-            SetValue(Math.Clamp(v, 0, 255), fromField: true);
-        };
+        _fader = new Fader(c.Value, 0, 255, v => SetValue((int)v));
+        _fader.Tip(c.Role == "hold" ? L("The value it is held at") : L("A value to try on the lights (the show plays this channel)"));
+        _fader.View.MinWidth(220);
+        if (c.Role != "hold") _fader.View.Opacity = 0.75;
         Cell();
         Note();
-        return UI.VStack(4, UI.HStack(12, number, name, role, _cell, _slider.Grow(), _value), _note);
+        var row = UI.HStack(12, number, name, role);
+        if (m.Mapping!.Lights.Count > 0) row.Children.Add(LightPicker().Frame(width: 140));
+        row.Children.Add(_cell);
+        row.Children.Add(_fader.View.Grow());
+        return UI.VStack(4, row, _note);
     }
 
     // a laser: what it does now, in orange when it lights (follows the role and the value)
@@ -589,10 +664,29 @@ public sealed class ChannelRow(MapperModel m, int index, int? address, int unive
                 m.SetRole(index, role);
                 Cell();
                 Note();
-                _slider?.Tooltip(role == "hold" ? L("The value it is held at") : L("A value to try on the lights (the show plays this channel)"));
-                if (_value is not null) _value.Opacity = role == "hold" ? 1 : 0.6;
+                _fader?.Tip(role == "hold" ? L("The value it is held at") : L("A value to try on the lights (the show plays this channel)"));
+                if (_fader is not null) _fader.View.Opacity = role == "hold" ? 1 : 0.75;
             }
         };
+        return box;
+    }
+
+    /// The light on a party bar this channel belongs to (Whole fixture: programs, sound mode, a master).
+    ComboBox LightPicker()
+    {
+        var map = m.Mapping!;
+        var box = new ComboBox { MinWidth = 130 };
+        for (var k = 0; k <= map.Lights.Count; k++)
+        {
+            var item = new ComboBoxItem { Content = map.LightName(k), Tag = k };
+            box.Items.Add(item);
+            if (k == Channel.Light) box.SelectedItem = item;
+        }
+        box.SelectionChanged += (_, _) =>
+        {
+            if (box.SelectedItem is ComboBoxItem { Tag: int k } && k != Channel.Light) m.SetLight(index, k);
+        };
+        ToolTipService.SetToolTip(box, L("The light on the bar this channel belongs to (Whole fixture: programs, sound mode, a master)"));
         return box;
     }
 
@@ -600,7 +694,7 @@ public sealed class ChannelRow(MapperModel m, int index, int? address, int unive
     void Cell()
     {
         var role = m.Mapping!.Roles.FirstOrDefault(r => r.RoleName == Channel.Role);
-        _cell.Content = role?.Cell == true
+        _cell.Content = role?.Cell == true && m.Mapping!.Lights.Count == 0
             ? Form.Stepper(Channel.Cell, 0, 64, v => v == 0 ? L("Whole") : L("Cell {0}", v), v => m.SetCell(index, v))
                 .Tooltip(L("Which cell of a bar it belongs to (Whole: the fixture as one)"))
             : Channel.Role is "color_wheel" or "ring_color"
@@ -612,17 +706,11 @@ public sealed class ChannelRow(MapperModel m, int index, int? address, int unive
                 : null;
     }
 
-    void SetValue(int v, bool fromField = false)
+    void SetValue(int v)
     {
         m.SetValue(index, v);
         Note();
-        _quiet = true;
-        try
-        {
-            _slider?.SetValueQuietly(Channel.Value);
-            if (!fromField && _value is not null) _value.Text = Channel.Value.ToString();
-        }
-        finally { _quiet = false; }
+        _fader?.Show(Channel.Value);
         changed();
     }
 }

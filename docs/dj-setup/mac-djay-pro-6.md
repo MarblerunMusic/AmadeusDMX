@@ -22,7 +22,10 @@ times a second, and the track's title, artist, exact length, tempo, play state a
 change. Amadeus DMX listens on UDP port **10000**, djay's own default target. Nothing in djay is changed.
 
 1. In djay: **djay Pro › Settings › Advanced**.
-2. Under OSC, leave the target as it is (this computer, port **10000**) and click **Start Sending**. djay
+2. Under OSC, switch on **Enable OSC**. Leave **IP address** (127.0.0.1, this computer) and **Port** (**10000**)
+   as they are.
+3. Look at **Status**: it should have a green dot and say *Sending to 127.0.0.1:10000 at … messages/second*. Does
+   it say *Stopped*? Click **Start** next to it. djay
    remembers it and starts sending again by itself every time it starts.
 
 **Started the show in the middle of a set?** djay sends a track's title only when it changes. With the
@@ -30,8 +33,9 @@ Accessibility permission (way 2) Amadeus DMX reads the titles from djay's window
 that was already playing is picked up with its next track. Or type **10001** as djay's OSC *listen* port: then
 Amadeus DMX asks djay to send everything again.
 
-**djay on another computer?** Type the lighting Mac's IP address as djay's OSC target (port 10000). Amadeus Link
-isn't needed for this.
+**djay on another computer?** Either install **Amadeus Link** there, choose *djay Pro* and leave djay's OSC target
+as it is (Link follows it, and sends the lighting computer the tracks it doesn't have), or type the lighting Mac's
+address in **IP address** under djay's OSC (port 10000), without Link.
 
 ## Way 2: reading djay's window
 
@@ -47,8 +51,7 @@ Accessibility. It never clicks, types or changes anything in djay, reads no othe
    (macOS uses this same wording for every app that asks; Amadeus DMX only *reads* djay's deck labels with it.
    What exactly it does and doesn't do: [the Accessibility permission](../dj-software.md#the-accessibility-permission).)
 3. Stop the show and start it again, so it runs with the permission.
-4. For tighter timing: switch on **Ableton Link** in djay's settings and press **SYNC** on the decks you play.
-5. Keep djay's decks visible in its window. djay 6's clock can show elapsed or remaining (click it): either works.
+4. Keep djay's decks visible in its window. djay 6's clock can show elapsed or remaining (click it): either works.
 
 Started the show from a terminal instead of the app? Then macOS asks the permission for your terminal app
 (Terminal, iTerm, …), not for Amadeus DMX.
@@ -67,8 +70,12 @@ The toolbar changes from *Waiting for djay Pro* to the track's title once a deck
 the engine folder, `amadeus probe djay` shows what arrives and which way: *its OSC output, UDP 10000*, or djay's
 window. If it keeps waiting:
 
-- OSC: does djay's Advanced settings say it is **sending**, to port **10000**? Is another program using port
-  10000? (Amadeus DMX says so when the show starts; then set another port in djay and use `--opt osc=PORT`.)
+- OSC: in djay's Advanced settings, is **Enable OSC** on, and does **Status** say *Sending to 127.0.0.1:10000*?
+  If it says *Stopped*, click **Start**.
+- Is **Amadeus Link** running on this same computer? It holds UDP port 10000, so Amadeus DMX can't listen there.
+  Quit Link (it is for the DJ's own laptop), then start the show again.
+- Is another program using port 10000? (Amadeus DMX says so when the show starts; then set another port in djay
+  and use `--opt osc=PORT`.)
 - Window: is **Amadeus DMX** switched on in **System Settings › Privacy & Security › Accessibility**? After an
   update or rebuild macOS may see it as a new app: switch it off and on again there.
 - Does the track's file exist on this Mac? A track djay loaded for the first time is looked up by its title in

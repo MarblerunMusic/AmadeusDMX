@@ -39,6 +39,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from amadeus.audio import dubstep, hardcore, hardstyle
+from amadeus.audio.genre import CLUB
 from amadeus.director.vocabulary import DEFAULT_PALETTES, PALETTES
 
 SWITCH_AFTER = 2  # a different genre this many tracks in a row becomes the set's genre
@@ -67,6 +68,10 @@ class Style:
     no_arc: bool = False  # its show keeps its size all through: every climax hits, the first as hard as the last
     short_hits: bool = False  # its hits are short shots, not notes held until the next kick (engine: the hits)
     calm_drops: bool = False  # its misfits are swapped in every section: calm music stays calm where it drops
+    signature: str = ""  # the genre's own palette (amapiano: jozi): the body of every track (SIGNATURE_SECTIONS) wears
+    # it, intros, build-ups, breakdowns and bridges take the others; the night's colour turns leave it alone
+    on_grid: bool = False  # simple four-on-the-floor music (disco, pop): every light keeps to the beat, boom-tak,
+    # the accent lights hitting the snare now and then instead of following the guitar's or the synth's notes
 
     def section(self, a, i: int, section: str) -> str:
         """The section of phrase i, by the genre's own form if it has one."""
@@ -109,6 +114,14 @@ class Style:
                 changed = True
         return changed
 
+    def own_colours(self, d) -> bool:
+        """The genre's signature palette in the body of the track (grooves, verses, choruses, drops). True if
+        changed."""
+        if not self.signature or d.section not in SIGNATURE_SECTIONS or d.palette == self.signature:
+            return False
+        d.palette = self.signature
+        return True
+
     def allows(self, layer: str, value: str) -> bool:
         return value not in self.avoid.get(layer, ())
 
@@ -118,6 +131,7 @@ class Style:
         changed = self.keep_beat(d)
         if d.palette not in self.palettes:
             d.palette, changed = self.palettes[k % len(self.palettes)], True
+        changed = self.own_colours(d) or changed
         changed = self.own_look(d, history) or changed
         if d.section not in ("groove", "verse", "chorus") and not self.calm_drops:
             return changed  # intros, breakdowns, bridges, buildups and drops: their own music decides
@@ -132,6 +146,7 @@ class Style:
 
 OWN_LOOK_RUN = 2  # a genre's own look for this many phrases in a row at most
 BEAT_SECTIONS = ("groove", "verse", "chorus", "drop")
+SIGNATURE_SECTIONS = BEAT_SECTIONS  # where a genre's signature palette plays (elsewhere: its other palettes)
 # the triggers that play a beat (accents, bars, lead and roll don't: they stay)
 BEAT_TRIGGERS = ("kick", "backbeat", "hats", "eighths", "sixteenths", "synth")
 KIT_ALSO = ("bars",)  # a band: where its drums play, the kit plays them, also where a calm look would only count bars
@@ -223,7 +238,8 @@ CUMBIA_BREAK_KICK = 0.15  # cumbia's kick is light (an old recording's barely re
 
 # Calm genres share their restraint: no strobing light, no per-beat head moves.
 _CALM_AVOID = {"head_light": {"flick", "beat", "random", "strobe", "hammer"},
-               "movement": {"bounce", "ballyhoo", "step_on_beat", "tilt_wave", "pour", "zigzag", "sway"},
+               "movement": {"bounce", "ballyhoo", "step_on_beat", "tilt_wave", "pour", "zigzag", "sway",
+                            "interleave"},
                "par_accent": {"chase"}, "beam_fx": {"prism_spin", "gobo_spin", "gobo_shake"}}  # fmt: skip
 _CALM_PREFER = {"head_light": ("breathe", "steady"), "movement": ("sweep", "still", "circle", "pendulum", "bed"),
                 "par_accent": ("none", "pulse"), "beam_fx": ("open", "gobo_rotate")}  # fmt: skip
@@ -339,7 +355,7 @@ STYLES: dict[str, Style] = {
             "Techno: dark, minimal and hypnotic. Mostly white and cold colours with few colour changes; straight "
             "beams cutting through the dark, sharp pulses on the kick, repetitive movement that builds tension. "
             "Little decoration: no rotating prisms, no colour cycling.",
-            ["cool", "ice", "fire"],
+            ["cool", "ice", "fire", "ultraviolet", "contrast", "tungsten", "emerald", "crimson"],
             {
                 "par_base": {"fade", "full"},
                 "par_accent": {"color_pop", "sparkle", "melody"},
@@ -359,7 +375,7 @@ STYLES: dict[str, Style] = {
             "house",
             "House: warm, groovy and soulful. Warm colours, swinging, rounded movement on the groove, colour pops "
             "on the hits; it dances rather than hits hard.",
-            ["warm", "neon", "gold", "cool"],
+            ["warm", "neon", "gold", "cool", "sunset", "miami", "ocean", "rose", "citrus", "ultraviolet"],
             {"movement": {"ballyhoo", "nod"}, "par_base": {"off"}},
             {
                 "movement": ("swing", "figure8", "circle"),
@@ -371,7 +387,7 @@ STYLES: dict[str, Style] = {
             "edm",
             "Mainstage EDM: big, bright and euphoric. Saturated colours, everything on the drops (ballyhoo, "
             "prisms, the whole rig), clear builds with rising light; rarely still.",
-            ["neon", "fire", "cool", "warm"],
+            ["neon", "fire", "cool", "warm", "miami", "aurora", "ultraviolet", "citrus", "candy"],
             {"par_base": {"fade"}, "movement": {"still", "nod"}},
             {"par_base": ("dim", "off"), "movement": ("circle", "bounce", "ballyhoo")},
         ),  # fmt: skip
@@ -380,7 +396,7 @@ STYLES: dict[str, Style] = {
             "Future bass and chill electronic: lush and calm, even where it drops. Warm and soft colours that swell "
             "with the chords, slow sweeping and circling beams, the light breathing on the half-time snare rather "
             "than hitting every beat; no strobing light, no per-beat moves, no fast spinning effects.",
-            ["warm", "cool", "gold", "ice"],
+            ["warm", "cool", "gold", "ice", "sunset", "ocean", "aurora", "rose"],
             {**_CALM_AVOID, "par_base": {"off"}},
             {**_CALM_PREFER, "par_base": ("dim", "fade")},
             calm_drops=True,
@@ -389,7 +405,7 @@ STYLES: dict[str, Style] = {
             "trance",
             "Trance: euphoric and wide. Cool and icy colours, wide fans and waves of beams, the sky in the long "
             "breakdowns, flowing movement; lasers and long builds.",
-            ["cool", "ice", "neon"],
+            ["cool", "ice", "neon", "aurora", "ocean", "ultraviolet", "emerald"],
             {"movement": {"bounce", "ballyhoo"}, "par_base": {"off"}},
             {"movement": ("sweep", "bed", "circle", "figure8"), "par_base": ("dim", "fade")},
         ),  # fmt: skip
@@ -397,7 +413,7 @@ STYLES: dict[str, Style] = {
             "psytrance",
             "Psytrance: psychedelic and rolling. Bright colours, rotating patterns and circles, chases that "
             "follow the rolling bassline.",
-            ["neon", "cool", "fire"],
+            ["neon", "cool", "fire", "toxic", "aurora", "ultraviolet", "emerald", "citrus"],
             {"par_base": {"full"}, "movement": {"still", "nod"}},
             {"par_base": ("dim", "off"), "movement": ("circle", "figure8", "sweep")},
         ),  # fmt: skip
@@ -411,7 +427,7 @@ STYLES: dict[str, Style] = {
             "taking its time: a twister of white beams turning in the air, one group of heads in a single cold "
             "colour, a spinning prism. No pulsing, no strobing, nothing competes with it. The build spirals up "
             "into the climax. No soft fades in the climax, no busy looks in the break.",
-            ["fire", "ice", "cool"],
+            ["fire", "ice", "cool", "crimson", "ultraviolet", "contrast"],
             {"par_base": {"fade", "full"}, "movement": {"figure8", "still"}, "head_light": {"breathe"}},
             {
                 "par_base": ("off", "dim"),
@@ -434,7 +450,7 @@ STYLES: dict[str, Style] = {
             "crowd. Never soft in between: the track is loud from its first synth, so short white shots run across "
             "the rig in 1/8 and 1/16, and where the kick is out they follow the hard synths' notes. Hits are short "
             "shots, not held notes. A kick on only some of the beats is a break.",
-            ["fire", "ice"],
+            ["fire", "ice", "crimson", "contrast"],
             {
                 "par_base": {"fade"},
                 "par_accent": {"none", "sparkle", "melody"},
@@ -464,7 +480,7 @@ STYLES: dict[str, Style] = {
             "dnb",
             "Drum and bass: fast and nervous. Quick chases on the breakbeat, the backbeat hits hard, sharp "
             "short moves; cool and fiery colours.",
-            ["cool", "fire", "neon"],
+            ["cool", "fire", "neon", "toxic", "ultraviolet", "emerald", "contrast"],
             {"movement": {"figure8", "swing"}, "par_base": {"fade"}},
             {"movement": ("step_on_beat", "bounce", "sweep"), "par_base": ("off", "dim")},
         ),  # fmt: skip
@@ -476,7 +492,7 @@ STYLES: dict[str, Style] = {
             "colour with each new sound; the other groups on the kick and on the snare. Big, hard moves that land "
             "with the drums, open beams, toxic green, violet and fire. The build rises and strobes at its top; the "
             "breakdown is calm and dark, one slow effect, so the drop hits.",
-            ["toxic", "fire", "neon", "cool"],
+            ["toxic", "fire", "neon", "cool", "ultraviolet", "crimson", "aurora"],
             {"movement": {"figure8", "circle", "still"}, "par_base": {"fade", "full"}, "head_light": {"breathe"}},
             {
                 "movement": ("bounce", "swing", "step_on_beat", "ballyhoo"),
@@ -492,14 +508,14 @@ STYLES: dict[str, Style] = {
             "hiphop",
             "Hip-hop: punchy and cool. Gold and purple, light on the artist (focus on the stage), hits on the "
             "backbeat; the moving heads support, they don't perform.",
-            ["gold", "warm", "neon"],
+            ["gold", "warm", "neon", "royal", "ultraviolet", "crimson", "miami"],
             {"movement": {"ballyhoo", "figure8"}, "beam_fx": {"prism_spin", "gobo_spin", "frost"}},
             {"movement": ("nod", "bounce", "sweep"), "beam_fx": ("open", "gobo")},
         ),  # fmt: skip
         _style(
             "rnb",
             "R&B and soul: smooth and warm. Gold and warm colours, soft fades, slow sweeping movement; nothing harsh.",
-            ["gold", "warm", "cool"],
+            ["gold", "warm", "cool", "rose", "sunset", "ultraviolet", "royal"],
             {
                 "head_light": {"flick", "strobe", "hammer"},
                 "par_accent": {"sparkle"},
@@ -511,9 +527,10 @@ STYLES: dict[str, Style] = {
             "pop",
             "Pop: bright and colourful, led by the song. Big colour on the choruses, the verses calmer; light "
             "that sings along rather than hammers.",
-            ["neon", "warm", "gold", "cool"],
+            ["neon", "warm", "gold", "cool", "candy", "miami", "sunset", "citrus", "rose", "aurora"],
             {"par_base": {"off"}, "head_light": {"random"}},
             {"par_base": ("dim", "full"), "head_light": ("pulse", "steady")},
+            on_grid=True,
         ),  # fmt: skip
         _style(
             "rock",
@@ -521,7 +538,7 @@ STYLES: dict[str, Style] = {
             "the body of the song, the kick on some groups and the snare on others, ringing out with its reverb, "
             "and a few lights on the guitar's strums. Light on the stage and the band, few colours; no disco "
             "patterns.",
-            ["stage", "fire", "ice"],
+            ["stage", "fire", "ice", "tungsten", "contrast", "crimson", "royal"],
             {
                 "par_accent": {"sparkle", "melody"},
                 "movement": {"figure8", "ballyhoo", "circle", "twister"},
@@ -540,7 +557,7 @@ STYLES: dict[str, Style] = {
             "metal",
             "Metal: hard white and red. The drums trigger: the kick and the snare as two voices, punches on the "
             "snare; light on the stage; no soft colours, no disco patterns.",
-            ["fire", "stage", "ice"],
+            ["fire", "stage", "ice", "crimson", "tungsten", "contrast"],
             {
                 "par_base": {"fade"},
                 "par_accent": {"sparkle", "melody"},
@@ -564,7 +581,7 @@ STYLES: dict[str, Style] = {
             "breath of darkness where the beat drops out, every light on its return; the kick's runs fall across the "
             "rig like a waterfall. Warm, neon and gold "
             "colours, rounded swinging movement with a bounce; the voice leads, the light dances.",
-            ["warm", "neon", "gold"],
+            ["warm", "neon", "gold", "sunset", "miami", "citrus", "crimson"],
             {"movement": {"nod", "ballyhoo"}, "par_base": {"off"}},
             {"movement": ("swing", "bounce", "figure8"), "par_base": ("dim", "full")},
             beat="dembow",
@@ -579,11 +596,11 @@ STYLES: dict[str, Style] = {
             "yellow, lime, orange and violet, many at once, each section its own, changing with the music, the heads "
             "cycling through them. Bright and joyful, never menacing: no strobing, no cold white looks, no hard fades "
             "to black.",
-            ["fiesta", "tropical", "rave", "warm", "neon"],
+            ["fiesta", "tropical", "rave", "warm", "neon", "citrus", "sunset"],
             {
                 "par_base": {"off"},
                 "par_accent": {"none", "melody", "run"},
-                "movement": {"still", "nod", "sweep", "figure8", "twister", "pour"},
+                "movement": {"still", "nod", "sweep", "figure8", "twister", "pour", "interleave"},
                 "head_light": {"strobe", "hammer", "flick", "run", "breathe"},
                 "head_color": {"white"},
                 "beam_fx": {"gobo_shake", "frost"},
@@ -601,10 +618,68 @@ STYLES: dict[str, Style] = {
             break_kick=CUMBIA_BREAK_KICK,
         ),  # fmt: skip
         _style(
+            "afrobeats",
+            "Afrobeats: warm, sunny and laid back; the groove rolls, it never hammers. The lights play the kick and "
+            "the percussion's part (the clap, the rim and the snare on the slots of the bar they keep coming back to) "
+            "as two voices, whole groups each, all through the body of the track (the afro trigger). The heads sway, "
+            "swing and roll in rounded paths over the crowd, landing on the beat, never nervous. The colours of a "
+            "warm night out: sunset orange, gold, palm green, magenta. The voice leads; no strobing, no cold white "
+            "looks, no hard fades to black.",
+            ["lagos", "sunset", "gold", "warm", "tropical", "citrus", "miami"],
+            {
+                "par_base": {"off"},
+                "par_accent": {"run", "sparkle"},
+                "movement": {"nod", "ballyhoo", "twister", "zigzag", "interleave", "step_on_beat"},
+                "head_light": {"strobe", "hammer", "flick", "run", "random"},
+                "head_color": {"white"},
+                "beam_fx": {"gobo_shake"},
+            },
+            {
+                "par_base": ("dim", "full"),
+                "par_accent": ("pulse", "color_pop", "alternate"),
+                "movement": ("sway", "swing", "figure8", "pendulum", "circle", "rose"),
+                "head_light": ("pulse", "beat", "steady"),
+                "head_color": ("base", "accent", "cycle"),
+                "beam_fx": ("open", "prism"),
+            },
+            beat="afro",
+            signature="lagos",
+        ),  # fmt: skip
+        _style(
+            "amapiano",
+            "Amapiano: deep, warm and patient, a long night in Johannesburg. The log drum is the star: the rig plays "
+            "its deep plucked notes as one voice and the claps and shakers as the other, whole groups each (the log "
+            "trigger). Long builds and few hard drops: the light grows layer by layer and keeps its cool. The heads "
+            "glide in long sweeps, circles and slow sways, the beams soft, often through a prism or a slowly turning "
+            "gobo. Deep violet, amber, rose and midnight blue. Never a strobe or a nervous flick; when the log drum "
+            "comes back after a break, every light lands with it.",
+            ["jozi", "ultraviolet", "gold", "royal", "rose", "ocean", "sunset"],
+            {
+                "par_base": {"off"},
+                "par_accent": {"run", "sparkle", "chase"},
+                "movement": {"nod", "bounce", "ballyhoo", "twister", "zigzag", "step_on_beat", "scissor", "pour"},
+                "head_light": {"strobe", "hammer", "flick", "run", "random"},
+                "head_color": {"white"},
+                "beam_fx": {"gobo_shake", "gobo_spin", "prism_spin"},
+            },
+            {
+                "par_base": ("dim", "full"),
+                "par_accent": ("pulse", "color_pop"),
+                "movement": ("sweep", "circle", "sway", "bed", "pendulum", "figure8"),
+                "head_light": ("pulse", "steady", "breathe"),
+                "head_color": ("base", "accent", "wave"),
+                "beam_fx": ("open", "prism", "gobo_rotate"),
+            },
+            beat="log",
+            signature="jozi",
+            break_kick=0.0,  # the log drum carries the low end and the kick skips: Sfarzo Rtee's loudest phrases
+            # have a kick on 0-12% of their beats. A break is the low end dropping out (low < 25%, quiet), not the kick
+        ),  # fmt: skip
+        _style(
             "latin",
             "Latin and afro: warm, colourful and swinging. Warm and gold colours, rounded swinging movement, "
             "colour pops on the rhythm.",
-            ["warm", "gold", "neon"],
+            ["warm", "gold", "neon", "sunset", "citrus", "tropical", "rose"],
             {"movement": {"nod", "ballyhoo"}, "par_base": {"off"}},
             {"movement": ("swing", "figure8", "circle"), "par_base": ("dim", "full")},
         ),  # fmt: skip
@@ -616,7 +691,7 @@ STYLES: dict[str, Style] = {
             "sweeps and circles, never hard or nervous. In the break the mirror ball turns: dots spinning slowly "
             "over the crowd from fanned, circling heads. Open beams and prisms on the big choruses. It shines "
             "and swings, it never hammers.",
-            ["disco", "gold", "neon", "warm"],
+            ["disco", "gold", "neon", "warm", "miami", "candy", "royal", "sunset"],
             {
                 "par_base": {"off"},
                 "par_accent": {"none", "melody"},
@@ -638,12 +713,13 @@ STYLES: dict[str, Style] = {
                 "breakdown": MIRROR_BALL,
                 "bridge": MIRROR_BALL,
             },
+            on_grid=True,
         ),  # fmt: skip
         _style(
             "funk",
             "Funk: groove and swagger. Gold and neon, swinging movement, colour pops and chases on the bass and "
             "the horns, light that dances with the band.",
-            ["gold", "neon", "warm"],
+            ["gold", "neon", "warm", "sunset", "royal", "miami", "citrus"],
             {"movement": {"nod", "still"}, "par_base": {"off"}},
             {"movement": ("swing", "circle", "bounce"), "par_base": ("dim", "full")},
         ),  # fmt: skip
@@ -651,7 +727,7 @@ STYLES: dict[str, Style] = {
             "jazz",
             "Jazz and blues: intimate and warm. Gold and warm colours, light on the stage, slow and calm; no "
             "strobing light, no per-beat moves.",
-            ["gold", "warm", "cool"],
+            ["gold", "warm", "cool", "royal", "tungsten", "rose", "ocean"],
             {**_CALM_AVOID, "dynamics": {"impact"}},
             {**_CALM_PREFER, "dynamics": ("steady",)},
         ),  # fmt: skip
@@ -659,7 +735,7 @@ STYLES: dict[str, Style] = {
             "ambient",
             "Ambient: atmosphere. Cold and soft colours, slow fades, beams to the sky moving slowly; no strobing "
             "light, no per-beat moves.",
-            ["ice", "cool", "warm"],
+            ["ice", "cool", "warm", "ocean", "aurora", "emerald", "ultraviolet"],
             {**_CALM_AVOID, "par_base": {"off"}, "dynamics": {"impact"}},
             {**_CALM_PREFER, "par_base": ("fade", "dim"), "dynamics": ("steady",)},
         ),  # fmt: skip
@@ -667,7 +743,7 @@ STYLES: dict[str, Style] = {
             "classical",
             "Classical: like a concert hall. Warm and gold light on the stage, slow swells with the music, "
             "calm movement; no strobing light, no per-beat moves.",
-            ["gold", "warm", "ice"],
+            ["gold", "warm", "ice", "royal", "tungsten", "rose"],
             {**_CALM_AVOID, "par_base": {"off"}},
             {**_CALM_PREFER, "par_base": ("fade", "dim")},
         ),  # fmt: skip
@@ -685,7 +761,7 @@ HAPPY_HARDCORE = replace(
     "play the piano and the singer note by note, the beams fan out into the sky in slowly changing colours. Then the "
     "kick returns and everything goes: white strobes on the kick over full colour. A kick on only some of the beats "
     "is a break.",
-    palettes=("rave", "neon"),
+    palettes=("rave", "neon", "candy", "citrus", "miami"),
     avoid={
         "par_base": frozenset({"off"}),
         "par_accent": frozenset({"none", "melody"}),
@@ -777,6 +853,18 @@ def style_for(genre: str | None, facts: dict | None = None) -> Style | None:
     return STYLES.get(genre or "") or NAMED.get(genre or "")
 
 
+def named_palette(key: str, section: str, phrase: int) -> str | None:
+    """The palette named show `key` gives a phrase of this section (its `always`, else its "*"; a tuple in turn by
+    phrase). For the programs that write their own show (the timecode show): they keep their cues, take its colours."""
+    s = NAMED.get(key)
+    if s is None:
+        return None
+    v = s.always.get(section, {}).get("palette") or s.always.get("*", {}).get("palette")
+    if isinstance(v, tuple):
+        return v[phrase % len(v)] if v else None
+    return v or (s.palettes[0] if s.palettes else None)
+
+
 def named_shows() -> list[dict]:
     """The named shows, for the apps: [{key, title, genre}], per genre in the order of the genres."""
     order = list(STYLES)
@@ -824,8 +912,9 @@ def check() -> list[str]:
 
 class SetGenre:
     """The genre a live set is in, from the tracks as they come: a new genre takes over only after
-    SWITCH_AFTER tracks in a row. A known genre (you, the Decisions API, a tag) is the track's own style; only
-    a guess from the audio follows the set."""
+    SWITCH_AFTER tracks in a row. A known genre (you, the Decisions API, a tag, a clear sound) is the track's own
+    style; only a guess from the audio follows the set, and one club genre heard in a set of another (techno mostly
+    sounds like house to the model)."""
 
     def __init__(self):
         self.current: str | None = None
@@ -838,7 +927,9 @@ class SetGenre:
         with self.lock:
             if file in self.decided:
                 return self.decided[file]
-            if genre not in STYLES:  # no genre, or a program of its own: the set's genre stays
+            if not genre:  # unknown so far: the everyday show, and asked again once it is (the pack, a key)
+                return ""
+            if genre not in STYLES:  # a program of its own: the set's genre stays
                 self.decided[file] = genre
                 return genre
             self.recent.append(genre)
@@ -846,11 +937,22 @@ class SetGenre:
                 if self.current not in (None, genre):
                     print(f"  ⇄ the set is {genre} now (was {self.current})")
                 self.current = genre
-            out = genre if source in KNOWN else self.current
+            neighbours = source == "sound" and genre in CLUB and self.current in CLUB
+            out = genre if source in KNOWN and not neighbours else self.current
             if out != genre:
                 print(f"  ♫ {file.rsplit('/', 1)[-1]}: {genre}, played in the set's {out} style")
             self.decided[file] = out
             return out
 
 
-__all__ = ["DEFAULT_PALETTES", "NAMED", "STYLES", "SetGenre", "Style", "check", "named_shows", "style_for"]
+__all__ = [
+    "DEFAULT_PALETTES",
+    "NAMED",
+    "STYLES",
+    "SetGenre",
+    "Style",
+    "check",
+    "named_palette",
+    "named_shows",
+    "style_for",
+]

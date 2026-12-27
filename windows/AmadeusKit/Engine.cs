@@ -56,6 +56,10 @@ public sealed class EngineProcess : Observable
         _ui = new UIThread(context ?? SynchronizationContext.Current);
     }
 
+    /// Why it failed: the last error it printed (not our own "engine exited" line, which says nothing).
+    public string Failure =>
+        _log.LastOrDefault(l => l.IsError && !l.Text.StartsWith("engine exited", StringComparison.Ordinal) && l.Text.Trim().Length > 0)?.Text ?? LastLine;
+
     /// The engine's process id while it runs (for the power meter).
     public int? Pid
     {
@@ -95,7 +99,10 @@ public sealed class EngineProcess : Observable
         foreach (var (k, v) in environment ?? new Dictionary<string, string>()) psi.Environment[k] = v;
 
         var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        p.Exited += (_, _) => _ui.Post(() => Ended(p));
+        // ended once its last words are read: they say why (a process it left behind may hold the pipes open: not for long)
+        var pumps = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        p.Exited += (_, _) => Task.WhenAny(pumps.Task.Unwrap(), Task.Delay(1000))
+            .ContinueWith(_ => _ui.Post(() => Ended(p)), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         Arguments = args;
         _readyMarker = readyWhen;
         _stopRequested = false;
@@ -111,10 +118,9 @@ public sealed class EngineProcess : Observable
             return;
         }
         _process = p;
-        _ = Pump(p.StandardOutput, isError: false);
-        _ = Pump(p.StandardError, isError: true);
+        State = readyWhen is null ? EngineState.Running : EngineState.Starting;  // before its first line: that may say it is ready
+        pumps.SetResult(Task.WhenAll(Pump(p.StandardOutput, isError: false), Pump(p.StandardError, isError: true)));
         Remember(p, Name);
-        State = readyWhen is null ? EngineState.Running : EngineState.Starting;
         if (keepAwake)
         {
             // the light loop must tick 40 times a second on time: above normal priority, and never throttled
@@ -124,7 +130,7 @@ public sealed class EngineProcess : Observable
             if (OperatingSystem.IsWindows())
             {
                 Win32.NoThrottling(p);
-                Win32.KeepAwake(true);  // like `caffeinate -i`: no idle sleep while a show runs, the display may still sleep
+                Win32.KeepAwake(true);  // no idle sleep while a show runs, and the screen stays on (the operator watches it)
                 _keptAwake = true;
             }
         }
@@ -340,11 +346,11 @@ public sealed class EngineProcess : Observable
             }
         }
 
-        /// No idle sleep (the display may still sleep); called on the UI thread, which lives as long as the app.
+        /// No idle sleep, and the display stays on (Windows may still start a screen saver); called on the UI thread, which lives as long as the app.
         public static void KeepAwake(bool on)
         {
-            const uint ES_CONTINUOUS = 0x80000000, ES_SYSTEM_REQUIRED = 0x1;
-            SetThreadExecutionState(on ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED : ES_CONTINUOUS);
+            const uint ES_CONTINUOUS = 0x80000000, ES_SYSTEM_REQUIRED = 0x1, ES_DISPLAY_REQUIRED = 0x2;
+            SetThreadExecutionState(on ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED : ES_CONTINUOUS);
         }
 
         /// Opts the engine out of power throttling (EcoQoS) and timer coalescing.

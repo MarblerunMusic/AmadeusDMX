@@ -13,6 +13,10 @@ POST /api/test-light         {"fixture": id, "rig": {...}, "on": bool}: keep tha
                              "raw": [v, …] sends those values to its channels instead (the DMX mapper);
                              "point": true / "front" aims a head (check after hanging, calibration); "cells": true
                              lights a bar's cells red, green, blue, white along it ("order" says which end is red)
+POST /api/bench              {"rig": {...}, "lights": [{"fixture", "look", "on", "hand"}, …], "strike": [id, …]}: the
+                             test bench: several lights at once, each as it is set (rig/bench.py), or with
+                             "follows": {"fixture", "mirror"} as another one's clone or mirror; "describe": true
+                             lights nothing and says what every fixture can do
 GET  /api/fixture/map?key=…&mode=…   a mode channel by channel, with the library's names and ranges (DMX mapper)
 POST /api/fixture/map        {"key", "mode", "kind", "channels": [{"role", "cell", "value"}]}: save a hand mapping
                              ("wheel": colour wheel slots, "ring": a ring colour channel's, "checked": true from
@@ -40,12 +44,21 @@ POST /api/scan               raw PLY body (e.g. a Scaniverse export): find the l
 POST /api/scan/redo          {"scan", "flip", "moves"}: again with the audience on the other side / markers moved
 GET  /api/sets               the sets (rigs side by side) and which one is active
 POST /api/sets               {"active": "name"}: edit / default to that set · {"copy": "from", "name": "new"}
+GET  /api/links?set=…       a set's linked lights (the same light in other sets) and their overlaps there
+POST /api/links             {"set","unlink":id} · {"set","from","ids","linked"} · {"join":id|[ids],"sets","truth"}
+GET  /api/links/duplicates  lights copied between sets by hand (same name and model, not linked)
+POST /api/sets/combine      {"base","others","same"?,"preview":true} · {"name",…,"moves"?}: one set of several
 POST /api/rig/add            {"key", "mode", "addresses", "universe"}: add fixtures to the saved rig
 GET  /api/outputs            DMX outputs: the set's, in words, and the USB DMX interfaces plugged in
 GET  /api/devices            your DMX devices (config/devices.json) and the USB DMX interfaces plugged in
 POST /api/devices            {"devices": [...]}: save them (a set maps its universes onto them: "dmx")
 GET  /api/limiter            the brightness limiter: {"level": 0.05..1} (1: off)
 POST /api/limiter            {"level": 0.7}: limit every light to that, in every running engine
+GET  /api/groups             the rig's groups of lights: {"rig", "groups": [{name, heads, cls, ids, lead, max}]}
+POST /api/groups             {"name", "lead"?, "max"?}: one group as the main character, or its ceiling (in the rig)
+GET  /api/main-character     what the show can be built around: {"rig", "current", "choices": [{id, label, kind, ids}]}
+POST /api/main-character     {"choice": "model:<key>" | "group:<name>" | ""}: the rig's one main character
+POST /api/groups/layout      {"rig": <combined dict>}: an editor layout's groups (saved or not), how each formed
 POST /api/import             {"name", "files": [{"name", "data"}]}: build a set and rig from documents (a job)
 GET  /api/import?job=…       how that import is going; its report when done
 GET  /api/underlays?rig=…    the drawings under a rig; /api/underlay/page?file=… one's page (PDF)

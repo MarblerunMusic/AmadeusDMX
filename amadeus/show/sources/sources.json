@@ -23,9 +23,9 @@
     "verified": "Mixxx 2.5.6 (macOS): 51 readings/s; engine vs Mixxx's playhead over Amadeus Link p95 10 ms, max 13 ms",
     "waiting": "Play a track in Mixxx with the Amadeus DMX controller enabled (start Mixxx after the show).",
     "windows": {
-      "about": "Mixxx: its controller scripting, over the MIDI port 'Amadeus DMX' (a Windows MIDI Services loopback the app makes, or loopMIDI); opts port, library",
+      "about": "Mixxx: its controller scripting, over the MIDI port 'Amadeus DMX' (made once in loopMIDI); opts port, library",
       "verified": "built, not yet verified on Windows",
-      "waiting": "Play a track in Mixxx with the Amadeus DMX controller enabled (the 'Amadeus DMX' MIDI port must exist before Mixxx starts)."
+      "waiting": "Play a track in Mixxx. The first time: restart Mixxx, then in Preferences › Controllers › Amadeus DMX load the Amadeus DMX mapping and tick Enabled."
     }
   },
   {
@@ -33,14 +33,14 @@
     "app": "djay Pro",
     "module": "amadeus.show.sources.djay",
     "class": "Djay",
-    "about": "djay Pro (macOS): djay Pro 6's OSC output when it sends (UDP 10000: Settings ▸ Advanced ▸ Start Sending), else its window read through Accessibility (needs pyobjc-framework-ApplicationServices and the Accessibility permission); opt streamed=1: Spotify tracks lit from a local copy (needs yt-dlp; off by default)",
+    "about": "djay Pro (macOS): djay Pro 6's OSC output when it sends (UDP 10000: Settings ▸ Advanced ▸ OSC, Enable OSC), else its window read through Accessibility (needs pyobjc-framework-ApplicationServices and the Accessibility permission); opt streamed=1: Spotify tracks lit from a local copy (needs yt-dlp; off by default)",
     "position": "exact",
     "verified": "djay Pro 6.0.1 OSC (macOS): djay's own playhead, 50 readings/s; djay Pro 5.6.8 (macOS): on SYNC with Ableton Link, within 6 ms (sd) of Link's beat; without SYNC, the label alone: sd 12-17 ms, up to ~70 ms",
-    "waiting": "Load a track in djay Pro (djay Pro 6: Settings ▸ Advanced ▸ Start Sending; else Amadeus DMX reads its window: Accessibility permission).",
+    "waiting": "Load a track in djay Pro (djay Pro 6: Settings ▸ Advanced ▸ OSC, switch on Enable OSC, and click Start if the status says Stopped; else Amadeus DMX reads its window: Accessibility permission).",
     "windows": {
-      "about": "djay Pro for Windows: djay Pro 6's OSC output (UDP 10000: menu ▸ Advanced ▸ Start Sending), else its window read through UI Automation (needs comtypes; no permission to give); opt streamed=1: Spotify tracks lit from a local copy (needs yt-dlp; off by default)",
+      "about": "djay Pro for Windows: djay Pro 6's OSC output (UDP 10000: menu ▸ Advanced ▸ OSC, switched on), needs a Pro subscription; djay 6's window tells Windows nothing, djay 5's is read through UI Automation (needs comtypes); opt streamed=1: Spotify tracks lit from a local copy (needs yt-dlp; off by default)",
       "verified": "built, not yet verified on Windows",
-      "waiting": "Load a track in djay Pro with OSC on (menu ▸ Advanced ▸ Start Sending; djay Pro 6 for Windows can't be read otherwise)."
+      "waiting": "Load a track in djay Pro with OSC on (menu ▸ Advanced ▸ OSC: switch it on, and start it if its status says stopped). djay 6 for Windows needs a Pro subscription for that; the free version can't be followed."
     }
   },
   {

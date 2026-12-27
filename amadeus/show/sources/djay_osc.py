@@ -1,8 +1,8 @@
 """djay Pro 6's OSC output: what djay itself sends about its decks, over UDP. No packages needed.
 
 djay Pro 6 (a Pro feature, macOS and Windows) sends its state as OSC to an IP address and port the DJ sets
-(macOS: djay Pro ▸ Settings ▸ Advanced; Windows: the menu at the top left ▸ Advanced, at the bottom; then
-Start Sending; it starts again by itself with djay). It sends everything, unasked:
+(macOS: djay Pro ▸ Settings ▸ Advanced; Windows: the menu at the top left ▸ Advanced, at the bottom: a
+switch, Enable OSC on macOS, and a Start button for when its status says Stopped). It sends everything, unasked:
 
 - about 50 times a second per deck (also empty ones): `playback/time` (seconds into the track), `bar`, `beat`,
   `phase`, `barPhase`, and the deck's level (`/djay/mixer/turntableN/meter`);
@@ -28,12 +28,13 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-PORT = 10000  # where djay sends to: djay's own default, so the DJ only presses Start Sending
+PORT = 10000  # where djay sends to: djay's own default, so the DJ only switches OSC on
 REPLY_PORT = 10001  # where djay listens for requests, if the DJ typed one in (djay has none by default)
 FRESH_S = 0.5  # djay sends time 50 times a second: this long without a message, it stopped sending
 KEEP_S = 0.5  # time messages kept to find the least late
 JUMP_S = 0.1  # a time this far from where the deck should be: the DJ moved the playhead (seek, loop, nudge)
 MOVED_S = 0.12  # the time stood still for this long (6 messages): the deck doesn't play
+SILENT_S = 1.0  # no time message at all for this long: the deck doesn't play either (else a late read isn't a stop)
 DUMP_EVERY_S = 1.0  # djay ignores dumpAll more often than this
 
 
@@ -96,11 +97,17 @@ def message(addr: str, *args) -> bytes:
 
 
 ESCAPE = re.compile(r"(?:\\\d{3})+")
+UNICODE = re.compile(r"(?:\\u[0-9a-fA-F]{4})+")
 
 
 def text(s: str) -> str:
     """djay's text: ASCII, other characters as '\\123' escapes. Read as octal bytes of UTF-8 ('\\303\\251' → 'é');
-    a run that isn't UTF-8 as Latin-1, and decimal code points ('\\233' → 'é') when octal can't be."""
+    a run that isn't UTF-8 as Latin-1, and decimal code points ('\\233' → 'é') when octal can't be. Characters past
+    Latin-1 come as '\\u015e' (UTF-16, emoji as surrogate pairs): 'Tarkan - \\u015e\\u0131mar\\u0131k' → 'Şımarık'."""
+
+    def utf16(m: re.Match) -> str:
+        units = b"".join(int(m.group(0)[i + 2 : i + 6], 16).to_bytes(2, "big") for i in range(0, len(m.group(0)), 6))
+        return units.decode("utf-16-be", errors="replace")
 
     def one(m: re.Match) -> str:
         codes = [m.group(0)[i + 1 : i + 4] for i in range(0, len(m.group(0)), 4)]
@@ -112,7 +119,9 @@ def text(s: str) -> str:
                 return raw.decode("latin-1")
         return "".join(chr(int(c)) for c in codes)
 
-    return ESCAPE.sub(one, s) if "\\" in s else s
+    if "\\" not in s:
+        return s
+    return ESCAPE.sub(one, UNICODE.sub(utf16, s))
 
 
 class Clock:
@@ -122,12 +131,14 @@ class Clock:
         self.seen: deque[tuple[float, float]] = deque()  # (arrived, time then)
         self.last: float | None = None
         self.moved = -1e9  # when the time last changed
+        self.heard = -1e9  # when its last message arrived
         self.speed = 1.0
 
     def add(self, pos: float, t: float):
         if self.last is not None and abs(pos - self.last) > 1e-5:
             self.moved = t
         playing = t - self.moved < MOVED_S
+        self.heard = t
         if self.seen and abs(pos - self.at(t, playing)) > JUMP_S:
             self.seen.clear()  # the DJ moved the playhead, or it stopped / started: start over from here
         self.last = pos
@@ -168,13 +179,29 @@ class OscDeck:
     external: float = 1.0  # an external mixer's line fader (djay hears it over MIDI)
     section: str = ""
     upcoming: str = ""
+    bar_phase: tuple[float, float] | None = None  # (when, djay's barPhase then)
+    bar_phase_max: float = 0.0  # the largest barPhase seen: above 1, it counts beats (0..4), else bars (0..1)
     clock: Clock = field(default_factory=Clock)
 
+    def bar_beat(self, t: float) -> float | None:
+        """Beats into the bar at t, by djay's beat grid (None: djay hasn't said)."""
+        if self.bar_phase is None:
+            return None
+        at, v = self.bar_phase
+        beats = v if self.bar_phase_max > 1.0 else 4.0 * v
+        tempo = self.bpm or self.song_bpm
+        return (beats + ((t - at) * tempo / 60.0 if self.play(t) and tempo else 0.0)) % 4.0
+
     def play(self, t: float) -> bool:
-        """Playing: djay says so (or hasn't said) and its time moves (or just started)."""
+        """Playing: djay says so (or hasn't said) and its time moves (or just started). Stood still only when
+        djay's own messages say so: a busy computer that reads them late hasn't heard the deck stop, and must
+        not fade out a track that still plays."""
         if self.playing is False:
             return False
-        return t - max(self.clock.moved, self.started if self.playing else -1e9) < MOVED_S
+        since = max(self.clock.moved, self.started if self.playing else -1e9)
+        if t - since < MOVED_S:
+            return True
+        return self.clock.heard - since < MOVED_S and t - since < SILENT_S
 
     def pos(self, t: float) -> float:
         return self.clock.at(t, self.play(t))
@@ -268,6 +295,8 @@ class Osc:
             d.line = float(v)
         elif what == "externalLineFader":
             d.external = float(v)
+        elif what == "playback/barPhase":
+            d.bar_phase, d.bar_phase_max = (t, float(v)), max(d.bar_phase_max, float(v))
         elif what == "playback/segment/type":
             d.section = text(str(v))
         elif what == "playback/segment/upcomingType":
