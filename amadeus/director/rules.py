@@ -6,6 +6,7 @@ import zlib
 from pathlib import Path
 
 from amadeus.audio import ramps
+from amadeus.audio.edits import director_section
 from amadeus.audio.model import DROP_THRESHOLD, Analysis
 from amadeus.director.arc import apply_arc, laser_star, song_arc
 from amadeus.director.decision import Decision, default_clock
@@ -388,6 +389,8 @@ class RuleDirector:
         if self.style:
             section = self.style.section(a, i, section)
         section = ramps.section(p, section)  # a tempo ramp builds (or winds down), however loud it is
+        if p.manual_section:
+            section = director_section(p.manual_section)
 
         palettes = list(self.style.palettes) if self.style else DEFAULT_PALETTES
         palette = last.palette if last and last.palette in palettes else palettes[0 if self.style else 1]

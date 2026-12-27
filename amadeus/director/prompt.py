@@ -289,10 +289,13 @@ def build_prompt(
         parts.append("Previous phrases (oldest first):\n" + "\n".join(f"- {_look_text(d)}" for d in history[-4:]))
     scores = drop_scores(a)
     hints = []
+    if p.manual_section:
+        hints.append(f"The operator set this section to {p.manual_section}. Follow that section.")
     if scores[i] >= DROP_THRESHOLD:
         hints.append(
             f"Analysis: this phrase STARTS WITH A DROP (energy jump score {scores[i]:.2f}): loudness "
-            f"{p.loudness_pct - prev.loudness_pct:+.0f} and low end {p.low_pct - prev.low_pct:+.0f} "
+            f"{p.loudness_pct - (prev.loudness_pct if prev else p.loudness_pct):+.0f} and low end "
+            f"{p.low_pct - (prev.low_pct if prev else p.low_pct):+.0f} "
             f"percentile points versus the phrase before. Treat it as a drop, even if it is not the "
             f"loudest part of the set yet."
         )

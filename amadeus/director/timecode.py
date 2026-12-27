@@ -27,6 +27,8 @@ class TimecodeDirector(LightshowDirector):
     def decide(self, a: Analysis, i: int, history: list[Decision]) -> Decision:
         d = dataclasses.replace(super().decide(a, i, history), source=NAME)
         p = a.phrases[i]
+        if p.manual_section:
+            return d
         if not p.part:  # a club track (or a form it couldn't tell): by loudness
             return d
         section = PART_SECTION.get(p.part, "groove")

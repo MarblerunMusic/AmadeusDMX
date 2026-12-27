@@ -86,6 +86,9 @@ def _sections_key(a) -> str:
     cache: a plan always fits the sections it was made for."""
     import hashlib
 
+    if any(p.manual_section for p in a.phrases):
+        sections = [(p.start, p.end, p.manual_section, p.part, p.drop_score) for p in a.phrases]
+        return "u" + hashlib.sha1(repr(sections).encode()).hexdigest()[:12]
     starts = ",".join(f"{p.start:.2f}" for p in a.phrases)
     return "p" + hashlib.sha1(starts.encode()).hexdigest()[:6]
 

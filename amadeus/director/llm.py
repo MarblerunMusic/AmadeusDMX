@@ -10,6 +10,7 @@ from pathlib import Path
 
 from amadeus import aikey
 from amadeus.audio import ramps
+from amadeus.audio.edits import director_section
 from amadeus.audio.model import DROP_THRESHOLD, Analysis
 from amadeus.director.arc import apply_arc, laser_star, song_arc
 from amadeus.director.decision import (
@@ -122,6 +123,9 @@ class OpenAIDirector:
             d.confidence["intensity"] = round(ans.get("confidence", 0.0), 3)
 
         # Musical facts first: a drop the analysis is sure about stays a drop (the AI keeps its other choices).
+        manual = a.phrases[i].manual_section
+        if manual:
+            d.section = director_section(manual)
         score = a.phrases[i].drop_score
         nxt = a.phrases[i + 1].drop_score if i + 1 < len(a.phrases) else 0.0
         guarded = False
@@ -138,7 +142,7 @@ class OpenAIDirector:
                 d.head_light, guarded = "steady", True
             if d.par_accent == "none":
                 d.par_accent, guarded = "pulse", True
-        if nxt >= DROP_THRESHOLD and score < DROP_THRESHOLD:  # the phrase before a drop builds towards it
+        if not manual and nxt >= DROP_THRESHOLD and score < DROP_THRESHOLD:  # build towards the next drop
             if d.section != "buildup":
                 d.section, guarded = "buildup", True
             if d.dynamics == "steady":
@@ -146,15 +150,21 @@ class OpenAIDirector:
         # The song's form is a musical fact too: a song's parts are what its form says (a chorus is no drop), and
         # a club track has no verses.
         part = a.phrases[i].part
-        if part and score < DROP_THRESHOLD and nxt < DROP_THRESHOLD and d.section != PART_SECTION.get(part, d.section):
+        if (
+            not manual
+            and part
+            and score < DROP_THRESHOLD
+            and nxt < DROP_THRESHOLD
+            and d.section != PART_SECTION.get(part, d.section)
+        ):
             d.section, guarded = PART_SECTION[part], True
-        elif not part and d.section in SONG_SECTIONS:
+        elif not manual and not part and d.section in SONG_SECTIONS:
             d.section, guarded = CLUB_SECTION[d.section], True
         if part and d.section != "drop" and d.dynamics == "impact":
             d.dynamics, guarded = "steady", True  # in a song the impact curve is for its real drops only
-        if self.style and d.section != (form := self.style.section(a, i, d.section)):
+        if not manual and self.style and d.section != (form := self.style.section(a, i, d.section)):
             d.section, guarded = form, True  # the genre's own form (hardstyle: climax, build, break)
-        if d.section != (form := ramps.section(a.phrases[i], d.section)):
+        if not manual and d.section != (form := ramps.section(a.phrases[i], d.section)):
             d.section, guarded = form, True  # a tempo ramp builds (or winds down), however loud it is
             if form == "buildup" and d.dynamics in ("steady", "impact"):
                 d.dynamics = "rise"
