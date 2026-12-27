@@ -173,13 +173,14 @@ def analyze(
 ) -> Analysis:
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(exist_ok=True)
-    path = readable_audio(path, cache_dir)
+    original = Path(path)
+    path = readable_audio(original, cache_dir)
     npz_path, json_path = cache_paths(path, cache_dir, tempo)
     if npz_path.exists() and json_path.exists():
         a = _load(npz_path, json_path)
         if not tempo and halftime.heard(a):  # the separated drums play half time: the grid at half the tempo
-            return analyze(path, cache_dir, verbose, tempo="half")
-        return _finish(a, path)
+            return analyze(original, cache_dir, verbose, tempo="half")
+        return _finish(a, path, original)
 
     log = print if verbose else (lambda *a, **k: None)
     log(f"Analysing {path.name} …")
@@ -303,8 +304,8 @@ def analyze(
     _save(a, npz_path, json_path)
     if not tempo and halftime.heard(a):
         log(f"  half time: the snare on every fourth beat, the kick sparse: {a.bpm / 2:.1f} BPM")
-        return analyze(path, cache_dir, verbose, tempo="half")
-    return _finish(a, path)
+        return analyze(original, cache_dir, verbose, tempo="half")
+    return _finish(a, path, original)
 
 
 def _bar_chroma(chroma: np.ndarray, fps: float, db_times: np.ndarray) -> np.ndarray:
@@ -318,10 +319,10 @@ def _bar_chroma(chroma: np.ndarray, fps: float, db_times: np.ndarray) -> np.ndar
     return np.array(rows, dtype=np.float32).reshape(-1, 12)
 
 
-def _finish(a: Analysis, path: Path) -> Analysis:
+def _finish(a: Analysis, path: Path, original: Path) -> Analysis:
     """What isn't cached with the analysis itself: the separated notes, the song's form and the genre (your
     choice can change both), and, for a track with a program of its own (cinematic), its hits."""
-    from amadeus.audio import form, genre, hits
+    from amadeus.audio import edits, form, genre, hits
 
     a = _with_notes(a, path)
     _with_vocal_pickups(a, path)
@@ -329,6 +330,10 @@ def _finish(a: Analysis, path: Path) -> Analysis:
     call = genre.detect(a, song=song)
     a.genre, a.genre_source, a.genre_facts = call.genre, call.source, call.facts
     form.apply(a, call, song)
+    if edits.DIR.exists():
+        saved = edits.load_file(original)
+        if saved is not None:
+            edits.apply(a, saved.edits)
     if call.program == "cinematic":
         a.hits = hits.aligned(hits.load_or_detect(path), a.onsets)
     return a

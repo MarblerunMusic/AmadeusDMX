@@ -1,7 +1,7 @@
 """Durable manual song sections, shared by identical files unless a copy has its own edits.
 
 Sections are sparse: gaps remain automatic. Copy-specific edits are snapshots bound to a file's location;
-shared edits follow byte-identical copies. These records are not yet applied to analysis or shows.
+shared edits follow byte-identical copies.
 """
 
 from __future__ import annotations
@@ -10,10 +10,11 @@ import hashlib
 import json
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from amadeus import paths, system
+from amadeus.audio.model import DROP_THRESHOLD, Analysis
 
 VERSION = 1
 DIR = paths.CONFIG / "song-edits"
@@ -141,6 +142,15 @@ def _read(path: Path, track: Track, scope: str) -> SongEdits:
 def load(track: Track, directory: Path | None = None) -> LoadedEdits | None:
     """Load this copy's edits, otherwise the shared edits. A changed or missing song raises an error."""
     _check(track)
+    return _load(track, directory)
+
+
+def load_file(track: str | Path, directory: Path | None = None) -> LoadedEdits | None:
+    """Identify a file and load its edits in one pass over the audio."""
+    return _load(identify(track), directory)
+
+
+def _load(track: Track, directory: Path | None) -> LoadedEdits | None:
     shared, copy = _paths(DIR if directory is None else Path(directory), track.content, track.location)
     for path, scope in ((copy, "copy"), (shared, "shared")):
         try:
@@ -174,3 +184,69 @@ def use_shared(track: Track, directory: Path | None = None) -> None:
     _check(track)
     _, copy = _paths(DIR if directory is None else Path(directory), track.content, track.location)
     copy.unlink(missing_ok=True)
+
+
+def director_section(name: str) -> str:
+    """Translate a song part to the director's section vocabulary."""
+    return {"prechorus": "buildup", "instrumental": "groove"}.get(name, name)
+
+
+def apply(analysis: Analysis, edits: SongEdits) -> None:
+    """Overlay manual intervals on the analysed phrases, keeping automatic phrases in the gaps."""
+    _validate(edits)
+    if not edits.sections:
+        return
+    if abs(edits.duration - analysis.duration) > 0.1 or edits.sections[-1].end > analysis.duration:
+        raise ValueError("Song edit duration does not match the current analysis")
+    phrases = analysis.phrases
+    if not phrases:
+        raise ValueError("Cannot apply song edits without analysed phrases")
+    for left, right in zip(phrases, phrases[1:]):
+        if abs(left.end - right.start) > 1e-6:
+            raise ValueError("Cannot apply song edits to non-contiguous analysed phrases")
+
+    # The engine uses the first and last phrase outside the analysed grid, too.
+    first, last = phrases[0], phrases[-1]
+    phrases = list(phrases)
+    if edits.sections[0].start < first.start:
+        phrases[0] = replace(first, start=0.0)
+    if edits.sections[-1].end > last.end:
+        phrases[-1] = replace(phrases[-1], end=analysis.duration)
+
+    boundaries = sorted({t for section in edits.sections for t in (section.start, section.end)})
+    result = []
+    song_parts = {"intro", "verse", "prechorus", "chorus", "bridge", "instrumental", "drop", "outro"}
+    for phrase in phrases:
+        cuts = [phrase.start, *(t for t in boundaries if phrase.start < t < phrase.end), phrase.end]
+        for start, end in zip(cuts, cuts[1:]):
+            continued = start > phrase.start
+            piece = replace(
+                phrase,
+                index=len(result),
+                start=start,
+                end=end,
+                bars=max(1, round(phrase.bars * (end - start) / (phrase.end - phrase.start))),
+            )
+            if continued:
+                piece.drop_score = piece.lift = 0.0
+                piece.pickup_beats, piece.pickup_kind, piece.pickup_start = 0, "", start
+                piece.melody_change = False
+            section = next((s for s in edits.sections if s.start <= start and end <= s.end), None)
+            if section is not None:
+                piece.manual_section = section.name
+                piece.pickup_beats, piece.pickup_kind, piece.pickup_start = 0, "", start
+                song_only = {"verse", "prechorus", "chorus", "bridge", "instrumental"}
+                piece.part = (
+                    section.name
+                    if (section.name in song_parts and (analysis.form == "song" or section.name in song_only))
+                    else ""
+                )
+                piece.drop_score = (
+                    max(piece.drop_score, DROP_THRESHOLD)
+                    if (section.name == "drop" and start == section.start)
+                    else 0.0
+                )
+                if section.name != "chorus":
+                    piece.lift = 0.0
+            result.append(piece)
+    analysis.phrases = result

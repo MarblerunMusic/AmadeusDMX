@@ -58,8 +58,13 @@ capabilities.
 ### 1. Durable song preparation foundation
 
 - [x] Add storage for shared and per-copy section edits, separate from disposable caches. Connecting it to the
-  editor and show pipeline remains to be done. Shared identity currently uses the entire file's bytes, so changing
-  tags or audio creates a new identity; recovery for changed files is still needed.
+  editor remains to be done. Shared identity currently uses the entire file's bytes, so changing tags or audio
+  creates a new identity; recovery for changed files is still needed.
+- [x] Apply saved section intervals on analysis and preserve them in rule, model and timecode plans, including
+  cache keys when a label changes. The first implementation carries the original phrase's audio measurements into
+  split pieces; it does not yet recalculate measurements for each new span.
+- [ ] Recalculate dependent audio measurements for manually split spans, and verify how automatic analysis handles
+  an edited track's changed boundaries and features after instrument separation.
 - [ ] Add recovery for independent copy edits when their file is moved or renamed. Until then, copy-specific edits
   remain tied to their original location; shared edits follow byte-identical files. Keep the original location in the
   independent record so a later recovery workflow can identify it.
