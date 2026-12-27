@@ -254,6 +254,8 @@ def apply(analysis: Analysis, edits: SongEdits, *, vocal=None) -> None:
         "hat_density",
         "snare_density",
         "snare_trend",
+        "brightness_trend",
+        "ramp",
         "lead_density",
         "stutter",
         "lead_presence",
@@ -267,7 +269,7 @@ def apply(analysis: Analysis, edits: SongEdits, *, vocal=None) -> None:
             if start != original.start or end != original.end:
                 if measurer is None:
                     measurer = SpanMeasurements(analysis)
-                measured = measurer.measure(original, start, end)
+                measured = measurer.measure(start, end)
                 for field in measured_fields:
                     setattr(piece, field, getattr(measured, field))
                 if not measured.bpm:

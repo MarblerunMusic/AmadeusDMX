@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from amadeus.audio import ramps
 from amadeus.audio.model import DROP_THRESHOLD, Phrase
 
 
@@ -212,6 +213,12 @@ class SpanMeasurements:
             if len(analysis.lead_tonal) != len(analysis.rms_db):
                 raise ValueError("Cannot measure song sections with mismatched tonal frames")
             self.feats["lead_tonal"] = analysis.lead_tonal
+        if analysis.centroid is None or len(analysis.centroid) != len(analysis.rms_db):
+            raise ValueError("Cannot measure song sections without matching brightness frames")
+        if analysis.tempo_ramps is None:
+            raise ValueError("Cannot measure song sections without tempo-ramp boundaries")
+        self.feats["centroid"] = analysis.centroid
+        self.tempo_ramps = analysis.tempo_ramps
         downbeats = analysis.downbeats
         self.bars = (
             downbeats
@@ -226,14 +233,21 @@ class SpanMeasurements:
             self.bars = np.array([0.0, analysis.duration])
         self.reference = _bar_features(self.feats, analysis.fps, analysis.beats, self.bars, clamp=True)
 
-    def measure(self, original: Phrase, start: float, end: float) -> Phrase:
+    def measure(self, start: float, end: float) -> Phrase:
         a = self.analysis
         boundaries = np.array([start, *(t for t in self.bars if start < t < end), end])
         bars = _bar_features(self.feats, a.fps, a.beats, boundaries, clamp=True)
-        return _phrases_from(
+        measured = _phrases_from(
             self.feats, a.fps, a.beats, boundaries, bars, a.onsets, [(0, len(bars))],
-            reference_bars=self.reference, brightness_trend=original.brightness_trend, clamp_frames=True,
+            reference_bars=self.reference, clamp_frames=True,
         )[0]  # fmt: skip
+        if len(bars) == 1:  # A sub-bar piece has no distinct first and last bars to compare.
+            middle = (start + end) / 2
+            first = _frame_mean(self.feats, "centroid", a.fps, start, middle, True)
+            last = _frame_mean(self.feats, "centroid", a.fps, middle, end, True)
+            measured.brightness_trend = round(last - first, 0)
+        measured.ramp = ramps.share(self.tempo_ramps, start, end)
+        return measured
 
 
 def instruments_in_span(instruments: dict, start: float, end: float) -> str | None:

@@ -169,18 +169,23 @@ def hard_tempo(low_rise: np.ndarray, fps: float, bpm: float, score: float, facts
 
 
 def analyze(
-    path: str | Path, cache_dir: str | Path = paths.CACHE, verbose: bool = True, tempo: str | None = None
+    path: str | Path,
+    cache_dir: str | Path = paths.CACHE,
+    verbose: bool = True,
+    tempo: str | None = None,
+    *,
+    _refresh: bool = False,
 ) -> Analysis:
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(exist_ok=True)
     original = Path(path)
     path = readable_audio(original, cache_dir)
     npz_path, json_path = cache_paths(path, cache_dir, tempo)
-    if npz_path.exists() and json_path.exists():
+    if not _refresh and npz_path.exists() and json_path.exists():
         a = _load(npz_path, json_path)
         if not tempo and halftime.heard(a):  # the separated drums play half time: the grid at half the tempo
             return analyze(original, cache_dir, verbose, tempo="half")
-        return _finish(a, path, original)
+        return _finish(a, path, original, cache_dir, verbose, tempo)
 
     log = print if verbose else (lambda *a, **k: None)
     log(f"Analysing {path.name} …")
@@ -296,6 +301,8 @@ def analyze(
         lead_tonal=lead_tonal,
         stutter_gate=stutter_gate,
         stutter_strength=stutter_strength,
+        centroid=feats["centroid"],
+        tempo_ramps=[ramps.RampSpan(r.start, r.end, r.bpm_from, r.bpm_to) for r in found],
         roll=roll,
         roll_hits=roll_hits,
         pauses=pauses,
@@ -305,7 +312,7 @@ def analyze(
     if not tempo and halftime.heard(a):
         log(f"  half time: the snare on every fourth beat, the kick sparse: {a.bpm / 2:.1f} BPM")
         return analyze(original, cache_dir, verbose, tempo="half")
-    return _finish(a, path, original)
+    return _finish(a, path, original, cache_dir, verbose, tempo)
 
 
 def _bar_chroma(chroma: np.ndarray, fps: float, db_times: np.ndarray) -> np.ndarray:
@@ -319,28 +326,31 @@ def _bar_chroma(chroma: np.ndarray, fps: float, db_times: np.ndarray) -> np.ndar
     return np.array(rows, dtype=np.float32).reshape(-1, 12)
 
 
-def _finish(a: Analysis, path: Path, original: Path) -> Analysis:
+def _finish(a: Analysis, path: Path, original: Path, cache_dir: Path, verbose: bool, tempo: str | None) -> Analysis:
     """What isn't cached with the analysis itself: the separated notes, the song's form and the genre (your
     choice can change both), and, for a track with a program of its own (cinematic), its hits."""
     from amadeus.audio import edits, form, genre, hits
 
+    saved = edits.load_file(original) if edits.DIR.exists() else None
+    if saved is not None and saved.edits.sections and (a.centroid is None or a.tempo_ramps is None):
+        if verbose:
+            print(f"  Updating older analysis for edited song: {original.name}")
+        return analyze(original, cache_dir, verbose, tempo, _refresh=True)
     a = _with_notes(a, path)
     _with_vocal_pickups(a, path)
     song = form.facts(a, path)  # (what the audio says: verses and choruses, or drops)
     call = genre.detect(a, song=song)
     a.genre, a.genre_source, a.genre_facts = call.genre, call.source, call.facts
     form.apply(a, call, song)
-    if edits.DIR.exists():
-        saved = edits.load_file(original)
-        if saved is not None:
-            vocal = None
-            if any(p.vocal >= 0 for p in a.phrases):
-                from amadeus.audio import stems
+    if saved is not None:
+        vocal = None
+        if any(p.vocal >= 0 for p in a.phrases):
+            from amadeus.audio import stems
 
-                vocal = stems.vocal_presence(path)
-                if vocal is None:
-                    raise ValueError(f"Vocal analysis disappeared while preparing {original.name}")
-            edits.apply(a, saved.edits, vocal=vocal)
+            vocal = stems.vocal_presence(path)
+            if vocal is None:
+                raise ValueError(f"Vocal analysis disappeared while preparing {original.name}")
+        edits.apply(a, saved.edits, vocal=vocal)
     if call.program == "cinematic":
         a.hits = hits.aligned(hits.load_or_detect(path), a.onsets)
     return a
@@ -462,6 +472,16 @@ def _save(a: Analysis, npz_path: Path, json_path: Path):
         pauses=a.pauses,
         bar_chroma=a.bar_chroma if a.bar_chroma is not None else np.zeros((0, 12), np.float32),
         **arrays,
+        **({"centroid": a.centroid} if a.centroid is not None else {}),
+        **(
+            {
+                "tempo_ramps": np.array(
+                    [(r.start, r.end, r.bpm_from, r.bpm_to) for r in a.tempo_ramps], dtype=np.float64
+                ).reshape(-1, 4)
+            }
+            if a.tempo_ramps is not None
+            else {}
+        ),
         **(
             {"syn_t": a.synth_notes[0], "syn_s": a.synth_notes[1], "syn_p": a.synth_notes[2]}
             if a.synth_notes is not None
@@ -492,6 +512,8 @@ def _load(npz_path: Path, json_path: Path) -> Analysis:
         lead_tonal=z["lead_tonal"],
         stutter_gate=z["stutter_gate"],
         stutter_strength=z["stutter_strength"],
+        centroid=z["centroid"] if "centroid" in z.files else None,
+        tempo_ramps=[ramps.RampSpan(*row) for row in z["tempo_ramps"]] if "tempo_ramps" in z.files else None,
         roll=z["roll"],
         roll_hits=z["roll_hits"] if "roll_hits" in z.files else None,
         pauses=z["pauses"],

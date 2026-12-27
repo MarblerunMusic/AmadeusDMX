@@ -28,6 +28,7 @@ bars outside keep their phase; in the ramp a bar is every fourth beat from its f
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -50,11 +51,15 @@ EDGE_S = 0.5  # the grid's beats this share of a beat from the ramp's ends give 
 
 
 @dataclass
-class Ramp:
+class RampSpan:
     start: float  # its first hit
     end: float  # its last hit
     bpm_from: float
     bpm_to: float
+
+
+@dataclass
+class Ramp(RampSpan):
     beats: np.ndarray  # the hits it plays as beats
 
 
@@ -202,7 +207,7 @@ def splice(grid: np.ndarray, bars: np.ndarray, ramps: list[Ramp]) -> tuple[np.nd
     return beats, lines
 
 
-def share(ramps: list[Ramp], start: float, end: float) -> float:
+def share(ramps: Sequence[RampSpan], start: float, end: float) -> float:
     """How much of [start, end) a ramp plays: + speeding up, − slowing down (−1..1)."""
     if end <= start:
         return 0.0
