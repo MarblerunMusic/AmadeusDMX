@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Text.Json;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -26,8 +27,11 @@ public sealed class SongBrowserPage
     readonly TextBlock _treeStatus = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly TextBlock _path = UI.Text("", Font.Headline).Lines(1);
     readonly TextBlock _status = UI.Text(L("Select a folder to see its songs."), Font.Callout).Secondary().Wrap();
+    readonly TextBlock _queueStatus = UI.Text("", Font.Caption).Secondary().Wrap();
+    readonly Dictionary<string, SongRow> _rows = new(StringComparer.OrdinalIgnoreCase);
+    Button? _analyseButton, _cancelButton;
     int _rootsVersion, _selectionVersion;
-    bool _started;
+    bool _started, _isLoaded, _queueWasRunning;
     CancellationTokenSource? _statusCancellation;
 
     public SongBrowserPage(AppModel model)
@@ -51,6 +55,7 @@ public sealed class SongBrowserPage
                 _statusCancellation?.Cancel();
                 ++_selectionVersion;
                 _path.Text = "";
+                _rows.Clear();
                 _songs.ItemsSource = null;
                 _status.Text = L("Select a folder to see its songs.");
             }
@@ -64,6 +69,8 @@ public sealed class SongBrowserPage
         };
         _tree.ContextRequested += FolderMenu;
         _favoriteTree.ContextRequested += FolderMenu;
+        _songs.ContextRequested += SongsMenu;
+        _songs.SelectionChanged += (_, _) => UpdateQueue();
         _favoriteTree.Expanding += (sender, e) =>
         {
             if (e.Node.Content is Folder { Loaded: false }) _ = LoadFolders(e.Node);
@@ -80,6 +87,7 @@ public sealed class SongBrowserPage
                 _statusCancellation?.Cancel();
                 ++_selectionVersion;
                 _path.Text = "";
+                _rows.Clear();
                 _songs.ItemsSource = null;
                 _status.Text = L("Select a folder to see its songs.");
             }
@@ -111,12 +119,23 @@ public sealed class SongBrowserPage
         var right = new Grid { Padding = new Thickness(16, 12, 16, 12) };
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _analyseButton = UI.Button(L("Analyse selected audio"), StartAnalysis);
+        _analyseButton.Tooltip(L("Audio analysis only; instruments and light shows are not included."));
+        _cancelButton = UI.Button(L("Stop analysis"), StopAnalysis);
+        var actions = UI.HStack(8, _analyseButton, _cancelButton);
+        Grid.SetRow(actions, 2);
+        Grid.SetRow(_queueStatus, 3);
         Grid.SetRow(_status, 1);
-        Grid.SetRow(_songs, 2);
+        Grid.SetRow(_songs, 4);
         right.Children.Add(_path);
         right.Children.Add(_status);
+        right.Children.Add(actions);
+        right.Children.Add(_queueStatus);
         right.Children.Add(_songs);
+        UpdateQueue();
 
         var root = new Grid();
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280), MinWidth = 180 });
@@ -128,9 +147,42 @@ public sealed class SongBrowserPage
         root.Children.Add(left);
         root.Children.Add(divider);
         root.Children.Add(right);
-        root.Loaded += (_, _) => { if (!_started) { _started = true; LoadFavorites(); _ = LoadRoots(); } };
-        root.Unloaded += (_, _) => _statusCancellation?.Cancel();
+        root.Loaded += (_, _) =>
+        {
+            _isLoaded = true;
+            _model.SongAnalysis.Changed += QueueChanged;
+            _model.PropertyChanged += ModelChanged;
+            _model.Feed.PropertyChanged += FeedChanged;
+            _queueWasRunning = _model.SongAnalysis.IsRunning;
+            QueueChanged();
+            if (!_started) { _started = true; LoadFavorites(); _ = LoadRoots(); }
+            else if (_rows.Count > 0) _ = RefreshStatuses();
+        };
+        root.Unloaded += (_, _) =>
+        {
+            _isLoaded = false;
+            _model.SongAnalysis.Changed -= QueueChanged;
+            _model.PropertyChanged -= ModelChanged;
+            _model.Feed.PropertyChanged -= FeedChanged;
+            _statusCancellation?.Cancel();
+        };
         return root;
+    }
+
+    void ModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AppModel.Workspace))
+        {
+            QueueChanged();
+            if (_isLoaded) _ = RefreshStatuses();
+        }
+        else if (e.PropertyName is nameof(AppModel.EngineRunning) or nameof(AppModel.ShowState))
+            UpdateQueue();
+    }
+
+    void FeedChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(LiveFeed.State)) UpdateQueue();
     }
 
     void LoadFavorites()
@@ -166,6 +218,7 @@ public sealed class SongBrowserPage
             _statusCancellation?.Cancel();
             ++_selectionVersion;
             _path.Text = "";
+            _rows.Clear();
             _songs.ItemsSource = null;
             _status.Text = L("Select a folder to see its songs.");
         }
@@ -199,6 +252,79 @@ public sealed class SongBrowserPage
         if (e.TryGetPosition(item, out var point)) menu.ShowAt(item, point);
         else menu.ShowAt(item);
         e.Handled = true;
+    }
+
+    void SongsMenu(UIElement sender, ContextRequestedEventArgs e)
+    {
+        DependencyObject? target = e.OriginalSource as DependencyObject;
+        while (target is not null && target is not ListViewItem) target = VisualTreeHelper.GetParent(target);
+        if (target is not ListViewItem item) return;
+        if (!item.IsSelected)
+        {
+            _songs.SelectedItems.Clear();
+            _songs.SelectedItems.Add(item);
+        }
+        var action = UI.Item(L("Analyse selected audio"), StartAnalysis);
+        action.IsEnabled = CanAnalyse;
+        var menu = UI.Menu(action);
+        if (e.TryGetPosition(item, out var point)) menu.ShowAt(item, point);
+        else menu.ShowAt(item);
+        e.Handled = true;
+    }
+
+    bool CanAnalyse => _model.Workspace is not null && !_model.EngineRunning
+        && _model.Feed.State != FeedState.Connected && !_model.SongAnalysis.IsRunning
+        && _songs.SelectedItems.Count > 0;
+
+    void StartAnalysis()
+    {
+        if (!CanAnalyse || _model.Workspace is not { } workspace) return;
+        var selected = _songs.SelectedItems.OfType<ListViewItem>().Select(row => row.Tag).OfType<string>().ToList();
+        if (selected.Count > 0) _model.SongAnalysis.Start(workspace, selected);
+    }
+
+    void StopAnalysis() => _model.SongAnalysis.StopAndWait();
+
+    void QueueChanged()
+    {
+        var queue = _model.SongAnalysis;
+        var entries = queue.Workspace == _model.Workspace
+            ? queue.Items.ToDictionary(item => item.Path, StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, SongAnalysisItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, row) in _rows)
+            row.SetJob(entries.GetValueOrDefault(path), queue.IsRunning);
+        if (_queueWasRunning && !queue.IsRunning && _isLoaded) _ = RefreshStatuses();
+        _queueWasRunning = queue.IsRunning;
+        UpdateQueue();
+    }
+
+    void UpdateQueue()
+    {
+        if (_analyseButton is null || _cancelButton is null) return;
+        var queue = _model.SongAnalysis;
+        _analyseButton.IsEnabled = CanAnalyse;
+        _cancelButton.IsEnabled = queue.IsRunning;
+        var current = queue.Items.FirstOrDefault(item => item.State == SongAnalysisState.Running);
+        var done = queue.Items.Count(item => item.State == SongAnalysisState.Complete);
+        var failures = queue.Items.Where(item => item.State == SongAnalysisState.Failed).ToList();
+        if (queue.StopError is { Length: > 0 } error)
+            _queueStatus.Text = L("Could not stop audio analysis: {0}. Try again; a new show cannot start until it stops.", error);
+        else if (queue.IsRunning && queue.StopRequested)
+            _queueStatus.Text = L("Stopping audio analysis…");
+        else if (queue.IsRunning && current is not null)
+            _queueStatus.Text = L("Analysing {0} of {1}: {2}", done + failures.Count + 1, queue.Items.Count, System.IO.Path.GetFileName(current.Path));
+        else if (queue.IsRunning)
+            _queueStatus.Text = L("Starting audio analysis…");
+        else if (_model.EngineRunning || _model.Feed.State == FeedState.Connected)
+            _queueStatus.Text = L("Stop the show before analysing songs.");
+        else if (queue.WasStopped)
+            _queueStatus.Text = L("Audio analysis stopped: {0} completed, {1} failed.", done, failures.Count);
+        else if (queue.Items.Count > 0)
+            _queueStatus.Text = L("Audio analysis finished: {0} completed, {1} failed.", done, failures.Count);
+        else
+            _queueStatus.Text = L("Audio analysis only; instruments and light shows are not included.");
+        if (!queue.IsRunning && failures.LastOrDefault() is { } failed)
+            _queueStatus.Text += " " + L("Last error in {0}: {1}", System.IO.Path.GetFileName(failed.Path), failed.Error ?? "");
     }
 
     string? SelectedFolder => (_favoriteTree.SelectedNode?.Content as Folder)?.Value.Path
@@ -236,6 +362,7 @@ public sealed class SongBrowserPage
         _treeStatus.Text = L("Loading folders…");
         _path.Text = "";
         _status.Text = L("Select a folder to see its songs.");
+        _rows.Clear();
         _songs.ItemsSource = null;
         try
         {
@@ -281,104 +408,142 @@ public sealed class SongBrowserPage
     async Task LoadSongs(string path)
     {
         _statusCancellation?.Cancel();
-        _statusCancellation?.Dispose();
-        _statusCancellation = new CancellationTokenSource();
-        var cancellation = _statusCancellation.Token;
         var version = ++_selectionVersion;
         _path.Text = path;
+        _rows.Clear();
         _songs.ItemsSource = null;
         _status.Text = L("Loading songs…");
         try
         {
             var files = await Task.Run(() => SongBrowser.Songs(path));
             if (version != _selectionVersion) return;
-            _songs.ItemsSource = files.Select(f => SongRow(f, null)).ToList();
+            foreach (var file in files) _rows.Add(file, new SongRow(file));
+            _songs.ItemsSource = files.Select(f => _rows[f].Item).ToList();
             _status.Text = files.Count == 0 ? L("No supported audio files in this folder.")
                 : files.Count == 1 ? L("1 song") : L("{0} songs", files.Count);
-            if (files.Count > 0) await LoadStatuses(files, version, cancellation);
+            QueueChanged();
+            if (files.Count > 0) await RefreshStatuses();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
             if (version == _selectionVersion) _status.Text = L("Could not read this folder: {0}", e.Message);
         }
 
-        async Task LoadStatuses(IReadOnlyList<string> files, int version, CancellationToken cancellation)
+    }
+
+    async Task RefreshStatuses()
+    {
+        _statusCancellation?.Cancel();
+        _statusCancellation?.Dispose();
+        _statusCancellation = new CancellationTokenSource();
+        var cancellation = _statusCancellation.Token;
+        var version = _selectionVersion;
+        var files = _rows.Keys.ToList();
+        if (files.Count == 0) return;
+        if (_model.Workspace is not { } workspace)
         {
-            if (_model.Workspace is not { } workspace)
+            _status.Text = L("Choose an engine workspace to check song cache status.");
+            ShowStatuses(files.Select(f => new SongPreparationStatus(f, "error", "error", null)));
+            return;
+        }
+        try
+        {
+            var statuses = await SongPreparationStatuses.Read(workspace, workspace.Environment, files, cancellation);
+            if (version != _selectionVersion || cancellation.IsCancellationRequested || workspace != _model.Workspace) return;
+            ShowStatuses(statuses);
+            _status.Text = files.Count == 1 ? L("1 song") : L("{0} songs", files.Count);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException or JsonException)
+        {
+            if (version == _selectionVersion && !cancellation.IsCancellationRequested && workspace == _model.Workspace)
             {
-                _status.Text = L("Choose an engine workspace to check song cache status.");
-                ShowStatuses(files.Select(f => new SongPreparationStatus(f, "error", "error", null)));
-                return;
-            }
-            try
-            {
-                var statuses = await SongPreparationStatuses.Read(workspace, workspace.Environment, files, cancellation);
-                if (version != _selectionVersion || cancellation.IsCancellationRequested) return;
-                ShowStatuses(statuses);
-            }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException or JsonException)
-            {
-                if (version == _selectionVersion && !cancellation.IsCancellationRequested)
-                {
-                    _status.Text = L("Could not check song cache status: {0}", e.Message);
-                    ShowStatuses(files.Select(f => new SongPreparationStatus(f, "error", "error", e.Message)));
-                }
+                _status.Text = L("Could not check song cache status: {0}", e.Message);
+                ShowStatuses(files.Select(f => new SongPreparationStatus(f, "error", "error", e.Message)));
             }
         }
+    }
 
-        void ShowStatuses(IEnumerable<SongPreparationStatus> statuses)
-        {
-            var selected = _songs.SelectedItems.OfType<ListViewItem>().Select(i => i.Tag as string).ToHashSet();
-            var rows = statuses.Select(s => SongRow(s.Path, s)).ToList();
-            _songs.ItemsSource = rows;
-            foreach (var row in rows.Where(row => selected.Contains(row.Tag as string))) _songs.SelectedItems.Add(row);
-        }
+    void ShowStatuses(IEnumerable<SongPreparationStatus> statuses)
+    {
+        foreach (var status in statuses)
+            if (_rows.TryGetValue(status.Path, out var row)) row.SetStatus(status);
+    }
 
-        static ListViewItem SongRow(string path, SongPreparationStatus? status)
+    sealed class SongRow
+    {
+        readonly string _path;
+        readonly FontIcon _analysis = UI.Icon("waveform", 12), _stems = UI.Icon(Decks.Step.InstrumentsIcon, 12);
+        readonly Border _analysisIndicator, _stemsIndicator;
+        SongPreparationStatus? _status;
+        SongAnalysisItem? _job;
+        bool _running;
+        public ListViewItem Item { get; }
+
+        public SongRow(string path)
         {
-            string State(string value) => value switch
-            {
-                "cached" => L("Cached"),
-                "missing" => L("Not cached"),
-                _ => L("Error"),
-            };
-            var analysis = status is null ? L("Checking…") : State(status.Analysis);
-            var stems = status is null ? L("Checking…") : State(status.Stems);
-            var analysisLabel = L("Audio analysis: {0}", analysis);
-            var stemsLabel = L("Instruments: {0}", stems);
-            Border StatusIcon(string symbol, string? state, string label)
-            {
-                var icon = UI.Icon(symbol, 12);
-                if (state == "cached") icon.Foreground(Tint.Green);
-                else if (state == "error") icon.Foreground(Tint.Red);
-                else icon.Secondary();
-                var tooltip = state == "error" && status?.Error is { Length: > 0 } error
-                    ? $"{label}: {error}" : label;
-                return new Border
-                {
-                    Width = 26, Height = 24, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                    Child = icon, HorizontalAlignment = HorizontalAlignment.Center,
-                }.Tooltip(tooltip);
-            }
+            _path = path;
+            _analysisIndicator = Indicator(_analysis);
+            _stemsIndicator = Indicator(_stems);
             var line = new Grid();
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var title = UI.Text(System.IO.Path.GetFileName(path), Font.Body).Lines(1);
-            var analysisIcon = StatusIcon("waveform", status?.Analysis, analysisLabel);
-            var stemsIcon = StatusIcon(Decks.Step.InstrumentsIcon, status?.Stems, stemsLabel);
-            Grid.SetColumn(analysisIcon, 1);
-            Grid.SetColumn(stemsIcon, 2);
-            line.Children.Add(title);
-            line.Children.Add(analysisIcon);
-            line.Children.Add(stemsIcon);
-            var row = new ListViewItem { Content = line, Tag = path, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row,
-                $"{System.IO.Path.GetFileName(path)}, {analysisLabel}, {stemsLabel}");
-            if (status?.Error is { Length: > 0 } error) row.Tooltip(error);
-            return row;
+            Grid.SetColumn(_analysisIndicator, 1);
+            Grid.SetColumn(_stemsIndicator, 2);
+            line.Children.Add(UI.Text(System.IO.Path.GetFileName(path), Font.Body).Lines(1));
+            line.Children.Add(_analysisIndicator);
+            line.Children.Add(_stemsIndicator);
+            Item = new ListViewItem { Content = line, Tag = path, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            Update();
+        }
+
+        static Border Indicator(FontIcon icon) => new()
+        {
+            Width = 26, Height = 24, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Child = icon, HorizontalAlignment = HorizontalAlignment.Center,
+        };
+
+        public void SetStatus(SongPreparationStatus? status) { _status = status; Update(); }
+        public void SetJob(SongAnalysisItem? job, bool running) { _job = job; _running = running; Update(); }
+
+        void Update()
+        {
+            static string State(string? value) => value switch
+            {
+                "cached" => L("Cached"),
+                "missing" => L("Not cached"),
+                "error" => L("Error"),
+                "queued" => L("Queued"),
+                "running" => L("Analysing…"),
+                _ => L("Checking…"),
+            };
+            var analysisState = _job?.State switch
+            {
+                SongAnalysisState.Queued => "queued",
+                SongAnalysisState.Running => "running",
+                SongAnalysisState.Complete when _running => "cached",
+                SongAnalysisState.Failed => "error",
+                _ => _status?.Analysis,
+            };
+            var analysisLabel = L("Audio analysis: {0}", State(analysisState));
+            var stemsLabel = L("Instruments: {0}", State(_status?.Stems));
+            var analysisError = _job?.State == SongAnalysisState.Failed ? _job.Error : _status?.Error;
+            static void SetIndicator(Border indicator, FontIcon icon, string? state, string label, string? error)
+            {
+                if (state == "cached") icon.Foreground(Tint.Green);
+                else if (state == "error") icon.Foreground(Tint.Red);
+                else if (state is "queued" or "running") icon.Foreground(Tint.Orange);
+                else icon.Secondary();
+                var tooltip = state == "error" && error is { Length: > 0 }
+                    ? $"{label}: {error}" : label;
+                indicator.Tooltip(tooltip);
+            }
+            SetIndicator(_analysisIndicator, _analysis, analysisState, analysisLabel, analysisError);
+            SetIndicator(_stemsIndicator, _stems, _status?.Stems, stemsLabel, _status?.Error);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Item,
+                $"{System.IO.Path.GetFileName(_path)}, {analysisLabel}, {stemsLabel}");
         }
     }
 

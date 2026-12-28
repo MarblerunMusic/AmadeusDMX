@@ -14,6 +14,7 @@ public sealed class AppModel : Observable
     }
 
     public EngineProcess Engine { get; } = new("show");
+    public SongAnalysisQueue SongAnalysis { get; } = new();
     /// What the show costs the computer: the light engine against the 3D stage.
     public PowerMeter Power { get; } = new();
     public EngineProcess Setup { get; } = new("setup");
@@ -548,6 +549,8 @@ public sealed class AppModel : Observable
     bool? _notifiedEngineRunning;
     void ShowChanged()
     {
+        if ((EngineRunning || Feed.State == FeedState.Connected) && SongAnalysis.IsRunning && !SongAnalysis.StopRequested)
+            SongAnalysis.StopAndWait();
         Set(ref _notifiedShowState, (ShowState?)ShowState, nameof(ShowState));
         Set(ref _notifiedShowTitle, ShowTitle, nameof(ShowTitle));
         Set(ref _notifiedDjWaiting, DjWaiting, nameof(DjWaiting));
@@ -655,6 +658,7 @@ public sealed class AppModel : Observable
     public void StartLive(string? dj = null, string? code = null, string? source = null)
     {
         if (Workspace is not { } ws || SelectedSet.Length == 0) return;
+        if (!StopSongAnalysisForShow()) return;
         Section = Section.Show;  // starting a show: watch it
         PlayingFile = null;
         RemoteDJ = dj;
@@ -680,6 +684,7 @@ public sealed class AppModel : Observable
     public void Play(string file, double from = 0, PlayProgram? program = null)
     {
         if (Workspace is not { } ws || SelectedSet.Length == 0) return;
+        if (!StopSongAnalysisForShow()) return;
         Section = Section.Show;  // starting a show: watch it
         PlayingFile = file;
         if (program is { } p) PlayingAs = p;
@@ -697,6 +702,13 @@ public sealed class AppModel : Observable
     }
 
     public void StopShow() => Engine.Stop();
+
+    bool StopSongAnalysisForShow()
+    {
+        if (SongAnalysis.StopAndWait()) return true;
+        Section = Section.Songs;
+        return false;
+    }
 
     /// The track that plays as a timecode show or the show of looks: it starts again where it was.
     public void SetPlayProgram(PlayProgram program)
@@ -783,6 +795,8 @@ public sealed class AppModel : Observable
     {
         Engine.StopAndWait();
         Setup.StopAndWait(2);
+        if (!SongAnalysis.StopAndWait(notify: false) && SongAnalysis.StopError is { } error)
+            CrashLog.Write("Amadeus DMX", new InvalidOperationException(error), "stopping song analysis");
     }
 
     // MARK: what the stage shows
