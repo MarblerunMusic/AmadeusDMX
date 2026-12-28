@@ -96,7 +96,11 @@ def _sections_key(a) -> str:
     if any(p.manual_section in ("prechorus", "instrumental") or p.part in ("prechorus", "instrumental")
            for p in a.phrases):
         key += "-songparts1"
-    return f"{key}-g{a.genre}" if getattr(a, "genre_source", "") == "you" else key
+    if getattr(a, "genre_source", "") == "you":
+        key += f"-g{a.genre}"
+    if getattr(a, "lighting_grid_signature", ""):
+        key += f"-b{a.lighting_grid_signature}"
+    return key
 
 
 def get_plan(
@@ -122,6 +126,19 @@ def get_plan(
     `analysis`: the track's, just made (its helper process, show/helper.py)."""
     director = normalize_director(director)
     a = copy.copy(analysis) if analysis is not None else analyze(wav, CACHE, tempo=tempo)
+    from amadeus.audio import vdj_grid
+
+    a = vdj_grid.detected(a)
+    if system.WINDOWS and vdj_grid.lighting_enabled():
+        imported = vdj_grid.find(Path(wav), a.duration)
+        if imported.grid is not None:
+            try:
+                a = vdj_grid.for_lighting(a, imported.grid)
+                print("  Lighting beatgrid: VirtualDJ", flush=True)
+            except ValueError as exc:
+                print(f"  VirtualDJ beatgrid unavailable: {exc}; using Amadeus analysis", flush=True)
+        elif imported.status != "missing":
+            print(f"  VirtualDJ beatgrid unavailable ({imported.status}); using Amadeus analysis", flush=True)
     if director in (LIGHTSHOW, TIMECODE):  # switched on by hand: a show piece, for any track
         if a.hits is None:
             from amadeus.audio import hits

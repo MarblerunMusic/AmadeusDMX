@@ -48,7 +48,8 @@ public sealed record SongPreviewData(
     [property: JsonPropertyName("bars")] int[] Bars,
     [property: JsonPropertyName("form")] string Form,
     [property: JsonPropertyName("error")] string? Error,
-    [property: JsonPropertyName("snapshot")] SongEditSnapshot? Snapshot);
+    [property: JsonPropertyName("snapshot")] SongEditSnapshot? Snapshot,
+    [property: JsonPropertyName("grid_status")] string GridStatus = "missing");
 
 public enum SongSectionOperation { Split, Move, Merge }
 
@@ -258,6 +259,7 @@ public static class SongPreview
             || data.Bars.Any(b => b < 0 || b >= data.Beats.Length)
             || data.Bars.Zip(data.Bars.Skip(1), (a, b) => a >= b).Any(invalid => invalid)
             || data.Form is not ("missing" or "ready" or "error")
+            || data.GridStatus is not ("virtualdj" or "missing" or "fluid" or "unsupported" or "stale" or "invalid" or "ambiguous" or "error")
             || data.Form == "ready" && !ValidSnapshot(data.Snapshot)
             || data.Sections.Concat(data.Automatic).Any(s => s is null || !double.IsFinite(s.Start) || !double.IsFinite(s.End)
                 || s.Start >= s.End || s.Name is null || s.Label is { Length: > 200 }))

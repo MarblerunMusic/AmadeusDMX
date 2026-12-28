@@ -73,6 +73,34 @@ def test_saved_section_follows_exact_boundaries_through_planning(cached_track, d
     assert automatic.phrases[2].start == phrase.start  # the cached, automatic analysis wasn't modified
 
 
+@pytest.mark.parametrize("edge", ["start", "before", "first", "last", "after", "end"])
+def test_saved_sections_respect_track_edges_through_planning(cached_track, edge):
+    source, automatic = cached_track
+    first, last = automatic.phrases[0], automatic.phrases[-1]
+    intervals = {
+        "start": (0.0, 0.2),
+        "before": (0.1, 0.2),
+        "first": (first.start, first.end),
+        "last": (last.start, last.end),
+        "after": (automatic.duration - 0.2, automatic.duration - 0.1),
+        "end": (automatic.duration - 0.2, automatic.duration),
+    }
+    start, end = intervals[edge]
+    edits.save(edits.identify(source), edits.SongEdits(
+        automatic.duration, (edits.Section(start, end, "prechorus"),)
+    ), scope="shared")
+    a = analysis.analyze(source, cache_dir=source.parent, verbose=False)
+    rig = load_rig("tests/sets/small.json")
+    for director in (RuleDirector(), TimecodeDirector()):
+        engine = Engine(a, direct(a, director, verbose=False), rig, real_output=False)
+        if start > 0:
+            assert engine.decision_at(start - 0.01)[1].section != "prechorus"
+        assert engine.decision_at(start)[1].section == "prechorus"
+        assert engine.decision_at(end - 0.01)[1].section == "prechorus"
+        if end < automatic.duration:
+            assert engine.decision_at(end)[1].section != "prechorus"
+
+
 def test_label_changes_get_a_new_plan_and_removing_edits_restores_automatic(cached_track):
     source, automatic = cached_track
     p = automatic.phrases[2]
@@ -316,6 +344,16 @@ def test_offline_preparation_and_saved_edits_reach_real_shows(tmp_path, monkeypa
     assert not any(p.manual_section for p in restored.phrases)
     assert edits.load_file(song) is None
     assert legacy.read_text(encoding="utf-8") == '{"legacy":true}'
+
+    for edge_start, edge_end in ((0.0, 0.2), (automatic.duration - 0.2, automatic.duration)):
+        edits.save(track, edits.SongEdits(
+            automatic.duration, (edits.Section(edge_start, edge_end, "prechorus"),)
+        ), scope="copy")
+        a, plan = pipeline.get_plan(song, "timecode", False, rig=rig)
+        engine = Engine(a, plan, rig, real_output=False)
+        assert engine.decision_at((edge_start + edge_end) / 2)[1].section == "prechorus"
+        assert any(s["name"] == "prechorus" and s["start"] == edge_start and s["end"] == edge_end
+                   for s in tape.load(show_path)["sections"])
 
 
 def test_timecode_cache_includes_manual_labels_even_when_the_plan_looks_the_same(monkeypatch):

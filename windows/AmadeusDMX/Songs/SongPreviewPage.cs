@@ -386,9 +386,19 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             {
                 "missing" => L("Audio analysis is not cached. Prepare this song to see its phrases."),
                 "error" => L("Could not read the song form: {0}", result.Error ?? ""),
-                _ => L("Offline section preview uses rules and may differ from the live show.")
-                    + " " + L("The beatgrid is estimated from analysis."),
+                _ => L("Offline section preview uses rules and may differ from the live show."),
             };
+            _status.Text += " " + (result.GridStatus switch
+            {
+                "virtualdj" => L("Waveform beatgrid: VirtualDJ."),
+                "missing" => L("Waveform beatgrid: Amadeus analysis (no VirtualDJ grid found)."),
+                "fluid" => L("Waveform beatgrid: Amadeus analysis (VirtualDJ fluid grids are not supported yet)."),
+                "unsupported" => L("Waveform beatgrid: Amadeus analysis (this VirtualDJ grid is not supported yet)."),
+                "stale" => L("Waveform beatgrid: Amadeus analysis (the VirtualDJ file details do not match)."),
+                "ambiguous" => L("Waveform beatgrid: Amadeus analysis (multiple VirtualDJ entries match)."),
+                "invalid" => L("Waveform beatgrid: Amadeus analysis (the VirtualDJ grid is invalid)."),
+                _ => L("Waveform beatgrid: Amadeus analysis (the VirtualDJ database could not be read)."),
+            });
             Draw();
         }
         catch (OperationCanceledException) when (_cancellation.IsCancellationRequested) { }
@@ -508,7 +518,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             {
                 Width = 12, Height = sectionHeight, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             };
-            handle.Tooltip(L("Drag to move this boundary; affected section types become manual."));
+            handle.Tooltip(L("Drag to move this boundary; affected section types become manual. It snaps to available beats and moves freely outside the grid."));
             Canvas.SetLeft(handle, displayed[i].End / data.Duration * width - 6);
             Canvas.SetTop(handle, sectionTop);
             handle.PointerPressed += (_, e) => BeginDrag(index, handle, e);
@@ -1098,11 +1108,6 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         if (_analysing || _processing || _leaving || _snapshot is null || _state is null || _data is null
             || !e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed) return;
         SetFollow(false);
-        if (_data.Beats.Length == 0)
-        {
-            _editStatus.Text = L("This song has no analysed beats to snap to.");
-            return;
-        }
         if (!handle.CapturePointer(e.Pointer)) return;
         _dragIndex = index;
         _dragPosition = _state.Sections[index].End;
@@ -1126,15 +1131,16 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             return;
         }
         var tolerance = 8 / _timeline.Width * data.Duration;
-        double? snapped = Math.Abs(time - start) <= tolerance && Math.Abs(time - start) <= Math.Abs(time - end) ? start
-            : Math.Abs(time - end) <= tolerance ? end
-            : SongFormEditor.NearestBeat(data.Beats, time, start + 0.1, end - 0.1);
-        if (snapped is null)
+        double snapped;
+        if (Math.Abs(time - start) <= tolerance && Math.Abs(time - start) <= Math.Abs(time - end)) snapped = start;
+        else if (Math.Abs(time - end) <= tolerance) snapped = end;
+        else if (end - start < 0.2)
         {
-            _editStatus.Text = L("No beat is available inside these sections.");
+            _editStatus.Text = L("A section must be at least 0.1 seconds long.");
             return;
         }
-        _dragPosition = snapped.Value;
+        else snapped = SongFormEditor.SnapOrFree(data.Beats, time, start + 0.1, end - 0.1);
+        _dragPosition = snapped;
         Canvas.SetLeft(_dragMarker, _dragPosition / data.Duration * _timeline.Width);
         e.Handled = true;
     }

@@ -128,7 +128,10 @@ public sealed class SongPreviewTests
         var valid = Preview(2, [0, 0.5f, 1], [new { start = 0.1, end = 1.5, name = "verse", manual = true }]);
         var data = SongPreview.Parse(valid);
         Assert.Equal(source, data.Source);
+        Assert.Equal("missing", data.GridStatus);
         Assert.True(data.Sections[0].Manual);
+        Assert.Equal("fluid", SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"fluid\",\"source\":")).GridStatus);
+        Assert.Throws<JsonException>(() => SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"invalid-source\",\"source\":")));
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(0, [0.5f], [])));
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(2, [1.5f], [])));
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(2, [0.5f],
@@ -183,6 +186,27 @@ public sealed class SongPreviewTests
         Assert.Equal(new SongPreviewSection(0, 8, "verse", true), leftDeleted.Sections[0]);
         Assert.Equal(3, SongFormEditor.NearestBeat([1, 3, 4], 2.8, 0.1, 3.9));
         Assert.Null(SongFormEditor.NearestBeat([1, 4], 2, 1.1, 3.9));
+    }
+
+    [Fact]
+    public void SectionsCanBeSplitAndMovedOutsideTheBeatgrid()
+    {
+        SongPreviewSection[] original = [new(0, 10, "intro", false)];
+        var state = new SongFormState(original, []);
+        var split = SongFormEditor.Split(state, original, 10, [8, 9], [0]);
+        Assert.Equal(5, split.Sections[0].End);
+        Assert.Equal(2, SongFormEditor.SnapOrFree([8, 9], 2, 0.1, 9.9));
+        Assert.Equal(9, SongFormEditor.SnapOrFree([8, 9], 8.6, 0.1, 9.9));
+        Assert.Equal(9.5, SongFormEditor.SnapOrFree([8, 9], 9.5, 0.1, 9.9));
+        Assert.Equal(3, SongFormEditor.SnapOrFree([], 3, 0.1, 9.9));
+        Assert.Equal(8.5, SongFormEditor.SnapOrFree([8, 9], 8.5, 8.2, 8.8));
+        var moved = SongFormEditor.Move(split, original, 10, 0, 2);
+        Assert.Equal(2, moved.Sections[0].End);
+        var noBeats = SongFormEditor.Split(state, original, 10, [], [0]);
+        Assert.Equal(5, noBeats.Sections[0].End);
+        SongPreviewSection[] shortSection = [new(0, 0.19, "intro", false)];
+        Assert.Throws<InvalidOperationException>(() =>
+            SongFormEditor.Split(new SongFormState(shortSection, []), shortSection, 0.19, [], [0]));
     }
 
     [Fact]
@@ -260,6 +284,25 @@ public sealed class SongPreviewTests
                 state = next;
                 snapshot = snapshot with { Saved = response.Saved };
             }
+            Assert.Equal(0, state.Sections[0].Start);
+            Assert.Equal(snapshot.Duration, state.Sections[^1].End);
+            await Apply(SongFormEditor.Split(state, data.Automatic, snapshot.Duration, data.Beats, [0]));
+            await Apply(SongFormEditor.Move(state, data.Automatic, snapshot.Duration, 0, 0.2));
+            await Apply(SongFormEditor.Label(state, data.Automatic, snapshot.Duration, [0], ["chorus"]));
+            await Apply(SongFormEditor.Rename(state, data.Automatic, snapshot.Duration, [0], "Opening"));
+            Assert.Equal("Opening", state.Sections[0].Label);
+            await Apply(SongFormEditor.Rename(state, data.Automatic, snapshot.Duration, [0], null));
+            Assert.Equal(new SongPreviewSection(0, 0.2, "chorus", true), state.Sections[0]);
+            await Apply(SongFormEditor.Label(state, data.Automatic, snapshot.Duration, [0, 1], [null, null]));
+            var last = state.Sections.Length - 1;
+            await Apply(SongFormEditor.Split(state, data.Automatic, snapshot.Duration, data.Beats, [last]));
+            await Apply(SongFormEditor.Move(state, data.Automatic, snapshot.Duration, last, snapshot.Duration - 0.2));
+            await Apply(SongFormEditor.Label(state, data.Automatic, snapshot.Duration, [last + 1], ["prechorus"]));
+            Assert.Equal(snapshot.Duration, state.Sections[^1].End);
+            Assert.Equal("prechorus", state.Sections[^1].Name);
+            var reopened = await SongPreview.Read(workspace, song, CancellationToken.None);
+            Assert.Equal(state.Sections, reopened.Sections);
+            await Apply(SongFormEditor.Label(state, data.Automatic, snapshot.Duration, [last, last + 1], [null, null]));
             await Apply(SongFormEditor.Label(state, data.Automatic, snapshot.Duration, [1], ["chorus"]));
             await Apply(SongFormEditor.Rename(state, data.Automatic, snapshot.Duration, [1], "Special chorus"));
             await Apply(SongFormEditor.Split(state, data.Automatic, snapshot.Duration, data.Beats, [1]));

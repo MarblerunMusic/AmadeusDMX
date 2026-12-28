@@ -200,7 +200,7 @@ capabilities.
   Manual scrolling or boundary dragging pauses following until *Follow playhead* is enabled again. When a song ends,
   the playhead returns to the start without moving the view away from the end.
 - [x] On Windows, edit sections from the right-click menu: change types, rename, reset, reanalyse, split or merge
-  selected sections. Drag boundaries to beats, Shift-click to select a range, and use undo/redo for draft changes.
+  selected sections. Drag boundaries, Shift-click to select a range, and use undo/redo for draft changes.
   Custom display names are independent of lighting section types; split and move require at least 0.1 seconds per
   resulting section.
 - [x] Change an existing section's label or return that interval to automatic in the Windows preview. The editor uses
@@ -221,7 +221,9 @@ capabilities.
 - [ ] Bring the waveform and form editor, including the reserved lighting-editor area, to Mac.
 - [ ] Complete section editing beyond the Windows features above: create sections outside the analysed form,
   settle full-song coverage and review the section vocabulary and lighting meanings with the user.
-- [ ] Make edits work even where a musical section boundary does not match an existing computed phrase; preserve
+  Windows now extends the first and last displayed sections to the track edges; sections can be split and moved
+  freely outside the analysed beatgrid, without inventing beats. The vocabulary review remains open.
+- [x] Make edits work even where a musical section boundary does not match an existing computed phrase; preserve
   or recalculate the features and relationships needed by the director rather than merely changing a visual label.
 - [ ] Verify save/reopen, edit plus reanalysis, genre changes, first/last boundaries, and audible alignment on real
   tracks. Prove the corrected structure is reflected in the live and timecode paths.
@@ -229,7 +231,13 @@ capabilities.
 ### 5. DJ beatgrids
 
 - [x] On Windows, display the analysed beatgrid and bar lines on the waveform as zoom permits, with section-coloured
-  boundary lines. Section boundaries snap to analysed beats; this is not yet a VirtualDJ-imported or editable grid.
+  boundary lines. Section boundaries snap to available analysed beats within the grid and move freely outside it;
+  the grid itself is not yet editable.
+- [x] On Windows, read rigid VirtualDJ grids for local files on the same computer, without writing the library. Show and snap to
+  the available imported grid in the Windows editor, including the intro before a late anchor. For lighting, prefer
+  VirtualDJ by default; Settings › Integrations can return all songs to Amadeus analysis on their next load.
+- [ ] Import VirtualDJ fluid (variable-tempo) grids accurately. They currently show an explicit fallback to Amadeus
+  analysis, as do missing, stale, ambiguous, invalid, unreadable and other unsupported VirtualDJ records.
 - [ ] Inspect real VirtualDJ data and determine whether an accurate grid, beat phase, variable tempo and downbeat
   information can be read reliably, including units, offsets and missing or stale metadata.
 - [ ] Show grid source and confidence/availability, with a clear fallback to Amadeus analysis. Preserve variable

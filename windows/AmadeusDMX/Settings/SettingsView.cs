@@ -228,8 +228,55 @@ public sealed class DirectorSettings(AppModel model)
 public sealed class IntegrationSettings(AppModel model)
 {
     public FrameworkElement Build() =>
-        Form.Page(680, new VirtualDJSection(model).Build(), new MixxxSection().Build(), new StreamedSection(model).Build(),
+        Form.Page(680, new VirtualDJSection(model).Build(), new BeatgridSection(model).Build(), new MixxxSection().Build(), new StreamedSection(model).Build(),
                   new AssistantSection(model).Build());
+}
+
+public sealed class BeatgridSection(AppModel model)
+{
+    readonly ContentControl _host = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
+    bool _enabled = true;
+    string? _error;
+
+    public FrameworkElement Build()
+    {
+        try { if (model.Workspace is { } ws) _enabled = ws.UseVirtualDJBeatgrid(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _enabled = false;
+            _error = e.Message;
+        }
+        Show();
+        return _host;
+    }
+
+    void Show()
+    {
+        var toggle = UI.Toggle("", _enabled, Save).Disabled(model.Workspace is null);
+        var rows = new List<UIElement?>
+        {
+            Form.Row(L("Use VirtualDJ beatgrids for lighting"), toggle),
+        };
+        if (_error is not null)
+            rows.Add(Form.Note("exclamationmark.triangle", L("Could not read or save the beatgrid setting: {0}", _error), Tint.Orange));
+        _host.Content = Form.Section(L("Beatgrid"), rows,
+            L("Applies to all songs on the next track load. Uses Amadeus analysis when no supported VirtualDJ grid is available. The song editor always shows the available VirtualDJ grid."));
+    }
+
+    void Save(bool enabled)
+    {
+        try
+        {
+            model.Workspace?.SetVirtualDJBeatgrid(enabled);
+            _enabled = enabled;
+            _error = null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _error = e.Message;
+        }
+        Show();
+    }
 }
 
 /// Your own AI assistant (amadeus mcp, docs/ai-assistants.md): Claude Desktop starts the engine's assistant server and

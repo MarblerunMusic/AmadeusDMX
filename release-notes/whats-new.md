@@ -13,6 +13,9 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** the song editor shows and snaps to a supported **VirtualDJ** beatgrid, which also times the lights by default. Switch lighting back to Amadeus analysis in *Settings › Integrations*. Fluid grids fall back to Amadeus for now.
+- **Windows:** edit song sections all the way to the beginning and end of the waveform. Outside the analysed beatgrid, split and move sections freely.
+- Saved sections near the beginning or end of a song now change the lights only over their chosen intervals.
 - **Windows:** before preparing or retrying songs, see an estimate of instrument-cache space and available space, with warnings when information is missing.
 - Generated timecode shows for different songs with the same filename no longer overwrite one another. Existing shows are kept, and a new show is generated on first use.
 - **Windows:** **Songs** now flags incomplete preparation caches and older analysis versions so you know when to prepare them again.
@@ -32,7 +35,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - **Windows:** save song-section edits with Ctrl+S, or choose whether to save when leaving the editor. Ctrl+scroll zooms the waveform; drag it to seek, use Space to play or pause and Shift+Space to return to the start.
 - **Windows:** coloured lines on the waveform mark song-section changes, making them easier to see alongside the beatgrid.
 - **Windows:** edit song sections from their right-click menu: change types, add custom display names, split, merge, analyse selected audio again or reset to the original analysis. Shift-click selects a range, and Ctrl+Z / Ctrl+Y undo and redo changes.
-- **Windows:** drag song-section boundaries to move them, snapped to the analysed beatgrid. Beat and bar lines appear on the waveform as you zoom; edits apply the next time the song loads.
+- **Windows:** drag song-section boundaries to move them, snapping to available analysed beats. Beat and bar lines appear on the waveform as you zoom; edits apply the next time the song loads.
 - **Windows:** double-click a song on **Songs** to preview its waveform, listen and seek, and zoom in on its analysed sections, shown with their names and colours. Labels are an offline preview and may differ from the live show.
 - **Windows:** browse **VirtualDJ** databases, virtual folders and saved playlists on the **Songs** page, and prepare available tracks without changing your VirtualDJ library. Missing and unsupported tracks remain visible.
 - **Windows:** prepare audio analysis and separated instruments offline for selected songs or all songs directly in a folder. Download the instrument model once while online; no light show is generated.
@@ -74,6 +77,9 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** el editor de canciones muestra y se ajusta a una cuadrícula de pulsos compatible de **VirtualDJ**, que también marca el ritmo de las luces por defecto. Vuelve al análisis de Amadeus en *Configuración › Integraciones*. Por ahora, las cuadrículas fluidas usan el análisis de Amadeus.
+- **Windows:** edita secciones hasta el principio y el final de la forma de onda. Fuera de la cuadrícula de pulsos analizada, divide y mueve secciones libremente.
+- Las secciones guardadas cerca del principio o del final de una canción ahora cambian las luces solo durante los intervalos elegidos.
 - **Windows:** antes de preparar canciones o reintentar su preparación, consulta una estimación del espacio para la caché de instrumentos y del espacio disponible, con avisos cuando falte información.
 - Los shows de timecode generados para canciones distintas con el mismo nombre de archivo ya no se sobrescriben. Los shows existentes se conservan y se genera uno nuevo al usarlos por primera vez.
 - **Windows:** **Canciones** ahora señala las cachés de preparación incompletas y las versiones anteriores del análisis para que sepas cuándo preparar de nuevo.
@@ -93,7 +99,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - **Windows:** guarda los cambios de las secciones con Ctrl+S o elige si quieres guardarlos al salir del editor. Ctrl+rueda amplía la forma de onda; arrástrala para cambiar de posición, usa Espacio para reproducir o pausar y Mayús+Espacio para volver al inicio.
 - **Windows:** las líneas de colores en la forma de onda marcan los cambios de sección junto a la cuadrícula de pulsos.
 - **Windows:** edita secciones de canciones desde el menú de clic derecho: cambia tipos, agrega nombres personalizados, divide, une, vuelve a analizar el audio seleccionado o restablece el análisis original. Con Mayús y clic seleccionas un rango; Ctrl+Z / Ctrl+Y deshacen y rehacen cambios.
-- **Windows:** arrastra los límites de las secciones para moverlos y ajustarlos a la cuadrícula de pulsos analizada. Las líneas de pulsos y compases aparecen en la forma de onda al ampliar; los cambios se aplican la próxima vez que se cargue la canción.
+- **Windows:** arrastra los límites de las secciones para moverlos y ajustarlos a los pulsos analizados disponibles. Las líneas de pulsos y compases aparecen en la forma de onda al ampliar; los cambios se aplican la próxima vez que se cargue la canción.
 - **Windows:** haz doble clic en una canción de **Canciones** para ver su forma de onda, escucharla, cambiar de posición y ampliar sus secciones analizadas, con sus nombres y colores. Las etiquetas son una vista previa sin conexión y pueden diferir del show en vivo.
 - **Windows:** explora bases de datos, carpetas virtuales y listas guardadas de **VirtualDJ** en la página **Canciones**, y prepara los tracks disponibles sin cambiar tu biblioteca de VirtualDJ. Los tracks faltantes o incompatibles siguen visibles.
 - **Windows:** prepara sin conexión el análisis de audio y los instrumentos separados de las canciones seleccionadas o de todas las canciones directamente dentro de una carpeta. Descarga el modelo de instrumentos una vez mientras estás conectado; no se genera un show de luces.

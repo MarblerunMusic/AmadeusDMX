@@ -463,9 +463,9 @@ def apply(analysis: Analysis, edits: SongEdits, *, vocal=None) -> None:
     # The engine uses the first and last phrase outside the analysed grid, too.
     first, last = phrases[0], phrases[-1]
     phrases = list(phrases)
-    if edits.sections[0].start < first.start:
+    if first.start > 0 and edits.sections[0].start <= first.start:
         phrases[0] = replace(first, start=0.0)
-    if edits.sections[-1].end > last.end:
+    if last.end < analysis.duration and edits.sections[-1].end >= last.end:
         phrases[-1] = replace(phrases[-1], end=analysis.duration)
 
     boundaries = sorted({t for section in edits.sections for t in (section.start, section.end)})
