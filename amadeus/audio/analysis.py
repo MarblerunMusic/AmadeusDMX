@@ -384,15 +384,18 @@ def _with_vocal_pickups(a: Analysis, path: Path) -> None:
         vocal_pickups(a.phrases, a.beats, db, *got)
 
 
-def _with_notes(a: Analysis, path: Path) -> Analysis:
+def _with_notes(a: Analysis, path: Path, *, cache_only: bool = False) -> Analysis:
     """Attach the synth/melody notes of the separated instruments, if the track has been separated
-    (amadeus/stems.py, in the background). Without them the analysis works as before."""
+    (amadeus/stems.py, in the background). With `cache_only`, don't calculate missing instrument data.
+    Without them the analysis works as before."""
     from amadeus.audio import stems as stemlib
 
     notes = stemlib.load_notes(path)
     if notes is not None:
         a.synth_notes = notes
-        a.instruments = stemlib.load_instruments(path)
+        a.instruments = (
+            stemlib.load_instruments(path, cache_only=True) if cache_only else stemlib.load_instruments(path)
+        )
         if a.instruments is not None:
             from amadeus.audio.phrases import instruments_in_span
 

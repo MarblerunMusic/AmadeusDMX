@@ -252,9 +252,10 @@ VOCAL_LEAD_DB = -8.0  # the voice this close to the whole mix's loudness: someon
 VOCAL_ALIVE_DB = 30.0  # frames this far under the track's loud level are silence: they don't count
 
 
-def vocal_presence(path: str | Path) -> tuple[np.ndarray, np.ndarray, float] | None:
+def vocal_presence(path: str | Path, *, cache_only: bool = False) -> tuple[np.ndarray, np.ndarray, float] | None:
     """Per frame: is a voice singing the lead (the vocal part within VOCAL_LEAD_DB of the whole mix), and is the
-    music playing at all; and the frame rate. Absolute, unlike the vocal envelope's own scale: an instrumental
+    music playing at all; and the frame rate. `cache_only` never creates the derived presence data. Absolute,
+    unlike the vocal envelope's own scale: an instrumental
     track's separated "vocals" are leftovers far below the mix, a song's are its loudest part. None if the track
     hasn't been separated (computed once, cached next to the parts)."""
     d = _dir(Path(path))
@@ -262,6 +263,8 @@ def vocal_presence(path: str | Path) -> tuple[np.ndarray, np.ndarray, float] | N
     if f.exists():
         z = np.load(f)
         return z["sung"], z["alive"], float(z["fps"])
+    if cache_only:
+        return None
     parts = [cached_part(path, n) for n in NAMES]
     if any(x is None for x in parts):
         return None
@@ -292,9 +295,10 @@ def load_notes(path: str | Path) -> tuple[np.ndarray, np.ndarray, np.ndarray] | 
 INSTRUMENTS_VERSION = 2
 
 
-def load_instruments(path: str | Path) -> dict | None:
+def load_instruments(path: str | Path, *, cache_only: bool = False) -> dict | None:
     """Which instrument family plays, over time and per synth note (amadeus/audio/instruments.py), if the track
     has been separated and the instrument models are installed; computed once (~1 s), cached next to the parts.
+    With `cache_only`, don't run the models or create the cache.
     {"t": judgement times, "probs": (n, families), "names": family names, "note_family": per note (-1: unknown),
     "sound": (n, 1280) the melodic part's sound description per judgement}"""
     from amadeus.audio import instruments
@@ -305,6 +309,8 @@ def load_instruments(path: str | Path) -> dict | None:
         z = np.load(f, allow_pickle=False)
         if int(z["version"]) == INSTRUMENTS_VERSION:
             return {k: (list(z[k]) if k == "names" else z[k]) for k in ("t", "probs", "names", "note_family", "sound")}
+    if cache_only:
+        return None
     notes = load_notes(path)
     if notes is None or not instruments.available():
         return None

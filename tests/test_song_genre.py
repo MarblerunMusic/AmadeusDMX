@@ -7,7 +7,7 @@ import pytest
 import soundfile as sf
 
 from amadeus import pipeline
-from amadeus.audio import analysis, edits, form, genre, song_genre
+from amadeus.audio import analysis, edits, form, genre, instruments, song_genre, sound, stems
 from amadeus.director import direct
 from amadeus.director.style import SetGenre
 from amadeus.director.timecode import TimecodeDirector
@@ -70,6 +70,66 @@ def test_legacy_decoded_filename_is_recognized(tmp_path, monkeypatch):
     key = analysis.decoded_cache_path(song, song_genre.paths.CACHE).stem
     genre.OVERRIDES.write_text(json.dumps({key: "house"}), encoding="utf-8")
     assert (song_genre.read(song)["choice"], song_genre.read(song)["source"]) == ("house", "legacy")
+
+
+def test_automatic_estimate_uses_cached_analysis_not_the_manual_override(songs, tmp_path, monkeypatch):
+    first, _, _ = songs
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr(song_genre.paths, "CACHE", cache)
+    monkeypatch.setattr(sound, "CACHE", cache / "styles")
+    monkeypatch.setattr(stems, "STEMS_DIR", tmp_path / "stems")
+    a = synthetic_analysis()
+    a.path = str(first)
+    a.roll, a.pauses = np.zeros(len(a.beats)), np.zeros((0, 2))
+    analysis._save(a, *analysis.cache_paths(first, cache))
+    stem_dir = stems._dir(first)
+    stem_dir.mkdir(parents=True)
+    np.savez(stem_dir / "notes.npz", t=np.array([]), s=np.array([]), p=np.array([]))
+    frames = int(np.ceil(a.duration * 2))
+    np.savez(stem_dir / "vocal_presence.npz", sung=np.ones(frames, bool), alive=np.ones(frames, bool), fps=2.0)
+    sound.CACHE.mkdir()
+    sound._cached(first).write_text('{"cached_example": 0.5}', encoding="utf-8")
+    monkeypatch.setattr(genre, "tags", lambda path: {"genre": "rock"})
+    monkeypatch.setattr(genre, "plausible", lambda name, facts: True)
+    monkeypatch.setattr(genre, "from_model", lambda *args: pytest.fail("the model was contacted"))
+    monkeypatch.setattr(instruments, "available", lambda: pytest.fail("instrument models were loaded"))
+    monkeypatch.setattr(stems, "cached_part", lambda *args: pytest.fail("stems were computed"))
+    monkeypatch.setattr(analysis, "analyze", lambda *args, **kwargs: pytest.fail("audio was analysed"))
+    genre.set_track_override(first, "pop")
+
+    assert form.facts(a, first, cache_only=True)["vocal_share"] == 1.0
+    snapshot = song_genre.read(first)
+    assert (snapshot["choice"], snapshot["source"]) == ("pop", "manual")
+    assert (snapshot["estimate"], snapshot["estimate_state"], snapshot["estimate_error"]) == ("rock", "detected", None)
+    assert sound.facts(first, cache_only=True) == {"cached_example": 0.5}
+    assert {file.name for file in stem_dir.iterdir()} == {"notes.npz", "vocal_presence.npz"}
+    reset = song_genre.change(first, None, expected(snapshot))
+    assert (reset["choice"], reset["estimate"], reset["estimate_state"]) == (None, "rock", "detected")
+
+
+def test_automatic_estimate_distinguishes_missing_unknown_and_bad_analysis(songs, tmp_path, monkeypatch):
+    first, _, _ = songs
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr(song_genre.paths, "CACHE", cache)
+    monkeypatch.setattr(sound, "CACHE", cache / "styles")
+    monkeypatch.setattr(stems, "STEMS_DIR", tmp_path / "stems")
+    assert song_genre.read(first)["estimate_state"] == "missing"
+
+    a = synthetic_analysis()
+    a.path = str(first)
+    a.roll, a.pauses = np.zeros(len(a.beats)), np.zeros((0, 2))
+    npz, meta = analysis.cache_paths(first, cache)
+    analysis._save(a, npz, meta)
+    monkeypatch.setattr(genre, "detect", lambda *args, **kwargs: genre.GenreCall("", "unknown"))
+    snapshot = song_genre.read(first)
+    assert (snapshot["estimate"], snapshot["estimate_state"], snapshot["estimate_error"]) == (None, "unknown", None)
+
+    meta.write_text("{", encoding="utf-8")
+    snapshot = song_genre.read(first)
+    assert snapshot["estimate"] is None and snapshot["estimate_state"] == "error"
+    assert snapshot["estimate_error"]
 
 
 def test_finish_applies_genre_without_losing_manual_sections(songs, tmp_path, monkeypatch):

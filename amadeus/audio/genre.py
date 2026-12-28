@@ -180,7 +180,7 @@ def _bar_similarity(env: np.ndarray, frames: np.ndarray, beat_len: int) -> np.nd
     return np.sum(shapes[:-4] * shapes[4:], axis=1) / (n[:-4] * n[4:])
 
 
-def facts(a: Analysis) -> dict:
+def facts(a: Analysis, *, cache_only: bool = False) -> dict:
     """What the genre call rests on: how much of the track grooves, the bass pump, tempo, melody, and how much
     it sounds like disco (with the style model installed)."""
     frames = (a.beats * a.fps).astype(int)
@@ -213,7 +213,7 @@ def facts(a: Analysis) -> dict:
         "dembow": round(dembow(a), 2),
         "kick_share": round(float(np.mean([p.kick_ratio for p in loud_parts])) if loud_parts else 0.0, 2),
         **rhythm.feel(a),  # swing and the beats a bar counts (amadeus/audio/rhythm.py)
-        **sound.facts(a.path),
+        **(sound.facts(a.path, cache_only=True) if cache_only else sound.facts(a.path)),
     }
 
 
@@ -464,17 +464,19 @@ def from_model(artist: str, title: str) -> tuple[str, float] | None:
     return genre, confidence
 
 
-def detect(a: Analysis, ask_model: bool = True, song: dict | None = None) -> GenreCall:
-    """`song`: what the audio says about the track's form (amadeus/audio/form.facts), part of the facts."""
-    f = {**facts(a), **(song or {})}
-    choices = overrides()
-    original = getattr(a, "original_path", "")
-    if original and any(key.startswith("content:") for key in choices):
-        you, _ = track_override(original, _key(a), choices=choices)
-    else:
-        you = choices.get(_key(a))
-    if you in GENRES:
-        return GenreCall(you, "you", f)
+def detect(a: Analysis, ask_model: bool = True, song: dict | None = None, *, use_override: bool = True,
+           cache_only: bool = False) -> GenreCall:
+    """`song`: form facts. `cache_only` avoids running the sound model; `use_override=False` previews automatic."""
+    f = {**(facts(a, cache_only=True) if cache_only else facts(a)), **(song or {})}
+    if use_override:
+        choices = overrides()
+        original = getattr(a, "original_path", "")
+        if original and any(key.startswith("content:") for key in choices):
+            you, _ = track_override(original, _key(a), choices=choices)
+        else:
+            you = choices.get(_key(a))
+        if you in GENRES:
+            return GenreCall(you, "you", f)
     meta = tags(a.path)
     artist, title = artist_title(a, meta)
     heard = is_hardcore(f) or is_hardstyle(f) or is_cumbia(f) or is_dubstep(f) or is_amapiano(f)  # the sound
