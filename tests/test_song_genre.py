@@ -1,4 +1,6 @@
+import io
 import json
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -181,6 +183,31 @@ def test_concurrent_genre_choices_preserve_both_recordings(songs):
         list(workers.map(lambda pair: genre.set_track_override(*pair), [(first, "pop"), (second, "techno")]))
     assert song_genre.read(first)["choice"] == "pop"
     assert song_genre.read(second)["choice"] == "techno"
+
+
+def test_batch_streams_each_result_and_keeps_going_after_a_file_error(monkeypatch):
+    output = io.StringIO()
+    calls = []
+
+    def read(path):
+        calls.append(path)
+        if path == "bad":
+            assert json.loads(output.getvalue().splitlines()[0])["path"] == "first"
+            raise OSError("file unavailable")
+        return {"choice": path}
+
+    monkeypatch.setattr(song_genre, "read", read)
+    monkeypatch.setattr(sys, "argv", ["song_genre", "--batch"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(["first", "bad", "last"])))
+    monkeypatch.setattr(sys, "stdout", output)
+    song_genre.main()
+    rows = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert calls == ["first", "bad", "last"]
+    assert rows == [
+        {"path": "first", "snapshot": {"choice": "first"}, "error": None},
+        {"path": "bad", "snapshot": None, "error": "file unavailable"},
+        {"path": "last", "snapshot": {"choice": "last"}, "error": None},
+    ]
 
 
 def test_manual_genre_changes_plan_and_timecode_keys():

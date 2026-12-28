@@ -191,9 +191,10 @@ capabilities.
 - [x] On Windows, the editor and opened song-list genre picker show an offline automatic genre estimate, or say
   when the genre is unknown, the audio has not been analysed, or the estimate cannot be read. The estimate uses
   audio metadata and existing analysis and derived-data caches only, and may differ from the live show's genre.
-- [ ] Show the detected or unknown genre in the list and editor when automatic is selected. Bring the genre controls
-  to Mac and review any additional genre choices with the user. The Windows list still needs to show genre results
-  without first opening each song's picker.
+- [x] On Windows, load genre choices and estimates progressively in the song list without opening each picker.
+  Refresh estimates after preparation, keep visible identical copies in sync, and pause background loading while
+  a show or preparation is running.
+- [ ] Bring the genre controls to Mac and review any additional genre choices with the user.
 - [ ] Verify the chosen genre is respected by live set-genre behavior and single-track/timecode generation, including
   its effect on song-vs-club form and cached shows, without overwriting manual section edits.
 - [ ] Add agreed genres in small groups with real lighting behavior, detection/mapping where appropriate,

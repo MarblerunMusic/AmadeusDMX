@@ -43,6 +43,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -50,6 +51,9 @@ from amadeus import aikey, paths, system
 from amadeus.audio import afro, cumbia, dubstep, hardcore, hardstyle, rhythm, sound, styles
 from amadeus.audio.dembow import dembow
 from amadeus.audio.model import Analysis
+
+if TYPE_CHECKING:
+    from amadeus.audio.edits import Track
 
 GENRES = {
     "cinematic": "film and game scores, trailer music, epic orchestral or hybrid: no steady groove, big dynamics",
@@ -348,8 +352,13 @@ def track_override(path: str | Path, legacy_key: str | None = None, *,
     """Return a content-specific choice, falling back to an existing filename-based choice."""
     from amadeus.audio import edits
 
+    return track_override_for(edits.identify(path), legacy_key, choices=choices)
+
+
+def track_override_for(track: Track, legacy_key: str | None = None, *,
+                       choices: dict[str, str] | None = None) -> tuple[str | None, str]:
+    """Look up a choice for an already identified track."""
     choices = overrides() if choices is None else choices
-    track = edits.identify(path)
     value = choices.get(f"content:{track.content}")
     if value == "auto":
         return None, "auto"

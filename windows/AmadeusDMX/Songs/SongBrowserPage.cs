@@ -43,15 +43,16 @@ public sealed class SongBrowserPage
     readonly TextBlock _path = UI.Text("", Font.Headline).Lines(1);
     readonly TextBlock _status = UI.Text(L("Select a folder to see its songs."), Font.Callout).Secondary().Wrap();
     readonly TextBlock _queueStatus = UI.Text("", Font.Caption).Secondary().Wrap();
+    readonly TextBlock _genreStatus = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly Dictionary<string, List<SongRow>> _rows = new(StringComparer.OrdinalIgnoreCase);
     Action<string>? _openSong;
     DropDownButton? _prepareButton;
     Button? _cancelButton, _previousPage, _nextPage;
     IReadOnlyList<VirtualDJTrack> _tracks = [];
     int _page, _pageSize = SongsPerPage;
-    int _rootsVersion, _selectionVersion, _songCount, _unavailableCount;
-    bool _started, _isLoaded, _queueWasRunning;
-    CancellationTokenSource? _statusCancellation;
+    int _rootsVersion, _selectionVersion, _songCount, _unavailableCount, _genreVersion;
+    bool _started, _isLoaded, _queueWasRunning, _genresPaused;
+    CancellationTokenSource? _statusCancellation, _genreCancellation;
 
     public SongBrowserPage(AppModel model)
     {
@@ -172,13 +173,14 @@ public sealed class SongBrowserPage
         _nextPage = UI.Button(L("Next"), () => ChangePage(1));
         var listInfo = UI.HStack(8, _status.Grow(), _previousPage, _nextPage);
         Grid.SetRow(actions, 2);
-        Grid.SetRow(_queueStatus, 3);
+        var preparationStatus = UI.VStack(2, _queueStatus, _genreStatus);
+        Grid.SetRow(preparationStatus, 3);
         Grid.SetRow(listInfo, 1);
         Grid.SetRow(_songs, 4);
         right.Children.Add(_path);
         right.Children.Add(listInfo);
         right.Children.Add(actions);
-        right.Children.Add(_queueStatus);
+        right.Children.Add(preparationStatus);
         right.Children.Add(_songs);
         UpdateQueue();
 
@@ -211,6 +213,7 @@ public sealed class SongBrowserPage
             _model.PropertyChanged -= ModelChanged;
             _model.Feed.PropertyChanged -= FeedChanged;
             _statusCancellation?.Cancel();
+            StopGenreReads();
         };
         var host = new ContentControl
         {
@@ -226,6 +229,9 @@ public sealed class SongBrowserPage
     {
         if (e.PropertyName == nameof(AppModel.Workspace))
         {
+            _genreVersion++;
+            StopGenreReads();
+            _genreStatus.Text = "";
             QueueChanged();
             if (_isLoaded)
             {
@@ -234,12 +240,15 @@ public sealed class SongBrowserPage
             }
         }
         else if (e.PropertyName is nameof(AppModel.EngineRunning) or nameof(AppModel.ShowState))
+        {
             UpdateQueue();
+            UpdateGenreAvailability();
+        }
     }
 
     void FeedChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(LiveFeed.State)) UpdateQueue();
+        if (e.PropertyName == nameof(LiveFeed.State)) { UpdateQueue(); UpdateGenreAvailability(); }
     }
 
     void LoadFavorites()
@@ -441,15 +450,17 @@ public sealed class SongBrowserPage
     void QueueChanged()
     {
         var queue = _model.SongAnalysis;
+        var finished = _queueWasRunning && !queue.IsRunning && _isLoaded;
         var entries = queue.Workspace == _model.Workspace
             ? queue.Items.GroupBy(item => item.Path, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.ToDictionary(item => item.Kind), StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string, Dictionary<SongPreparationKind, SongAnalysisItem>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (path, rows) in _rows)
             foreach (var row in rows) row.SetJobs(entries.GetValueOrDefault(path), queue.IsRunning);
-        if (_queueWasRunning && !queue.IsRunning && _isLoaded) _ = RefreshStatuses();
+        if (finished) _ = RefreshStatuses();
         _queueWasRunning = queue.IsRunning;
         UpdateQueue();
+        UpdateGenreAvailability(refreshOnResume: !finished);
     }
 
     void UpdateQueue()
@@ -544,6 +555,8 @@ public sealed class SongBrowserPage
     void ClearSongs(string message)
     {
         _statusCancellation?.Cancel();
+        StopGenreReads();
+        _genreStatus.Text = "";
         ++_selectionVersion;
         _path.Text = "";
         _songCount = _unavailableCount = 0;
@@ -637,6 +650,8 @@ public sealed class SongBrowserPage
     async Task LoadSongs(string path)
     {
         _statusCancellation?.Cancel();
+        StopGenreReads();
+        _genreStatus.Text = "";
         var version = ++_selectionVersion;
         _path.Text = path;
         _songCount = _unavailableCount = 0;
@@ -665,6 +680,8 @@ public sealed class SongBrowserPage
     async Task LoadDJSongs(VirtualDJList list, string label)
     {
         _statusCancellation?.Cancel();
+        StopGenreReads();
+        _genreStatus.Text = "";
         var version = ++_selectionVersion;
         _path.Text = label;
         _songCount = _unavailableCount = 0;
@@ -741,10 +758,14 @@ public sealed class SongBrowserPage
             busy = true;
             picker.Placeholder(L("Loading…"));
             var revision = picker.Revision;
+            var selection = _selectionVersion;
+            var genreVersion = _genreVersion;
+            var retry = false;
             try
             {
                 var result = await SongGenre.Read(workspace, path);
-                if (!_isLoaded || revision != picker.Revision) return;
+                if (!_isLoaded || selection != _selectionVersion || revision != picker.Revision) return;
+                if (genreVersion != _genreVersion) { retry = true; return; }
                 if (_model.Workspace == workspace) picker.SetSnapshot(result);
                 else
                 {
@@ -755,13 +776,17 @@ public sealed class SongBrowserPage
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
                                       or InvalidOperationException or JsonException)
             {
-                if (_isLoaded && revision == picker.Revision)
+                if (_isLoaded && selection == _selectionVersion && revision == picker.Revision)
                 {
                     picker.Placeholder(L("Genre…"));
                     _treeStatus.Text = L("Could not read the song's genre: {0}", e.Message);
                 }
             }
-            finally { busy = false; }
+            finally
+            {
+                busy = false;
+                if (retry && _isLoaded && selection == _selectionVersion) _ = ReadGenre();
+            }
         }
 
         async Task SaveGenre()
@@ -779,10 +804,12 @@ public sealed class SongBrowserPage
                     _treeStatus.Text = L("The workspace changed after the genre was saved.");
                     return;
                 }
+                _genreVersion++;
+                StopGenreReads();
                 picker.SetSnapshot(saved);
                 foreach (var other in _rows.Values.SelectMany(rows => rows))
-                    if (!ReferenceEquals(other.Genre, picker) && other.Genre.Snapshot?.Content == saved.Content)
-                        other.Genre.Placeholder(L("Genre…"));
+                    if (!ReferenceEquals(other.Genre, picker)) other.Genre.OfferChoice(saved);
+                if (_isLoaded) StartGenreReads(missingOnly: true);
                 _treeStatus.Text = L("Genre saved. The new genre applies when the show is restarted.");
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
@@ -790,6 +817,7 @@ public sealed class SongBrowserPage
             {
                 picker.SetSnapshot(snapshot);
                 _treeStatus.Text = L("Could not save the song's genre: {0}", e.Message);
+                if (_isLoaded) _ = RefreshStatuses();
             }
             finally { busy = false; picker.Control.IsEnabled = true; }
         }
@@ -800,6 +828,7 @@ public sealed class SongBrowserPage
         var page = _page + change;
         if (page < 0 || (long)page * _pageSize >= _songCount) return;
         _statusCancellation?.Cancel();
+        StopGenreReads();
         ++_selectionVersion;
         _page = page;
         ShowPage();
@@ -859,6 +888,110 @@ public sealed class SongBrowserPage
             {
                 _status.Text = L("Could not check song cache status: {0}", e.Message);
                 ShowStatuses(files.Select(f => new SongPreparationStatus(f, "error", "error", e.Message)));
+            }
+        }
+        finally
+        {
+            if (_isLoaded && version == _selectionVersion && !cancellation.IsCancellationRequested && workspace == _model.Workspace)
+                StartGenreReads();
+        }
+    }
+
+    bool GenreReadsPaused => _model.EngineRunning || _model.Feed.State == FeedState.Connected
+        || _model.SongAnalysis.IsRunning;
+
+    void UpdateGenreAvailability(bool refreshOnResume = true)
+    {
+        if (!_isLoaded) return;
+        var paused = GenreReadsPaused;
+        if (paused == _genresPaused) return;
+        _genresPaused = paused;
+        if (paused)
+        {
+            StopGenreReads();
+            if (_rows.Count > 0) _genreStatus.Text = L("Genre loading is paused during a show or song preparation.");
+        }
+        else if (refreshOnResume && _rows.Count > 0) _ = RefreshStatuses();
+    }
+
+    void StopGenreReads()
+    {
+        var source = _genreCancellation;
+        _genreCancellation = null;
+        if (source is null) return;
+        source.Cancel();
+        source.Dispose();
+    }
+
+    void StartGenreReads(bool missingOnly = false)
+    {
+        StopGenreReads();
+        if (!_isLoaded || _rows.Count == 0) { _genreStatus.Text = ""; return; }
+        _genresPaused = GenreReadsPaused;
+        if (_genresPaused)
+        {
+            _genreStatus.Text = L("Genre loading is paused during a show or song preparation.");
+            return;
+        }
+        if (_model.Workspace is not { } workspace)
+        {
+            _genreStatus.Text = L("Choose an engine workspace to read song genres.");
+            return;
+        }
+        var targets = _rows.Select(pair => (pair.Key, Rows: pair.Value
+                .Where(row => !missingOnly || row.Genre.Snapshot is null)
+                .Select(row => (Picker: row.Genre, Revision: row.Genre.Revision)).ToArray()))
+            .Where(item => item.Rows.Length > 0)
+            .ToDictionary(item => item.Key, item => item.Rows, StringComparer.OrdinalIgnoreCase);
+        if (targets.Count == 0) { _genreStatus.Text = ""; return; }
+        var source = new CancellationTokenSource();
+        _genreCancellation = source;
+        _genreStatus.Text = L("Loading song genres: {0} of {1}.", 0, targets.Count);
+        _ = LoadGenres(workspace, _selectionVersion, source, targets);
+    }
+
+    async Task LoadGenres(Workspace workspace, int version, CancellationTokenSource source,
+        Dictionary<string, (SongGenrePicker Picker, int Revision)[]> targets)
+    {
+        var cancellation = source.Token;
+        var done = 0;
+        var failed = 0;
+        bool Current() => _isLoaded && version == _selectionVersion && workspace == _model.Workspace
+            && ReferenceEquals(_genreCancellation, source) && !cancellation.IsCancellationRequested;
+        try
+        {
+            await SongGenre.ReadBatch(workspace, targets.Keys.ToArray(), result =>
+            {
+                if (!Current()) return;
+                done++;
+                if (result.Error is not null) failed++;
+                foreach (var (picker, revision) in targets[result.Path])
+                {
+                    if (result.Snapshot is { } snapshot) picker.OfferSnapshot(snapshot, revision);
+                    else if (picker.Revision == revision && picker.Control.IsEnabled && !picker.Control.IsDropDownOpen
+                             && !picker.Dirty)
+                    {
+                        picker.Placeholder(L("Genre unavailable"));
+                        picker.Control.Tooltip(L("Could not read the song's genre: {0}", result.Error ?? ""));
+                    }
+                }
+                _genreStatus.Text = L("Loading song genres: {0} of {1}.", done, targets.Count);
+            }, cancellation);
+            if (Current())
+                _genreStatus.Text = failed == 0 ? "" : L("Could not read genres for {0} songs. Open a picker to retry.", failed);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                  or InvalidOperationException or JsonException)
+        {
+            if (Current()) _genreStatus.Text = L("Could not load song genres: {0}", e.Message);
+        }
+        finally
+        {
+            if (ReferenceEquals(_genreCancellation, source))
+            {
+                _genreCancellation = null;
+                source.Dispose();
             }
         }
     }
