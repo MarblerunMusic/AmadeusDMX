@@ -162,11 +162,14 @@ capabilities.
 - [x] Show preparation and song-editor activity in the Windows sidebar, including audio-reading percentage and
   approximate Demucs separation percentage. Unmeasured analysis and cache-writing stages show their names instead
   of an invented percentage; completion and failures remain visible when leaving the Songs page.
-- [ ] Show per-song and overall progress, failures, cancellation/retry, missing models, and storage requirements.
+- [x] Show per-song and overall progress, failures, cancellation/retry, missing models, and storage requirements.
   Keep the interface responsive; coordinate resource use with any live show and avoid duplicate jobs.
   Windows shows each active song's measured stage, completed-step progress, all errors and stopped steps, and can
-  retry failed or stopped steps without repeating successful ones. Instrument storage is an estimate, not a
-  per-selection disk-space calculation; full storage requirements and remaining queue refinements are still open.
+  retry failed or stopped steps without repeating successful ones. Before queuing or retrying songs, it estimates
+  additional instrument-cache space for the actual selection and shows free space on the cache drive. Unknown song
+  durations, inaccessible files, uncheckable free space and insufficient known space are reported explicitly.
+  Decoded audio, analysis, working files and model downloads need additional, unestimated space; the estimate is not
+  a guarantee. A show starting during the storage check cancels it rather than starting preparation beside the show.
 - [x] Test real cached and uncached files, partial failures, cancellation, repeat runs and offline/no-model cases.
 
 ### 3. VirtualDJ library integration
@@ -251,8 +254,10 @@ capabilities.
   Refresh estimates after preparation, keep visible identical copies in sync, and pause background loading while
   a show or preparation is running.
 - [ ] Bring the genre controls to Mac and review any additional genre choices with the user.
-- [ ] Verify the chosen genre is respected by live set-genre behavior and single-track/timecode generation, including
+- [x] Verify the chosen genre is respected by live set-genre behavior and single-track/timecode generation, including
   its effect on song-vs-club form and cached shows, without overwriting manual section edits.
+  A deliberately selected named show still takes precedence for lighting style, without changing the saved genre or
+  manual sections. Changes to a running show apply on the next load as agreed above.
 - [ ] Add agreed genres in small groups with real lighting behavior, detection/mapping where appropriate,
   localization and tests; distinguish musical genre from a selectable lighting style or named show.
 

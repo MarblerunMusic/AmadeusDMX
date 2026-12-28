@@ -13,6 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** before preparing or retrying songs, see an estimate of instrument-cache space and available space, with warnings when information is missing.
 - Generated timecode shows for different songs with the same filename no longer overwrite one another. Existing shows are kept, and a new show is generated on first use.
 - **Windows:** **Songs** now flags incomplete preparation caches and older analysis versions so you know when to prepare them again.
 - **Windows:** see preparation progress beside each song, review all preparation errors and retry only failed or stopped steps.
@@ -73,6 +74,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** antes de preparar canciones o reintentar su preparación, consulta una estimación del espacio para la caché de instrumentos y del espacio disponible, con avisos cuando falte información.
 - Los shows de timecode generados para canciones distintas con el mismo nombre de archivo ya no se sobrescriben. Los shows existentes se conservan y se genera uno nuevo al usarlos por primera vez.
 - **Windows:** **Canciones** ahora señala las cachés de preparación incompletas y las versiones anteriores del análisis para que sepas cuándo preparar de nuevo.
 - **Windows:** ve el progreso de preparación junto a cada canción, revisa todos los errores y reintenta solo los pasos fallidos o detenidos.

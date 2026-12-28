@@ -16,7 +16,13 @@ public static class SongPreparationStatuses
     public static async Task<IReadOnlyList<SongPreparationStatus>> Read(
         Workspace workspace, IReadOnlyDictionary<string, string> environment, IReadOnlyList<string> paths,
         CancellationToken cancellation)
+        => Parse(await ReadWorker(workspace, environment, paths, cancellation, "amadeus.audio.preparation_status"), paths);
+
+    internal static async Task<string> ReadWorker(
+        Workspace workspace, IReadOnlyDictionary<string, string> environment, IReadOnlyList<string> paths,
+        CancellationToken cancellation, string module)
     {
+        cancellation.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(workspace.Python)
         {
             WorkingDirectory = workspace.Root, UseShellExecute = false, CreateNoWindow = true,
@@ -25,7 +31,7 @@ public static class SongPreparationStatuses
         };
         start.ArgumentList.Add("-B");
         start.ArgumentList.Add("-m");
-        start.ArgumentList.Add("amadeus.audio.preparation_status");
+        start.ArgumentList.Add(module);
         foreach (var (key, value) in environment) start.Environment[key] = value;
         start.Environment["PYTHONIOENCODING"] = "utf-8";
         using var process = Process.Start(start) ?? throw new InvalidOperationException("The status reader did not start.");
@@ -42,8 +48,8 @@ public static class SongPreparationStatuses
         await process.WaitForExitAsync(cancellation);
         var stdout = await output;
         var stderr = await error;
-        if (process.ExitCode != 0) throw new InvalidOperationException($"Status reader failed: {stderr.Trim()}");
-        return Parse(stdout, paths);
+        if (process.ExitCode != 0) throw new InvalidOperationException($"Preparation reader failed: {stderr.Trim()}");
+        return stdout;
     }
 
     internal static IReadOnlyList<SongPreparationStatus> Parse(string json, IReadOnlyList<string> paths)
@@ -55,5 +61,41 @@ public static class SongPreparationStatuses
                 || r.Stems is not ("cached" or "missing" or "error" or "incomplete")))
             throw new JsonException("The status reader returned invalid results.");
         return results;
+    }
+}
+
+public sealed record SongStorageFile(
+    [property: JsonPropertyName("path"), JsonRequired] string Path,
+    [property: JsonPropertyName("stem_bytes"), JsonRequired] long? StemBytes,
+    [property: JsonPropertyName("error"), JsonRequired] string? Error);
+
+public sealed record SongStorageEstimate(
+    [property: JsonPropertyName("files"), JsonRequired] IReadOnlyList<SongStorageFile> Files,
+    [property: JsonPropertyName("free_bytes"), JsonRequired] long? FreeBytes,
+    [property: JsonPropertyName("free_error"), JsonRequired] string? FreeError)
+{
+    public (decimal Bytes, int Unknown) InstrumentTotals(IReadOnlySet<string>? included = null)
+    {
+        var files = Files.Where(file => included is null || included.Contains(file.Path)).ToList();
+        return (files.Sum(file => (decimal)(file.StemBytes ?? 0)), files.Count(file => file.StemBytes is null));
+    }
+
+    public static async Task<SongStorageEstimate> Read(Workspace workspace, IReadOnlyList<string> paths,
+        CancellationToken cancellation)
+    {
+        var json = await SongPreparationStatuses.ReadWorker(workspace, workspace.Environment, paths, cancellation,
+            "amadeus.audio.preparation_storage");
+        return Parse(json, paths);
+    }
+
+    internal static SongStorageEstimate Parse(string json, IReadOnlyList<string> paths)
+    {
+        var result = JsonSerializer.Deserialize<SongStorageEstimate>(json)
+            ?? throw new JsonException("The storage reader returned no results.");
+        if (result.Files is null || result.Files.Count != paths.Count
+            || result.Files.Where((file, i) => file is null || file.Path != paths[i] || file.StemBytes < 0).Any()
+            || result.FreeBytes < 0 || (result.FreeBytes is null && string.IsNullOrWhiteSpace(result.FreeError)))
+            throw new JsonException("The storage reader returned invalid results.");
+        return result;
     }
 }

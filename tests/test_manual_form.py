@@ -236,7 +236,8 @@ def test_the_engine_switches_at_the_manually_chosen_boundary(cached_track):
 
 def test_offline_preparation_and_saved_edits_reach_real_shows(tmp_path, monkeypatch):
     from amadeus.audio import hits, instruments, notes
-    from amadeus.timecode import tape
+    from amadeus.show.tracks import TrackShows
+    from amadeus.timecode import build, tape
 
     song = tmp_path / "song.wav"
     sr = 22050
@@ -288,6 +289,27 @@ def test_offline_preparation_and_saved_edits_reach_real_shows(tmp_path, monkeypa
     assert updated.decision_at(start)[1].section == "prechorus"
     assert updated.tc_tape["key"] != previous_key
 
+    genre.set_track_override(song, "rock")
+    shows = TrackShows(rig, "rules", cache, real_output=False)
+    monkeypatch.setattr(shows.repertoire, "apply", lambda file, style, plan, director: plan)
+    shows.set_genre.genre_for("previous.wav", "techno", "you")
+    live, live_plan = pipeline.get_plan(song, "rules", False, rig=rig, style_genre=shows._style_genre(str(song)))
+    assert (live.genre, live.genre_source, live.form, live.style) == ("rock", "you", "song", "rock")
+    shows._install(str(song), live, live_plan, "rules")
+    assert shows.shows[str(song)][2].decision_at(start)[1].section == "prechorus"
+    shows.named = "prydz-tomorrow"
+    named, named_plan = pipeline.get_plan(song, "rules", False, rig=rig, style_genre=shows._style_genre(str(song)))
+    assert (named.genre, named.form, named.style) == ("rock", "song", "prydz-tomorrow")
+    assert Engine(named, named_plan, rig, real_output=False).decision_at(start)[1].section == "prechorus"
+
+    monkeypatch.setattr(pipeline, "separate_now", lambda wav: None)
+    show_path = build.run(song, "tests/sets/small.json", quiet=True)
+    single, _ = pipeline.get_plan(song, "timecode", False, rig=rig)
+    assert (single.genre, single.form) == ("rock", "song")
+    assert any(s["name"] == "prechorus" and s["start"] == start for s in tape.load(show_path)["sections"])
+    assert tape.load(show_path)["key"] != updated.tc_tape["key"]
+
+    genre.set_track_override(song, "house")
     edits.use_shared(track)
     restored, _ = pipeline.get_plan(song, "rules", False, rig=rig)
     assert restored.genre == "house"

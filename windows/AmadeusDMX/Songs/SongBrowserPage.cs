@@ -53,7 +53,8 @@ public sealed class SongBrowserPage
     int _page, _pageSize = SongsPerPage;
     int _rootsVersion, _selectionVersion, _songCount, _unavailableCount, _genreVersion;
     bool _started, _isLoaded, _queueWasRunning, _genresPaused;
-    CancellationTokenSource? _statusCancellation, _genreCancellation;
+    CancellationTokenSource? _statusCancellation, _genreCancellation, _storageCancellation;
+    string? _preparationNotice;
 
     public SongBrowserPage(AppModel model)
     {
@@ -169,7 +170,7 @@ public sealed class SongBrowserPage
         _prepareButton = UI.MenuButton(UI.Text(L("Song preparation")), () => PreparationMenu(includeDownload: true));
         _prepareButton.Tooltip(L("Analyse audio and separate instruments offline, without generating a light show."));
         _cancelButton = UI.Button(L("Stop preparation"), StopAnalysis);
-        _retryButton = UI.Button(L("Retry unfinished"), RetryUnfinished);
+        _retryButton = UI.Button(L("Retry unfinished"), () => _ = RetryUnfinished());
         var actions = UI.HStack(8, _prepareButton, _cancelButton, _retryButton);
         _previousPage = UI.Button(L("Previous"), () => ChangePage(-1));
         _nextPage = UI.Button(L("Next"), () => ChangePage(1));
@@ -218,6 +219,7 @@ public sealed class SongBrowserPage
             _model.PropertyChanged -= ModelChanged;
             _model.Feed.PropertyChanged -= FeedChanged;
             _statusCancellation?.Cancel();
+            _storageCancellation?.Cancel();
             StopGenreReads();
         };
         var host = new ContentControl
@@ -234,6 +236,7 @@ public sealed class SongBrowserPage
     {
         if (e.PropertyName == nameof(AppModel.Workspace))
         {
+            _storageCancellation?.Cancel();
             _genreVersion++;
             StopGenreReads();
             _genreStatus.Text = "";
@@ -246,6 +249,7 @@ public sealed class SongBrowserPage
         }
         else if (e.PropertyName is nameof(AppModel.EngineRunning) or nameof(AppModel.ShowState))
         {
+            if (!CanPrepareBase) _storageCancellation?.Cancel();
             UpdateQueue();
             UpdateGenreAvailability();
         }
@@ -253,7 +257,12 @@ public sealed class SongBrowserPage
 
     void FeedChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(LiveFeed.State)) { UpdateQueue(); UpdateGenreAvailability(); }
+        if (e.PropertyName == nameof(LiveFeed.State))
+        {
+            if (!CanPrepareBase) _storageCancellation?.Cancel();
+            UpdateQueue();
+            UpdateGenreAvailability();
+        }
     }
 
     void LoadFavorites()
@@ -356,15 +365,16 @@ public sealed class SongBrowserPage
 
     static readonly SongPreparationKind[] Both = [SongPreparationKind.Audio, SongPreparationKind.Instruments];
 
-    bool CanPrepare => _model.Workspace is not null && !_model.EngineRunning
+    bool CanPrepareBase => _model.Workspace is not null && !_model.EngineRunning
         && _model.Feed.State != FeedState.Connected && !_model.SongAnalysis.IsRunning;
+    bool CanPrepare => CanPrepareBase && _storageCancellation is null;
     bool CanPrepareSelected => CanPrepare && _songs.SelectedItems.OfType<ListViewItem>().Any(item => item.Tag is string);
 
     MenuFlyout PreparationMenu(bool includeDownload)
     {
-        var all = UI.Item(L("Analyse audio and separate instruments"), () => StartSelected(Both));
-        var audio = UI.Item(L("Analyse selected audio"), () => StartSelected([SongPreparationKind.Audio]));
-        var instruments = UI.Item(L("Separate selected instruments"), () => StartSelected([SongPreparationKind.Instruments]));
+        var all = UI.Item(L("Analyse audio and separate instruments"), () => _ = StartSelected(Both));
+        var audio = UI.Item(L("Analyse selected audio"), () => _ = StartSelected([SongPreparationKind.Audio]));
+        var instruments = UI.Item(L("Separate selected instruments"), () => _ = StartSelected([SongPreparationKind.Instruments]));
         var errors = UI.Item(L("View preparation errors…"), () => _ = ShowPreparationErrors());
         all.IsEnabled = audio.IsEnabled = instruments.IsEnabled = CanPrepareSelected;
         errors.IsEnabled = _model.SongAnalysis.Workspace == _model.Workspace
@@ -374,16 +384,16 @@ public sealed class SongBrowserPage
             includeDownload ? errors : null);
     }
 
-    void StartSelected(SongPreparationKind[] kinds)
+    async Task StartSelected(SongPreparationKind[] kinds)
     {
         if (!CanPrepareSelected || _model.Workspace is not { } workspace) return;
         var rows = _songs.SelectedItems.OfType<ListViewItem>().ToList();
         var selected = rows.Select(row => row.Tag).OfType<string>().ToList();
         if (selected.Count > 0)
         {
-            _model.SongAnalysis.Start(workspace, selected, kinds);
             if (rows.Count > selected.Count)
                 _status.Text = L("{0} selected tracks unavailable or unsupported; they were not queued.", rows.Count - selected.Count);
+            await StartPreparation(workspace, selected, kinds);
         }
     }
 
@@ -399,7 +409,7 @@ public sealed class SongBrowserPage
                 return;
             }
             if (files.Count == 0) _treeStatus.Text = L("No supported audio files in this folder.");
-            else { _treeStatus.Text = ""; _model.SongAnalysis.Start(workspace, files, Both); }
+            else { _treeStatus.Text = ""; await StartPreparation(workspace, files, Both); }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -430,7 +440,7 @@ public sealed class SongBrowserPage
             else
             {
                 _treeStatus.Text = skipped == 0 ? "" : L("{0} unavailable or unsupported tracks were not queued.", skipped);
-                _model.SongAnalysis.Start(workspace, files, Both);
+                await StartPreparation(workspace, files, Both);
             }
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.SecurityException
@@ -439,6 +449,80 @@ public sealed class SongBrowserPage
             _treeStatus.Text = L("Could not read this VirtualDJ list: {0}", e.Message);
         }
     }
+
+    async Task StartPreparation(Workspace workspace, IReadOnlyList<string> paths, SongPreparationKind[] kinds,
+        HashSet<string>? retryInstruments = null)
+    {
+        if (!CanPrepare || _prepareButton?.XamlRoot is not { } root) return;
+        var files = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (files.Count == 0) return;
+        using var source = new CancellationTokenSource();
+        _storageCancellation = source;
+        _preparationNotice = null;
+        UpdateQueue();
+        UpdateGenreAvailability();
+        try
+        {
+            var estimate = await SongStorageEstimate.Read(workspace, files, source.Token);
+            if (source.IsCancellationRequested || !_isLoaded || !CanPrepareBase || workspace != _model.Workspace) return;
+            var text = L("Preparing {0} unique songs.", files.Count);
+            if (kinds.Contains(SongPreparationKind.Instruments))
+            {
+                var (known, unknown) = estimate.InstrumentTotals(retryInstruments);
+                text += "\n\n" + L("Estimated additional instrument cache: {0}.", StorageSize(known));
+                if (unknown > 0)
+                    text += "\n" + L("Instrument storage could not be estimated for {0} songs; their durations are unavailable.", unknown);
+                if (estimate.FreeBytes is long free && known > free)
+                    text += "\n" + L("The estimated instrument cache alone exceeds the available space.");
+            }
+            text += estimate.FreeBytes is long bytes
+                ? "\n\n" + L("Available on the cache drive: {0}.", StorageSize(bytes))
+                : "\n\n" + L("Available cache space could not be checked: {0}", estimate.FreeError ?? "");
+            text += "\n\n" + L("Audio analysis, decoded copies, temporary files and model downloads need additional space. These figures are estimates, not a guarantee.");
+            var errors = estimate.Files.Where(file => !string.IsNullOrWhiteSpace(file.Error)).ToList();
+            if (errors.Count > 0)
+            {
+                text += "\n\n" + L("Could not fully check {0} songs:", errors.Count);
+                foreach (var file in errors.Take(3)) text += "\n" + file.Path + ": " + file.Error;
+                if (errors.Count > 3) text += "\n" + L("And {0} more.", errors.Count - 3);
+            }
+            var answer = await Dialogs.Show(new ContentDialog
+            {
+                XamlRoot = root, Title = L("Preparation storage"),
+                Content = new ScrollViewer { MaxHeight = 400, Content = UI.Text(text, Font.Callout).Wrap().Selectable() },
+                PrimaryButtonText = L("Start preparation"), CloseButtonText = L("Cancel"),
+                DefaultButton = ContentDialogButton.Close,
+            });
+            if (answer != ContentDialogResult.Primary || source.IsCancellationRequested || !_isLoaded) return;
+            if (!CanPrepareBase || workspace != _model.Workspace
+                || (retryInstruments is not null && !_model.SongAnalysis.CanRetry))
+            {
+                _preparationNotice = L("Song preparation could not start because the show or workspace changed.");
+                return;
+            }
+            if (retryInstruments is null) _model.SongAnalysis.Start(workspace, files, kinds);
+            else _model.SongAnalysis.RetryUnfinished();
+        }
+        catch (OperationCanceledException) when (source.IsCancellationRequested)
+        {
+            _preparationNotice = L("Storage check cancelled; no songs were queued.");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                  or InvalidOperationException or JsonException)
+        {
+            _preparationNotice = L("Could not check preparation storage: {0}", e.Message);
+        }
+        finally
+        {
+            _storageCancellation = null;
+            UpdateQueue();
+            UpdateGenreAvailability();
+        }
+    }
+
+    static string StorageSize(decimal bytes) => bytes >= 1_000_000_000
+        ? L("{0} GB", (bytes / 1_000_000_000).ToString("0.00"))
+        : L("{0} MB", (bytes / 1_000_000).ToString("0.00"));
 
     async Task DownloadModel()
     {
@@ -454,12 +538,26 @@ public sealed class SongBrowserPage
         _model.SongAnalysis.DownloadModel(workspace);
     }
 
-    void StopAnalysis() => _model.SongAnalysis.StopAndWait();
+    void StopAnalysis()
+    {
+        if (_storageCancellation is { } storage) storage.Cancel();
+        else _model.SongAnalysis.StopAndWait();
+    }
 
-    void RetryUnfinished()
+    async Task RetryUnfinished()
     {
         var queue = _model.SongAnalysis;
-        if (CanPrepare && queue.Workspace == _model.Workspace && queue.CanRetry) queue.RetryUnfinished();
+        if (!CanPrepare || queue.Workspace is not { } workspace || workspace != _model.Workspace || !queue.CanRetry) return;
+        var unfinished = queue.Items.Where(item => item.State is SongAnalysisState.Failed or SongAnalysisState.Cancelled).ToList();
+        if (unfinished.All(item => item.Kind == SongPreparationKind.ModelDownload))
+        {
+            queue.RetryUnfinished();
+            return;
+        }
+        var instruments = unfinished.Where(item => item.Kind == SongPreparationKind.Instruments)
+            .Select(item => item.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        await StartPreparation(workspace, unfinished.Select(item => item.Path).ToList(),
+            unfinished.Select(item => item.Kind).Distinct().ToArray(), instruments);
     }
 
     async Task ShowPreparationErrors()
@@ -496,6 +594,7 @@ public sealed class SongBrowserPage
     void QueueChanged()
     {
         var queue = _model.SongAnalysis;
+        if (queue.IsRunning) _preparationNotice = null;
         var finished = _queueWasRunning && !queue.IsRunning && _isLoaded;
         var entries = queue.Workspace == _model.Workspace
             ? queue.Items.GroupBy(item => item.Path, StringComparer.OrdinalIgnoreCase)
@@ -514,7 +613,7 @@ public sealed class SongBrowserPage
         if (_prepareButton is null || _cancelButton is null || _retryButton is null) return;
         var queue = _model.SongAnalysis;
         _prepareButton.IsEnabled = CanPrepare;
-        _cancelButton.IsEnabled = queue.IsRunning;
+        _cancelButton.IsEnabled = queue.IsRunning || _storageCancellation is not null;
         _retryButton.IsEnabled = CanPrepare && queue.Workspace == _model.Workspace && queue.CanRetry;
         var current = queue.Items.FirstOrDefault(item => item.State == SongAnalysisState.Running);
         var done = queue.Items.Count(item => item.State == SongAnalysisState.Complete);
@@ -523,7 +622,9 @@ public sealed class SongBrowserPage
         _queueProgress.Maximum = Math.Max(1, queue.Items.Count);
         _queueProgress.Value = done + failures.Count;
         var downloadingModel = queue.Items.Count == 1 && queue.Items[0].Kind == SongPreparationKind.ModelDownload;
-        if (queue.StopError is { Length: > 0 } error)
+        if (_storageCancellation is not null)
+            _queueStatus.Text = L("Checking preparation storage…");
+        else if (queue.StopError is { Length: > 0 } error)
             _queueStatus.Text = L("Could not stop song preparation: {0}. Try again; a new show cannot start until it stops.", error);
         else if (queue.IsRunning && queue.StopRequested)
             _queueStatus.Text = L("Stopping song preparation…");
@@ -537,6 +638,8 @@ public sealed class SongBrowserPage
             _queueStatus.Text = L("Starting song preparation…");
         else if (_model.EngineRunning || _model.Feed.State == FeedState.Connected)
             _queueStatus.Text = L("Stop the show before preparing songs.");
+        else if (_preparationNotice is { Length: > 0 } notice)
+            _queueStatus.Text = notice;
         else if (downloadingModel && queue.WasStopped)
             _queueStatus.Text = L("Instrument model download stopped.");
         else if (downloadingModel && failures.Count > 0)
@@ -954,7 +1057,7 @@ public sealed class SongBrowserPage
     }
 
     bool GenreReadsPaused => _model.EngineRunning || _model.Feed.State == FeedState.Connected
-        || _model.SongAnalysis.IsRunning;
+        || _model.SongAnalysis.IsRunning || _storageCancellation is not null;
 
     void UpdateGenreAvailability(bool refreshOnResume = true)
     {
