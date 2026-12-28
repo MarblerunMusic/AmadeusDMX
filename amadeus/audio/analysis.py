@@ -63,6 +63,12 @@ FFMPEG_PLACES = ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg")  # Homebre
 AFCONVERT = "/usr/bin/afconvert"  # macOS's own: MP4/AAC, ALAC, CAF, … (not WebM/Opus)
 
 
+def decoded_cache_path(path: Path, cache_dir: Path) -> Path:
+    st = path.stat()
+    key = hashlib.sha1(f"{path.resolve()}|{st.st_size}|{st.st_mtime}".encode()).hexdigest()[:8]
+    return system.fit(cache_dir, path.stem, f".{key}.decoded.wav", path_room=10)
+
+
 def ffmpeg() -> str | None:
     """ffmpeg: AMADEUS_FFMPEG, else the one the app ships next to the engine (bin/ffmpeg.exe on Windows), else on
     the PATH, else where Homebrew puts it (an engine the Mac app starts doesn't have Homebrew on its PATH)."""
@@ -88,9 +94,7 @@ def readable_audio(path: str | Path, cache_dir: str | Path = paths.CACHE) -> Pat
         return path
     except Exception:
         pass
-    st = path.stat()
-    key = hashlib.sha1(f"{path.resolve()}|{st.st_size}|{st.st_mtime}".encode()).hexdigest()[:8]
-    out = system.fit(cache_dir, path.stem, f".{key}.decoded.wav", path_room=10)  # (winmf's .noedit copy)
+    out = decoded_cache_path(path, cache_dir)  # (winmf's .noedit copy)
     if out.exists() and out.stat().st_size > 44:  # more than a WAV header: a decode that went wrong isn't kept
         return out
     out.unlink(missing_ok=True)

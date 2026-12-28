@@ -92,6 +92,9 @@ capabilities.
   disconnected or missing folders remain listed and show an error when selected.
 - [ ] Display separate, accurate analysis and stem statuses, including missing, queued, in progress, complete,
   failed and stale where applicable; distinguish preparation from light-show generation.
+  Windows now shows a read-only snapshot of current-version audio-analysis and instrument cache files, without
+  starting preparation. It checks cache structure, not every byte; refresh to update it. Queue, progress, stale
+  reasons and full verification still need to be added.
 - [ ] Support multi-selection including Shift-click, and a context action on selected songs or a folder. Specify
   whether folder actions include subfolders before implementation.
 - [ ] Run a bounded background preparation queue that analyses and separates without invoking a director, writing a

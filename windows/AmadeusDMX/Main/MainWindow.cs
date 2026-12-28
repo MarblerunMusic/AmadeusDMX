@@ -284,7 +284,7 @@ public sealed partial class MainWindow : Window
             page = section switch
             {
                 Section.Show => new ShowView(_model, _stage).Build(),
-                Section.Songs => new SongBrowserPage().Build(),
+                Section.Songs => new SongBrowserPage(_model).Build(),
                 Section.Dmx => new DMXPage(_model).Build(),
                 Section.Bench => new BenchPage(_model).Build(),
                 Section.Rig => new RigView(_model).Build(),

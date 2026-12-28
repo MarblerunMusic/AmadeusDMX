@@ -13,6 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** the **Songs** page shows icons for whether audio analysis and separated instruments are in the cache for each song. Use *Refresh* to check again.
 - **Windows:** save favourite folders on the **Songs** page for quick access. Right-click a folder or use the star to add or remove it.
 - **Windows:** the new **Songs** page lets you browse folders on this computer and see their audio files.
 - **Windows:** the decks' track cards no longer rebuild whenever analysis progress changes, reducing flicker.
@@ -49,6 +50,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** la página **Canciones** muestra iconos que indican si el análisis de audio y los instrumentos separados de cada canción están en caché. Usa *Actualizar* para volver a verificar.
 - **Windows:** guarda carpetas favoritas en la página **Canciones** para acceder a ellas rápidamente. Haz clic derecho en una carpeta o usa la estrella para agregarla o quitarla.
 - **Windows:** la nueva página **Canciones** te permite explorar las carpetas de esta computadora y ver sus archivos de audio.
 - **Windows:** las tarjetas de los tracks en los decks ya no se vuelven a dibujar completas cada vez que cambia el progreso del análisis, lo que reduce el parpadeo.
