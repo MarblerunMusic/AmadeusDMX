@@ -337,20 +337,25 @@ def _bar_chroma(chroma: np.ndarray, fps: float, db_times: np.ndarray) -> np.ndar
     return np.array(rows, dtype=np.float32).reshape(-1, 12)
 
 
-def _finish(a: Analysis, path: Path, original: Path, cache_dir: Path, verbose: bool, tempo: str | None) -> Analysis:
+def _finish(
+    a: Analysis, path: Path, original: Path, cache_dir: Path, verbose: bool, tempo: str | None,
+    *, offline_preview: bool = False,
+) -> Analysis:
     """What isn't cached with the analysis itself: the separated notes, the song's form and the genre (your
     choice can change both), and, for a track with a program of its own (cinematic), its hits."""
     from amadeus.audio import edits, form, genre, hits
 
     saved = edits.load_file(original) if edits.DIR.exists() else None
     if saved is not None and saved.edits.sections and (a.centroid is None or a.tempo_ramps is None):
+        if offline_preview:
+            raise ValueError("This edited song needs its older analysis refreshed before its form can be previewed.")
         if verbose:
             print(f"  Updating older analysis for edited song: {original.name}")
         return analyze(original, cache_dir, verbose, tempo, _refresh=True)
     a = _with_notes(a, path)
     _with_vocal_pickups(a, path)
     song = form.facts(a, path)  # (what the audio says: verses and choruses, or drops)
-    call = genre.detect(a, song=song)
+    call = genre.detect(a, ask_model=False, song=song) if offline_preview else genre.detect(a, song=song)
     a.genre, a.genre_source, a.genre_facts = call.genre, call.source, call.facts
     form.apply(a, call, song)
     if saved is not None:
@@ -362,7 +367,7 @@ def _finish(a: Analysis, path: Path, original: Path, cache_dir: Path, verbose: b
             if vocal is None:
                 raise ValueError(f"Vocal analysis disappeared while preparing {original.name}")
         edits.apply(a, saved.edits, vocal=vocal)
-    if call.program == "cinematic":
+    if call.program == "cinematic" and not offline_preview:
         a.hits = hits.aligned(hits.load_or_detect(path), a.onsets)
     return a
 
