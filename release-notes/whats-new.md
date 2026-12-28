@@ -13,6 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** the new **Songs** page lets you browse folders on this computer and see their audio files.
 - **Windows:** the decks' track cards no longer rebuild whenever analysis progress changes, reducing flicker.
 - Amadeus DMX has a new license, the **PolyForm Shield License 1.0.0**: it stays free for everyone, gigs and paid events included, and you may still change and share it, but nobody may sell it or offer a product that competes with it. Versions up to 1.12.1 stay under the MIT license.
 - The apps no longer include Ableton Link. **djay Pro 6** sends its decks itself (*OSC output*) and is exact without it; with djay Pro 5 on SYNC the lights now follow djay's clock, a little looser.
@@ -47,6 +48,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** la nueva página **Canciones** te permite explorar las carpetas de esta computadora y ver sus archivos de audio.
 - **Windows:** las tarjetas de los tracks en los decks ya no se vuelven a dibujar completas cada vez que cambia el progreso del análisis, lo que reduce el parpadeo.
 - Amadeus DMX tiene una nueva licencia, la **PolyForm Shield License 1.0.0**: sigue siendo gratis para todos, también en eventos pagados, y todavía puedes cambiarlo y compartirlo, pero nadie puede venderlo ni ofrecer un producto que compita con él. Las versiones hasta la 1.12.1 siguen bajo la licencia MIT.
 - Las apps ya no incluyen Ableton Link. **djay Pro 6** envía sus decks por sí mismo (*OSC output*) y es exacto sin él; con djay Pro 5 en SYNC las luces ahora siguen el reloj de djay, un poco menos ajustadas.

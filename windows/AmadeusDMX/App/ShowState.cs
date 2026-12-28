@@ -1,23 +1,24 @@
 // The app's pages, the show's state, and what a show does with the computer (the mode).
 namespace AmadeusDMX;
 
-public enum Section { Show, Set, Rig, Engine, Dmx, Bench, Settings }
+public enum Section { Show, Set, Rig, Engine, Dmx, Bench, Settings, Songs }
 
 public static class SectionExtensions
 {
-    public static readonly Section[] All = Enum.GetValues<Section>();  // the sidebar's order
+    public static readonly Section[] All = [Section.Show, Section.Songs, Section.Set, Section.Rig, Section.Engine, Section.Dmx, Section.Bench, Section.Settings];
 
     public static string RawValue(this Section s) => s.ToString().ToLowerInvariant();
 
     public static Section? Parse(string? raw) => raw switch
     {
         "show" => Section.Show, "dmx" => Section.Dmx, "set" or "sets" => Section.Set, "rig" => Section.Rig, "engine" => Section.Engine,
-        "bench" => Section.Bench, "settings" => Section.Settings, _ => null,
+        "bench" => Section.Bench, "settings" => Section.Settings, "songs" => Section.Songs, _ => null,
     };
 
     public static string Title(this Section s) => s switch
     {
         Section.Show => L("Show"),
+        Section.Songs => L("Songs"),
         Section.Dmx => L("DMX Output"),
         Section.Bench => L("Test Bench"),
         Section.Rig => L("Rigs"),
@@ -29,6 +30,7 @@ public static class SectionExtensions
     public static string Symbol(this Section s) => s switch
     {
         Section.Show => "sparkles.tv",
+        Section.Songs => "music.note.list",
         Section.Dmx => "cable.connector",
         Section.Bench => "slider.horizontal.3",
         Section.Rig => "square.split.bottomrightquarter",
@@ -41,6 +43,7 @@ public static class SectionExtensions
     public static string Help(this Section s) => s switch
     {
         Section.Show => L("The show: the stage, the music and the director"),
+        Section.Songs => L("Browse songs on this computer"),
         Section.Dmx => L("Your DMX devices (Art-Net and sACN nodes, USB interfaces), and where each universe of the set goes (Ctrl+Shift+D)"),
         Section.Bench => L("Try lights by hand: several next to each other, together or channel by channel"),
         Section.Rig => L("Your rigs (the venues: trusses, stage, zones), and the sets placed on them"),

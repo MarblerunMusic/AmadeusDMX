@@ -265,7 +265,7 @@ public sealed partial class MainWindow : Window
                 return L("set “{0}”", m.DmxSetName);
             case Section.Bench:
                 return L("set “{0}”", m.BenchSetName);
-            case Section.Engine or Section.Settings:
+            case Section.Engine or Section.Settings or Section.Songs:
                 return "";
         }
         if (m.ShowState.IsActive)
@@ -284,6 +284,7 @@ public sealed partial class MainWindow : Window
             page = section switch
             {
                 Section.Show => new ShowView(_model, _stage).Build(),
+                Section.Songs => new SongBrowserPage().Build(),
                 Section.Dmx => new DMXPage(_model).Build(),
                 Section.Bench => new BenchPage(_model).Build(),
                 Section.Rig => new RigView(_model).Build(),
