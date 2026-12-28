@@ -88,6 +88,8 @@ capabilities.
 - [x] Add an initial Windows **Songs** page for browsing local drives and folders and listing supported audio in the
   selected folder. This first slice is read-only; DJ libraries, preparation, statuses and the editor remain below.
 - [ ] Extend the library page to show inaccessible files and missing DJ-library tracks clearly.
+  Windows shows missing and unsupported tracks for the initial VirtualDJ sources; other DJ libraries and
+  disconnected-drive discovery remain.
 - [x] Add a right-click menu to favourite local folders for easier access later. Favourites persist across restarts;
   disconnected or missing folders remain listed and show an error when selected.
 - [ ] Display separate, accurate analysis and stem statuses, including missing, queued, in progress, complete,
@@ -113,9 +115,19 @@ capabilities.
 
 ### 3. VirtualDJ library integration
 
+- [x] Add an initial read-only Windows browser for VirtualDJ's main and connected-drive databases, XML virtual
+  folders and saved M3U/M3U8 playlists. Preserve list order and repetitions, show unavailable entries, and allow
+  available selections or a whole list to be prepared without modifying VirtualDJ files. Large VirtualDJ lists are
+  paged; selection applies to the current page, while the list's context action prepares the whole list.
 - [ ] Research and test VirtualDJ's actual database, folders, playlists and references on the chosen platform,
   including external drives, missing files, format/version differences and read permissions. Do not write to or
   alter the DJ application's library.
+  Windows' database and filter-folder XML structures have been checked locally without exposing track names.
+  Dynamic filter evaluation, other VirtualDJ folder variants, old playlist encodings and disconnected-drive
+  discovery remain to be researched and tested.
+  [VirtualDJ's transfer guide](https://www.virtualdj.com/wiki/How%20to%20Transfer%20To%20A%20New%20Computer.html)
+  documents the home, playlist, folder and external-drive database locations;
+  [this format overview](https://mixgoat.com/guides/virtualdj-library-files-explained) describes the XML list shape.
 - [ ] Present available VirtualDJ song lists in the same browser with clear unavailable/unsupported states. Map
   entries to the same song records as filesystem browsing, avoiding accidental duplicates.
 - [ ] Add other DJ library adapters only after their formats and access constraints are verified.

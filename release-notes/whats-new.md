@@ -13,6 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** browse **VirtualDJ** databases, virtual folders and saved playlists on the **Songs** page, and prepare available tracks without changing your VirtualDJ library. Missing and unsupported tracks remain visible.
 - **Windows:** prepare audio analysis and separated instruments offline for selected songs or all songs directly in a folder. Download the instrument model once while online; no light show is generated.
 - **Windows:** select songs on the **Songs** page and choose *Analyse selected audio* to prepare just their audio analysis offline, without separating instruments or generating a light show.
 - **Windows:** the **Songs** page shows icons for whether audio analysis and separated instruments are in the cache for each song. Use *Refresh* to check again.
@@ -52,6 +53,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** explora bases de datos, carpetas virtuales y listas guardadas de **VirtualDJ** en la página **Canciones**, y prepara los tracks disponibles sin cambiar tu biblioteca de VirtualDJ. Los tracks faltantes o incompatibles siguen visibles.
 - **Windows:** prepara sin conexión el análisis de audio y los instrumentos separados de las canciones seleccionadas o de todas las canciones directamente dentro de una carpeta. Descarga el modelo de instrumentos una vez mientras estás conectado; no se genera un show de luces.
 - **Windows:** selecciona canciones en la página **Canciones** y elige *Analizar el audio seleccionado* para preparar solo su análisis de audio sin conexión, sin separar instrumentos ni generar un show de luces.
 - **Windows:** la página **Canciones** muestra iconos que indican si el análisis de audio y los instrumentos separados de cada canción están en caché. Usa *Actualizar* para volver a verificar.

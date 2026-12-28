@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json;
+using AmadeusKit.DJ;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 
@@ -7,12 +8,26 @@ namespace AmadeusDMX;
 
 public sealed class SongBrowserPage
 {
+    const int SongsPerPage = 250;
     sealed class Folder(SongFolder value)
     {
         public SongFolder Value { get; } = value;
         public int Version { get; set; }
         public bool Loaded { get; set; }
         public override string ToString() => Value.Name;
+    }
+
+    sealed class DJList(VirtualDJList value, string label)
+    {
+        public VirtualDJList Value { get; } = value;
+        public int Version { get; set; }
+        public bool Loaded { get; set; }
+        public override string ToString() => label;
+    }
+
+    sealed class DJRoot
+    {
+        public override string ToString() => "VirtualDJ";
     }
 
     readonly AppModel _model;
@@ -28,10 +43,12 @@ public sealed class SongBrowserPage
     readonly TextBlock _path = UI.Text("", Font.Headline).Lines(1);
     readonly TextBlock _status = UI.Text(L("Select a folder to see its songs."), Font.Callout).Secondary().Wrap();
     readonly TextBlock _queueStatus = UI.Text("", Font.Caption).Secondary().Wrap();
-    readonly Dictionary<string, SongRow> _rows = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, List<SongRow>> _rows = new(StringComparer.OrdinalIgnoreCase);
     DropDownButton? _prepareButton;
-    Button? _cancelButton;
-    int _rootsVersion, _selectionVersion;
+    Button? _cancelButton, _previousPage, _nextPage;
+    IReadOnlyList<VirtualDJTrack> _tracks = [];
+    int _page, _pageSize = SongsPerPage;
+    int _rootsVersion, _selectionVersion, _songCount, _unavailableCount;
     bool _started, _isLoaded, _queueWasRunning;
     CancellationTokenSource? _statusCancellation;
 
@@ -46,20 +63,26 @@ public sealed class SongBrowserPage
         _tree.Expanding += (sender, e) =>
         {
             if (e.Node.Content is Folder { Loaded: false }) _ = LoadFolders(e.Node);
+            else if (e.Node.Content is DJList { Loaded: false, Value.Kind: VirtualDJListKind.Directory })
+                _ = LoadDJFolders(e.Node);
         };
         _tree.SelectionChanged += (_, _) =>
         {
             if (_changingSelection) return;
             if (_tree.SelectedNode?.Content is Folder folder) _ = LoadSongs(folder.Value.Path);
-            else
+            else if (_tree.SelectedNode is { Content: DJList list } node)
             {
-                _statusCancellation?.Cancel();
-                ++_selectionVersion;
-                _path.Text = "";
-                _rows.Clear();
-                _songs.ItemsSource = null;
-                _status.Text = L("Select a folder to see its songs.");
+                if (list.Value.Kind == VirtualDJListKind.Directory)
+                {
+                    ClearSongs(L("Expand a VirtualDJ folder to choose a song list."));
+                    node.IsExpanded = true;
+                }
+                else _ = LoadDJSongs(list.Value, list.ToString());
             }
+            else if (_tree.SelectedNode?.Content is DJRoot)
+                ClearSongs(L("Expand VirtualDJ to choose a song list."));
+            else
+                ClearSongs(L("Select a folder to see its songs."));
             if (_tree.SelectedNode is not null)
             {
                 _changingSelection = true;
@@ -83,15 +106,7 @@ public sealed class SongBrowserPage
             _tree.SelectedNode = null;
             _changingSelection = false;
             if (_favoriteTree.SelectedNode?.Content is Folder folder) _ = LoadSongs(folder.Value.Path);
-            else
-            {
-                _statusCancellation?.Cancel();
-                ++_selectionVersion;
-                _path.Text = "";
-                _rows.Clear();
-                _songs.ItemsSource = null;
-                _status.Text = L("Select a folder to see its songs.");
-            }
+            else ClearSongs(L("Select a folder to see its songs."));
             UpdateFavoriteButton();
         };
         var refresh = UI.IconButton("arrow.triangle.2.circlepath", L("Refresh folders and songs"), () => _ = Refresh());
@@ -127,12 +142,15 @@ public sealed class SongBrowserPage
         _prepareButton.Tooltip(L("Analyse audio and separate instruments offline, without generating a light show."));
         _cancelButton = UI.Button(L("Stop preparation"), StopAnalysis);
         var actions = UI.HStack(8, _prepareButton, _cancelButton);
+        _previousPage = UI.Button(L("Previous"), () => ChangePage(-1));
+        _nextPage = UI.Button(L("Next"), () => ChangePage(1));
+        var listInfo = UI.HStack(8, _status.Grow(), _previousPage, _nextPage);
         Grid.SetRow(actions, 2);
         Grid.SetRow(_queueStatus, 3);
-        Grid.SetRow(_status, 1);
+        Grid.SetRow(listInfo, 1);
         Grid.SetRow(_songs, 4);
         right.Children.Add(_path);
-        right.Children.Add(_status);
+        right.Children.Add(listInfo);
         right.Children.Add(actions);
         right.Children.Add(_queueStatus);
         right.Children.Add(_songs);
@@ -215,14 +233,7 @@ public sealed class SongBrowserPage
         _favoriteStatus.Text = _favorites.Count == 0 ? L("Right-click a folder to add it here.") : "";
         UpdateFavoriteButton();
         if (selected is not null && _favoriteTree.SelectedNode is null)
-        {
-            _statusCancellation?.Cancel();
-            ++_selectionVersion;
-            _path.Text = "";
-            _rows.Clear();
-            _songs.ItemsSource = null;
-            _status.Text = L("Select a folder to see its songs.");
-        }
+            ClearSongs(L("Select a folder to see its songs."));
     }
 
     void ChangeFavorite(string path, bool add)
@@ -243,8 +254,19 @@ public sealed class SongBrowserPage
     {
         DependencyObject? target = e.OriginalSource as DependencyObject;
         while (target is not null && target is not TreeViewItem) target = VisualTreeHelper.GetParent(target);
-        if (sender is not TreeView tree || target is not TreeViewItem item
-            || tree.NodeFromContainer(item)?.Content is not Folder folder) return;
+        if (sender is not TreeView tree || target is not TreeViewItem item) return;
+        var content = tree.NodeFromContainer(item)?.Content;
+        if (content is DJList dj && dj.Value.Kind != VirtualDJListKind.Directory)
+        {
+            var prepareList = UI.Item(L("Prepare songs in this VirtualDJ list"), () => _ = StartDJList(dj.Value));
+            prepareList.IsEnabled = CanPrepare;
+            var listMenu = UI.Menu(prepareList);
+            if (e.TryGetPosition(item, out var where)) listMenu.ShowAt(item, where);
+            else listMenu.ShowAt(item);
+            e.Handled = true;
+            return;
+        }
+        if (content is not Folder folder) return;
         var favorite = _favoritesReady && _favoriteStore.Contains(_favorites, folder.Value.Path);
         var action = UI.Item(favorite ? L("Remove from favourites") : L("Add to favourites"),
             () => ChangeFavorite(folder.Value.Path, !favorite));
@@ -277,7 +299,7 @@ public sealed class SongBrowserPage
 
     bool CanPrepare => _model.Workspace is not null && !_model.EngineRunning
         && _model.Feed.State != FeedState.Connected && !_model.SongAnalysis.IsRunning;
-    bool CanPrepareSelected => CanPrepare && _songs.SelectedItems.Count > 0;
+    bool CanPrepareSelected => CanPrepare && _songs.SelectedItems.OfType<ListViewItem>().Any(item => item.Tag is string);
 
     MenuFlyout PreparationMenu(bool includeDownload)
     {
@@ -292,8 +314,14 @@ public sealed class SongBrowserPage
     void StartSelected(SongPreparationKind[] kinds)
     {
         if (!CanPrepareSelected || _model.Workspace is not { } workspace) return;
-        var selected = _songs.SelectedItems.OfType<ListViewItem>().Select(row => row.Tag).OfType<string>().ToList();
-        if (selected.Count > 0) _model.SongAnalysis.Start(workspace, selected, kinds);
+        var rows = _songs.SelectedItems.OfType<ListViewItem>().ToList();
+        var selected = rows.Select(row => row.Tag).OfType<string>().ToList();
+        if (selected.Count > 0)
+        {
+            _model.SongAnalysis.Start(workspace, selected, kinds);
+            if (rows.Count > selected.Count)
+                _status.Text = L("{0} selected tracks unavailable or unsupported; they were not queued.", rows.Count - selected.Count);
+        }
     }
 
     async Task StartFolder(string path)
@@ -313,6 +341,39 @@ public sealed class SongBrowserPage
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
             _treeStatus.Text = L("Could not read this folder: {0}", e.Message);
+        }
+    }
+
+    async Task StartDJList(VirtualDJList list)
+    {
+        if (!CanPrepare || _model.Workspace is not { } workspace) return;
+        try
+        {
+            var contents = await Task.Run(() => VirtualDJLibrary.Read(list));
+            if (!CanPrepare || workspace != _model.Workspace)
+            {
+                _treeStatus.Text = L("Song preparation could not start because the show or workspace changed.");
+                return;
+            }
+            if (contents.IsFilter)
+            {
+                _treeStatus.Text = L("VirtualDJ filter folders are dynamic searches and aren't supported yet.");
+                return;
+            }
+            var files = contents.Tracks.Where(track => track.State == VirtualDJTrackState.Ready)
+                .Select(track => track.Path).OfType<string>().ToList();
+            var skipped = contents.Tracks.Count - files.Count;
+            if (files.Count == 0) _treeStatus.Text = L("No available songs in this VirtualDJ list.");
+            else
+            {
+                _treeStatus.Text = skipped == 0 ? "" : L("{0} unavailable or unsupported tracks were not queued.", skipped);
+                _model.SongAnalysis.Start(workspace, files, Both);
+            }
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.SecurityException
+                                  or System.Xml.XmlException or System.Text.DecoderFallbackException)
+        {
+            _treeStatus.Text = L("Could not read this VirtualDJ list: {0}", e.Message);
         }
     }
 
@@ -339,8 +400,8 @@ public sealed class SongBrowserPage
             ? queue.Items.GroupBy(item => item.Path, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.ToDictionary(item => item.Kind), StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string, Dictionary<SongPreparationKind, SongAnalysisItem>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (path, row) in _rows)
-            row.SetJobs(entries.GetValueOrDefault(path), queue.IsRunning);
+        foreach (var (path, rows) in _rows)
+            foreach (var row in rows) row.SetJobs(entries.GetValueOrDefault(path), queue.IsRunning);
         if (_queueWasRunning && !queue.IsRunning && _isLoaded) _ = RefreshStatuses();
         _queueWasRunning = queue.IsRunning;
         UpdateQueue();
@@ -425,21 +486,48 @@ public sealed class SongBrowserPage
         return node;
     }
 
-    async Task LoadRoots()
+    static TreeViewNode DJNode(VirtualDJList list, bool source = false)
+    {
+        var label = !source ? list.Name : list.DriveRoot is { } drive
+            ? L("Drive {0} database", drive) : L(list.Name);
+        var node = new TreeViewNode { Content = new DJList(list, label) };
+        if (list.Kind == VirtualDJListKind.Directory)
+            node.Children.Add(new TreeViewNode { Content = L("Loading folders…") });
+        return node;
+    }
+
+    void ClearSongs(string message)
     {
         _statusCancellation?.Cancel();
-        var version = ++_rootsVersion;
         ++_selectionVersion;
-        _treeStatus.Text = L("Loading folders…");
         _path.Text = "";
-        _status.Text = L("Select a folder to see its songs.");
+        _songCount = _unavailableCount = 0;
+        _tracks = [];
+        _page = 0;
         _rows.Clear();
         _songs.ItemsSource = null;
+        _status.Text = message;
+        UpdatePageButtons();
+    }
+
+    async Task LoadRoots()
+    {
+        var version = ++_rootsVersion;
+        ClearSongs(L("Select a folder to see its songs."));
+        _treeStatus.Text = L("Loading folders…");
         try
         {
-            var drives = await Task.Run(SongBrowser.Drives);
+            var (drives, lists) = await Task.Run(() =>
+            {
+                var drives = SongBrowser.Drives();
+                return (drives, VirtualDJLibrary.Sources(VirtualDJStreams.Home(), drives.Select(d => d.Path)));
+            });
             if (version != _rootsVersion) return;
             _tree.RootNodes.Clear();
+            var dj = new TreeViewNode { Content = new DJRoot() };
+            foreach (var list in lists) dj.Children.Add(DJNode(list, source: true));
+            if (lists.Count == 0) dj.Children.Add(new TreeViewNode { Content = L("No VirtualDJ library found.") });
+            _tree.RootNodes.Add(dj);
             var music = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
             if (music.Length > 0) _tree.RootNodes.Add(Node(new SongFolder(L("Music"), music)));
             foreach (var drive in drives) _tree.RootNodes.Add(Node(drive));
@@ -476,11 +564,40 @@ public sealed class SongBrowserPage
         }
     }
 
+    async Task LoadDJFolders(TreeViewNode node)
+    {
+        if (node.Content is not DJList folder || folder.Value.Kind != VirtualDJListKind.Directory) return;
+        var version = ++folder.Version;
+        var roots = _rootsVersion;
+        _treeStatus.Text = L("Loading folders…");
+        if (!folder.Loaded) node.Children[0].Content = L("Loading folders…");
+        try
+        {
+            var lists = await Task.Run(() => VirtualDJLibrary.Children(folder.Value.Path));
+            if (version != folder.Version || roots != _rootsVersion) return;
+            var old = node.Children.ToList();
+            foreach (var list in lists) node.Children.Add(DJNode(list));
+            foreach (var child in old) node.Children.Remove(child);
+            folder.Loaded = true;
+            _treeStatus.Text = "";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            if (version != folder.Version || roots != _rootsVersion) return;
+            if (!folder.Loaded) node.Children[0].Content = L("Could not load folders. Collapse and expand to retry.");
+            _treeStatus.Text = L("Could not open {0}: {1}", folder.Value.Path, e.Message);
+        }
+    }
+
     async Task LoadSongs(string path)
     {
         _statusCancellation?.Cancel();
         var version = ++_selectionVersion;
         _path.Text = path;
+        _songCount = _unavailableCount = 0;
+        _tracks = [];
+        _page = 0;
+        UpdatePageButtons();
         _rows.Clear();
         _songs.ItemsSource = null;
         _status.Text = L("Loading songs…");
@@ -488,10 +605,8 @@ public sealed class SongBrowserPage
         {
             var files = await Task.Run(() => SongBrowser.Songs(path));
             if (version != _selectionVersion) return;
-            foreach (var file in files) _rows.Add(file, new SongRow(file));
-            _songs.ItemsSource = files.Select(f => _rows[f].Item).ToList();
-            _status.Text = files.Count == 0 ? L("No supported audio files in this folder.")
-                : files.Count == 1 ? L("1 song") : L("{0} songs", files.Count);
+            ShowSongs(files.Select(file => new VirtualDJTrack(System.IO.Path.GetFileName(file), file, file,
+                VirtualDJTrackState.Ready)).ToList(), paginate: false);
             QueueChanged();
             if (files.Count > 0) await RefreshStatuses();
         }
@@ -500,6 +615,102 @@ public sealed class SongBrowserPage
             if (version == _selectionVersion) _status.Text = L("Could not read this folder: {0}", e.Message);
         }
 
+    }
+
+    async Task LoadDJSongs(VirtualDJList list, string label)
+    {
+        _statusCancellation?.Cancel();
+        var version = ++_selectionVersion;
+        _path.Text = label;
+        _songCount = _unavailableCount = 0;
+        _tracks = [];
+        _page = 0;
+        UpdatePageButtons();
+        _rows.Clear();
+        _songs.ItemsSource = null;
+        _status.Text = L("Loading songs…");
+        try
+        {
+            var contents = await Task.Run(() => VirtualDJLibrary.Read(list));
+            if (version != _selectionVersion) return;
+            if (contents.IsFilter)
+            {
+                _status.Text = L("VirtualDJ filter folders are dynamic searches and aren't supported yet.");
+                return;
+            }
+            ShowSongs(contents.Tracks);
+            QueueChanged();
+            if (_rows.Count > 0) await RefreshStatuses();
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.SecurityException
+                                  or System.Xml.XmlException or System.Text.DecoderFallbackException)
+        {
+            if (version == _selectionVersion) _status.Text = L("Could not read this VirtualDJ list: {0}", e.Message);
+        }
+    }
+
+    void ShowSongs(IReadOnlyList<VirtualDJTrack> tracks, bool paginate = true)
+    {
+        _tracks = tracks;
+        _page = 0;
+        _pageSize = paginate ? SongsPerPage : Math.Max(SongsPerPage, tracks.Count);
+        _songCount = tracks.Count;
+        _unavailableCount = tracks.Count(track => track.State != VirtualDJTrackState.Ready);
+        ShowPage();
+    }
+
+    void ShowPage()
+    {
+        _rows.Clear();
+        var items = new List<ListViewItem>();
+        foreach (var track in _tracks.Skip(_page * _pageSize).Take(_pageSize))
+        {
+            var row = new SongRow(track);
+            items.Add(row.Item);
+            if (track is { State: VirtualDJTrackState.Ready, Path: { } path })
+            {
+                if (!_rows.TryGetValue(path, out var rows)) _rows[path] = rows = [];
+                rows.Add(row);
+            }
+        }
+        _songs.ItemsSource = items;
+        UpdateSongCount();
+        UpdatePageButtons();
+    }
+
+    void ChangePage(int change)
+    {
+        var page = _page + change;
+        if (page < 0 || (long)page * _pageSize >= _songCount) return;
+        _statusCancellation?.Cancel();
+        ++_selectionVersion;
+        _page = page;
+        ShowPage();
+        QueueChanged();
+        if (_rows.Count > 0) _ = RefreshStatuses();
+    }
+
+    void UpdatePageButtons()
+    {
+        if (_previousPage is null || _nextPage is null) return;
+        var multiple = _songCount > _pageSize;
+        _previousPage.Visibility = _nextPage.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
+        _previousPage.IsEnabled = _page > 0;
+        _nextPage.IsEnabled = (long)(_page + 1) * _pageSize < _songCount;
+    }
+
+    void UpdateSongCount()
+    {
+        _status.Text = _songCount == 0 ? L("No songs in this list or folder.")
+            : _songCount == 1 ? L("1 song") : L("{0} songs", _songCount);
+        if (_songCount > _pageSize)
+        {
+            _status.Text += " " + L("(showing {0}–{1})", _page * _pageSize + 1,
+                Math.Min((long)(_page + 1) * _pageSize, _songCount));
+            _status.Text += " " + L("Selection applies to this page.");
+        }
+        if (_unavailableCount > 0)
+            _status.Text += " " + L("{0} unavailable or unsupported; hover over their icons for details.", _unavailableCount);
     }
 
     async Task RefreshStatuses()
@@ -522,7 +733,7 @@ public sealed class SongBrowserPage
             var statuses = await SongPreparationStatuses.Read(workspace, workspace.Environment, files, cancellation);
             if (version != _selectionVersion || cancellation.IsCancellationRequested || workspace != _model.Workspace) return;
             ShowStatuses(statuses);
-            _status.Text = files.Count == 1 ? L("1 song") : L("{0} songs", files.Count);
+            UpdateSongCount();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException or JsonException)
@@ -538,12 +749,14 @@ public sealed class SongBrowserPage
     void ShowStatuses(IEnumerable<SongPreparationStatus> statuses)
     {
         foreach (var status in statuses)
-            if (_rows.TryGetValue(status.Path, out var row)) row.SetStatus(status);
+            if (_rows.TryGetValue(status.Path, out var rows))
+                foreach (var row in rows) row.SetStatus(status);
     }
 
     sealed class SongRow
     {
-        readonly string _path;
+        readonly string _title;
+        readonly string? _unavailable;
         readonly FontIcon _analysis = UI.Icon("waveform", 12), _stems = UI.Icon(Decks.Step.InstrumentsIcon, 12);
         readonly Border _analysisIndicator, _stemsIndicator;
         SongPreparationStatus? _status;
@@ -551,9 +764,21 @@ public sealed class SongBrowserPage
         bool _running;
         public ListViewItem Item { get; }
 
-        public SongRow(string path)
+        public SongRow(VirtualDJTrack track)
         {
-            _path = path;
+            _title = track.Name.Length == 0 ? L("Unknown track") : track.Name;
+            _unavailable = track.State switch
+            {
+                VirtualDJTrackState.Missing => L("File not found. Reconnect its drive or locate it in VirtualDJ."),
+                VirtualDJTrackState.Unavailable => L("The file cannot be accessed: {0}", track.Error ?? ""),
+                VirtualDJTrackState.Unsupported when track.Reference.Contains("://", StringComparison.Ordinal) =>
+                    L("Streaming tracks cannot be prepared without a local audio file."),
+                VirtualDJTrackState.Unsupported => L("This file type cannot be prepared."),
+                VirtualDJTrackState.Unresolved => L("The track's path cannot be resolved safely."),
+                _ => null,
+            };
+            if (_unavailable is not null)
+                _status = new SongPreparationStatus(track.Reference, "error", "error", _unavailable);
             _analysisIndicator = Indicator(_analysis);
             _stemsIndicator = Indicator(_stems);
             var line = new Grid();
@@ -563,10 +788,15 @@ public sealed class SongBrowserPage
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             Grid.SetColumn(_analysisIndicator, 1);
             Grid.SetColumn(_stemsIndicator, 2);
-            line.Children.Add(UI.Text(System.IO.Path.GetFileName(path), Font.Body).Lines(1));
+            line.Children.Add(UI.Text(_title, Font.Body).Lines(1));
             line.Children.Add(_analysisIndicator);
             line.Children.Add(_stemsIndicator);
-            Item = new ListViewItem { Content = line, Tag = path, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            Item = new ListViewItem
+            {
+                Content = line, Tag = track.State == VirtualDJTrackState.Ready ? track.Path : null,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            };
+            if (_unavailable is not null) Item.Tooltip(_unavailable);
             Update();
         }
 
@@ -619,7 +849,7 @@ public sealed class SongBrowserPage
             SetIndicator(_analysisIndicator, _analysis, analysisState, analysisLabel, analysisError);
             SetIndicator(_stemsIndicator, _stems, stemsState, stemsLabel, stemsError);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Item,
-                $"{System.IO.Path.GetFileName(_path)}, {analysisLabel}, {stemsLabel}");
+                $"{_title}, {analysisLabel}, {stemsLabel}{(_unavailable is null ? "" : $", {_unavailable}")}");
         }
     }
 
@@ -628,6 +858,12 @@ public sealed class SongBrowserPage
         if (_favoriteTree.SelectedNode is { Content: Folder favorite } favoriteNode)
         {
             await Task.WhenAll(LoadFolders(favoriteNode), LoadSongs(favorite.Value.Path));
+            return;
+        }
+        if (_tree.SelectedNode is { Content: DJList list } djNode)
+        {
+            if (list.Value.Kind == VirtualDJListKind.Directory) await LoadDJFolders(djNode);
+            else await LoadDJSongs(list.Value, list.ToString());
             return;
         }
         if (_tree.SelectedNode is not { Content: Folder folder } node) { await LoadRoots(); return; }
