@@ -1,6 +1,8 @@
 """Manual song edits survive cache changes and can be shared or independent per copy."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -101,3 +103,59 @@ def test_invalid_copy_file_does_not_silently_fall_back_to_shared(songs):
     copy.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ValueError, match="Unsupported"):
         edits.load(second, directory)
+
+
+def test_changing_and_resetting_a_part_preserves_neighbouring_edits(songs):
+    first, second, directory = songs
+    track = edits.identify(first)
+    original = edits.SongEdits(120, (edits.Section(10, 40, "verse"), edits.Section(50, 60, "drop")))
+    edits.save(track, original, scope="copy", directory=directory)
+    snapshot = edits.load(track, directory)
+    edits.change_section(track, snapshot, 120, 20, 30, "chorus", directory=directory)
+    changed = edits.load(track, directory)
+    assert changed.scope == "copy"
+    assert changed.edits.sections == (
+        edits.Section(10, 20, "verse"), edits.Section(20, 30, "chorus"),
+        edits.Section(30, 40, "verse"), edits.Section(50, 60, "drop"),
+    )
+    assert edits.load(edits.identify(second), directory) is None
+    edits.change_section(track, changed, 120, 20, 30, None, directory=directory)
+    assert edits.load(track, directory).edits.sections == (
+        edits.Section(10, 20, "verse"), edits.Section(30, 40, "verse"), edits.Section(50, 60, "drop"),
+    )
+
+
+def test_stale_snapshot_and_invalid_result_never_overwrite_edits(songs):
+    first, second, directory = songs
+    track, other = edits.identify(first), edits.identify(second)
+    edits.change_section(track, None, 120, 10, 30, "verse", directory=directory)
+    stale = edits.load(track, directory)
+    edits.change_section(other, stale, 120, 10, 30, "chorus", directory=directory)
+    with pytest.raises(ValueError, match="changed since"):
+        edits.change_section(track, stale, 120, 30, 40, "bridge", directory=directory)
+    current = edits.load(track, directory)
+    with pytest.raises(ValueError, match="cannot apply"):
+        edits.change_section(track, current, 120, 30, 40, "bridge", directory=directory,
+                             validate=lambda _: (_ for _ in ()).throw(ValueError("cannot apply")))
+    assert edits.load(track, directory) == current
+    first.write_bytes(b"replaced")
+    with pytest.raises(ValueError, match="changed since"):
+        edits.change_section(track, current, 120, 30, 40, "bridge", directory=directory)
+
+
+def test_simultaneous_changes_from_same_snapshot_do_not_overwrite(songs):
+    first, second, directory = songs
+    tracks = [edits.identify(first), edits.identify(second)]
+    barrier = Barrier(2)
+
+    def change(track):
+        barrier.wait()
+        try:
+            edits.change_section(track, None, 120, 10, 30, "verse", directory=directory)
+            return "saved"
+        except ValueError as error:
+            assert "changed since" in str(error)
+            return "stale"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(change, tracks)) == ["saved", "stale"]

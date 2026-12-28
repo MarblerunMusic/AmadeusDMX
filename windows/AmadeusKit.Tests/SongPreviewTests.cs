@@ -22,6 +22,7 @@ public sealed class SongPreviewTests
         string Preview(double duration, float[] peaks, object[] sections) => JsonSerializer.Serialize(new
         {
             source, duration, peaks, sections, form = "ready", error = (string?)null,
+            snapshot = new { content = new string('a', 64), location = new string('b', 64), duration = 2, saved = (object?)null },
         });
         var valid = Preview(2, [0, 0.5f, 1], [new { start = 0.1, end = 1.5, name = "verse", manual = true }]);
         var data = SongPreview.Parse(valid);
@@ -31,5 +32,19 @@ public sealed class SongPreviewTests
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(2, [1.5f], [])));
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(2, [0.5f],
             [new { start = 1.0, end = 0.5, name = "verse", manual = true }])));
+    }
+
+    [Fact]
+    public void SectionRequestKeepsTheWorkerSnapshotAndSelectedTimes()
+    {
+        var saved = new SongLoadedEdits(new SongSavedEdits(12, [new SongEditInterval(1, 4, "verse")]), "copy");
+        var snapshot = new SongEditSnapshot(new string('a', 64), new string('b', 64), 12, saved);
+        var selected = new SongPreviewSection(1, 4, "verse", true);
+        using var request = JsonDocument.Parse(JsonSerializer.Serialize(new { snapshot, selected, name = (string?)null }));
+        var root = request.RootElement;
+        Assert.Equal("copy", root.GetProperty("snapshot").GetProperty("saved").GetProperty("scope").GetString());
+        Assert.Equal(1, root.GetProperty("selected").GetProperty("start").GetDouble());
+        Assert.True(root.GetProperty("selected").GetProperty("manual").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("name").ValueKind);
     }
 }

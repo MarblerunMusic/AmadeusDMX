@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import os
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -117,6 +118,13 @@ def _paths(directory: Path, content: str, location: str) -> tuple[Path, Path]:
     return shared, directory / "copies" / f"{copy_id}.json"
 
 
+def _guard(track: Track, directory: Path | None):
+    if len(track.content) != 64 or any(c not in "0123456789abcdef" for c in track.content):
+        raise ValueError("Invalid song identity")
+    root = DIR if directory is None else Path(directory)
+    return system.file_guard(root / "locks" / f"{track.content}.guard")
+
+
 def _read(path: Path, track: Track, scope: str) -> SongEdits:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or set(data) != {"version", "content", "location", "duration", "sections"}:
@@ -167,7 +175,12 @@ def save(track: Track, edits: SongEdits, *, scope: str, directory: Path | None =
     if scope not in ("shared", "copy"):
         raise ValueError(f"Unknown song edit scope: {scope!r}")
     _validate(edits)
-    _check(track)
+    with _guard(track, directory):
+        _check(track)
+        _save(track, edits, scope, directory)
+
+
+def _save(track: Track, edits: SongEdits, scope: str, directory: Path | None) -> None:
     shared, copy = _paths(DIR if directory is None else Path(directory), track.content, track.location)
     path = shared if scope == "shared" else copy
     data = {
@@ -183,9 +196,52 @@ def save(track: Track, edits: SongEdits, *, scope: str, directory: Path | None =
 
 def use_shared(track: Track, directory: Path | None = None) -> None:
     """Discard this location's independent snapshot and return it to the shared edits."""
-    _check(track)
-    _, copy = _paths(DIR if directory is None else Path(directory), track.content, track.location)
-    copy.unlink(missing_ok=True)
+    with _guard(track, directory):
+        _check(track)
+        _, copy = _paths(DIR if directory is None else Path(directory), track.content, track.location)
+        copy.unlink(missing_ok=True)
+
+
+def change_section(
+    track: Track,
+    expected: LoadedEdits | None,
+    duration: float,
+    start: float,
+    end: float,
+    name: str | None,
+    *,
+    directory: Path | None = None,
+    validate: Callable[[SongEdits], None] | None = None,
+) -> None:
+    """Replace one interval, without overwriting newer edits or neighbouring intervals."""
+    if name is not None and (not isinstance(name, str) or name not in SECTION_NAMES):
+        raise ValueError(f"Unknown song section: {name!r}")
+    _validate(SongEdits(duration, (Section(start, end, name or "intro"),)))
+    with _guard(track, directory):
+        _check(track)
+        current = _load(track, directory)
+        if current != expected:
+            raise ValueError("Song sections changed since opening. Reopen the song and try again.")
+        if current is not None and abs(current.edits.duration - duration) > 0.1:
+            raise ValueError("Song edit duration does not match the current analysis")
+        previous = current.edits.sections if current else ()
+        pieces = []
+        for section in previous:
+            if section.end <= start or section.start >= end:
+                pieces.append(section)
+                continue
+            if section.start < start:
+                pieces.append(Section(section.start, start, section.name))
+            if section.end > end:
+                pieces.append(Section(end, section.end, section.name))
+        if name is not None:
+            pieces.append(Section(start, end, name))
+        updated = SongEdits(duration, tuple(sorted(pieces, key=lambda section: section.start)))
+        _validate(updated)
+        if validate is not None:
+            validate(updated)
+        _check(track)
+        _save(track, updated, current.scope if current else "shared", directory)
 
 
 def director_section(name: str) -> str:

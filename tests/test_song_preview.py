@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from amadeus.audio import analysis, edits, genre, halftime, instruments, song_preview
+from amadeus.audio import analysis, edits, genre, halftime, instruments, song_preview, song_section_edit
+from amadeus.director import RuleDirector, direct
 from tests.synthetic import synthetic_analysis
 
 
@@ -53,6 +54,7 @@ def test_prepared_track_uses_offline_form_and_saved_sections(tmp_path, monkeypat
     phrase = automatic.phrases[0]
     saved = edits.SongEdits(automatic.duration, (edits.Section(phrase.start, phrase.end, "verse"),))
     edits.save(edits.identify(song), saved, scope="shared")
+    analyze = analysis.analyze
     monkeypatch.setattr(analysis, "analyze", lambda *a, **k: pytest.fail("preview ran analysis"))
     calls = []
 
@@ -66,6 +68,18 @@ def test_prepared_track_uses_offline_form_and_saved_sections(tmp_path, monkeypat
     assert result["form"] == "ready"
     assert any(section["name"] == "verse" and section["manual"] for section in result["sections"])
     assert edits.load_file(song).edits == saved
+    selected = next(section for section in result["sections"] if section["manual"])
+    song_section_edit.change(song, result["snapshot"], selected, "chorus", cache)
+    with pytest.raises(ValueError, match="changed since"):
+        song_section_edit.change(song, result["snapshot"], selected, "bridge", cache)
+    updated = song_preview.preview(song, cache)
+    chosen = next(section for section in updated["sections"] if section["manual"])
+    assert chosen["name"] == "chorus"
+    live = analyze(song, cache_dir=cache, verbose=False)
+    plan = direct(live, RuleDirector(), verbose=False)
+    assert any(p.manual_section == "chorus" and d.section == "chorus" for p, d in zip(live.phrases, plan))
+    song_section_edit.change(song, updated["snapshot"], chosen, None, cache)
+    assert not edits.load_file(song).edits.sections
 
 
 def test_preview_names_club_sections_and_preserves_song_and_manual_labels(tmp_path, monkeypatch):
@@ -130,3 +144,32 @@ def test_worker_returns_json_without_creating_analysis(tmp_path):
     assert parsed["form"] == "missing"
     assert parsed["duration"] == pytest.approx(0.0125)
     assert not list(data.rglob("*.analysis.*"))
+
+
+def test_preview_and_section_workers_exchange_a_real_saved_edit(tmp_path):
+    song = tmp_path / "song.wav"
+    a = synthetic_analysis()
+    sf.write(song, np.zeros(round(a.duration * 1000)), 1000)
+    a.path = str(song)
+    a.roll = np.zeros(len(a.beats))
+    a.pauses = np.zeros((0, 2))
+    data = tmp_path / "data"
+    cache = data / ".cache"
+    cache.mkdir(parents=True)
+    analysis._save(a, *analysis.cache_paths(song, cache))
+    env = {**os.environ, "AMADEUS_DATA": str(data), "USERPROFILE": str(tmp_path), "HOME": str(tmp_path)}
+
+    def run(module, input=None, check=True):
+        return subprocess.run([sys.executable, "-B", "-m", module, str(song)], env=env, input=input,
+                              capture_output=True, text=True, check=check, timeout=60)
+
+    preview = json.loads(run("amadeus.audio.song_preview").stdout)
+    assert preview["form"] == "ready"
+    selected = preview["sections"][1]
+    request = json.dumps({"snapshot": preview["snapshot"], "selected": selected, "name": "chorus"})
+    assert json.loads(run("amadeus.audio.song_section_edit", request).stdout) == {"ok": True}
+    reopened = json.loads(run("amadeus.audio.song_preview").stdout)
+    assert any(section["name"] == "chorus" and section["manual"] for section in reopened["sections"])
+    stale = run("amadeus.audio.song_section_edit", request, check=False)
+    assert stale.returncode != 0
+    assert "changed since opening" in stale.stderr

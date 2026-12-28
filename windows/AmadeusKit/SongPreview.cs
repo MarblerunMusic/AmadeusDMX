@@ -12,27 +12,62 @@ public sealed record SongPreviewSection(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("manual")] bool Manual);
 
+public sealed record SongEditInterval(
+    [property: JsonPropertyName("start")] double Start,
+    [property: JsonPropertyName("end")] double End,
+    [property: JsonPropertyName("name")] string Name);
+
+public sealed record SongSavedEdits(
+    [property: JsonPropertyName("duration")] double Duration,
+    [property: JsonPropertyName("sections")] SongEditInterval[] Sections);
+
+public sealed record SongLoadedEdits(
+    [property: JsonPropertyName("edits")] SongSavedEdits Edits,
+    [property: JsonPropertyName("scope")] string Scope);
+
+public sealed record SongEditSnapshot(
+    [property: JsonPropertyName("content")] string Content,
+    [property: JsonPropertyName("location")] string Location,
+    [property: JsonPropertyName("duration")] double Duration,
+    [property: JsonPropertyName("saved")] SongLoadedEdits? Saved);
+
 public sealed record SongPreviewData(
     [property: JsonPropertyName("source")] string Source,
     [property: JsonPropertyName("duration")] double Duration,
     [property: JsonPropertyName("peaks")] float[] Peaks,
     [property: JsonPropertyName("sections")] SongPreviewSection[] Sections,
     [property: JsonPropertyName("form")] string Form,
-    [property: JsonPropertyName("error")] string? Error);
+    [property: JsonPropertyName("error")] string? Error,
+    [property: JsonPropertyName("snapshot")] SongEditSnapshot? Snapshot);
 
 public static class SongPreview
 {
     public static async Task<SongPreviewData> Read(Workspace workspace, string path, CancellationToken cancellation)
+        => Parse(await Run(workspace, path, "amadeus.audio.song_preview", null, cancellation));
+
+    public static async Task ChangeSection(Workspace workspace, string path, SongEditSnapshot snapshot,
+        SongPreviewSection selected, string? name, CancellationToken cancellation)
+    {
+        var request = JsonSerializer.Serialize(new { snapshot, selected, name });
+        var result = await Run(workspace, path, "amadeus.audio.song_section_edit", request, cancellation);
+        using var document = JsonDocument.Parse(result);
+        if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True)
+            throw new JsonException("Invalid section change response.");
+    }
+
+    static async Task<string> Run(Workspace workspace, string path, string module, string? input,
+        CancellationToken cancellation)
     {
         var start = new ProcessStartInfo(workspace.Python)
         {
             WorkingDirectory = workspace.Root, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true,
+            RedirectStandardInput = input is not null, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardInputEncoding = input is null ? null : new UTF8Encoding(false),
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
         };
         start.ArgumentList.Add("-B");
         start.ArgumentList.Add("-m");
-        start.ArgumentList.Add("amadeus.audio.song_preview");
+        start.ArgumentList.Add(module);
         start.ArgumentList.Add(path);
         foreach (var (key, value) in workspace.Environment) start.Environment[key] = value;
         start.Environment["PYTHONIOENCODING"] = "utf-8";
@@ -45,6 +80,11 @@ public static class SongPreview
         });
         var output = process.StandardOutput.ReadToEndAsync(cancellation);
         var error = process.StandardError.ReadToEndAsync(cancellation);
+        if (input is not null)
+        {
+            await process.StandardInput.WriteAsync(input.AsMemory(), cancellation);
+            process.StandardInput.Close();
+        }
         await process.WaitForExitAsync(cancellation);
         var stdout = await output;
         var stderr = await error;
@@ -53,7 +93,7 @@ public static class SongPreview
             var message = stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim();
             throw new InvalidOperationException(message ?? $"Song preview exited with code {process.ExitCode}.");
         }
-        return Parse(stdout);
+        return stdout;
     }
 
     internal static SongPreviewData Parse(string json)
@@ -63,9 +103,23 @@ public static class SongPreview
             || !double.IsFinite(data.Duration) || data.Duration <= 0 || data.Peaks is not { Length: > 0 and <= 16384 }
             || data.Peaks.Any(p => !float.IsFinite(p) || p is < 0 or > 1)
             || data.Sections is null || data.Form is not ("missing" or "ready" or "error")
+            || data.Form == "ready" && !ValidSnapshot(data.Snapshot)
             || data.Sections.Any(s => s is null || !double.IsFinite(s.Start) || !double.IsFinite(s.End)
                 || s.Start >= s.End || s.Name is null))
             throw new JsonException("Invalid song preview data.");
         return data;
+    }
+
+    static bool ValidSnapshot(SongEditSnapshot? snapshot)
+    {
+        static bool Digest(string? value) => value is { Length: 64 }
+            && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+        if (snapshot is null || !Digest(snapshot.Content) || !Digest(snapshot.Location)
+            || !double.IsFinite(snapshot.Duration) || snapshot.Duration <= 0) return false;
+        if (snapshot.Saved is not { } saved) return true;
+        return saved.Scope is "shared" or "copy" && saved.Edits is { } edits
+            && double.IsFinite(edits.Duration) && edits.Duration > 0 && edits.Sections is not null
+            && edits.Sections.All(s => s is not null && double.IsFinite(s.Start) && double.IsFinite(s.End)
+                && s.Start >= 0 && s.Start < s.End && s.End <= edits.Duration && s.Name is { Length: > 0 });
     }
 }
