@@ -100,8 +100,18 @@ public static class SongPreview
 
     public static async Task<string[]> Reanalyse(Workspace workspace, string path, SongEditSnapshot snapshot,
         SongPreviewSection[] selected, CancellationToken cancellation)
+        => await ReanalyseRequest(workspace, path, selected, new { snapshot, selected, analyse = true }, cancellation);
+
+    public static async Task<string[]> Reanalyse(Workspace workspace, string path, SongEditSnapshot snapshot,
+        SongPreviewSection[] selected, SongPreviewSection[] expectedRows, SongEditInterval[] sections,
+        SongDisplayLabel[] labels, CancellationToken cancellation)
+        => await ReanalyseRequest(workspace, path, selected,
+            new { snapshot, selected, analyse = true, expected_rows = expectedRows, sections, labels }, cancellation);
+
+    static async Task<string[]> ReanalyseRequest(Workspace workspace, string path, SongPreviewSection[] selected,
+        object input, CancellationToken cancellation)
     {
-        var request = JsonSerializer.Serialize(new { snapshot, selected, analyse = true });
+        var request = JsonSerializer.Serialize(input);
         var json = await Run(workspace, path, "amadeus.audio.song_section_edit", request, cancellation);
         using var document = JsonDocument.Parse(json);
         if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True

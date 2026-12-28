@@ -10,6 +10,9 @@ public static class SongFormEditor
     const double MinLength = 0.1;
     const double Tolerance = 1e-6;
 
+    public static bool SameEdits(SongFormState first, SongFormState second) =>
+        first.Edits.SequenceEqual(second.Edits) && first.Labels.SequenceEqual(second.Labels);
+
     public static bool CanRebase(SongFormState before, SongFormState after, SongFormState confirmed)
     {
         if (!before.Edits.SequenceEqual(confirmed.Edits) || !before.Labels.SequenceEqual(confirmed.Labels)

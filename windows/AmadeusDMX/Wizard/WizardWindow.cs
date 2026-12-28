@@ -133,20 +133,20 @@ public sealed class WizardView(AppModel model, WizardModel w, Action dismiss)
                     .Disabled(!w.CanContinue || w.Creating);
                 break;
             case WizardStep.Done when w.Planned.Count == 0:
-                main = UI.Button(L("Add Fixtures"), () =>  // made without them: Add Fixtures on the Sets page, all its ways
+                main = UI.Button(L("Add Fixtures"), () => _ = Finish(() =>
                 {
                     model.Section = Section.Set;
                     model.EditingSet = w.Name;
                     model.OpenAddFixtures = true;
                     dismiss();
-                });
+                }));
                 break;
             case WizardStep.Done:
-                main = UI.Button(w.AutoMount ? L("Open the Show") : L("Place the Fixtures"), () =>
+                main = UI.Button(w.AutoMount ? L("Open the Show") : L("Place the Fixtures"), () => _ = Finish(() =>
                 {
                     model.Section = w.AutoMount ? Section.Show : Section.Rig;
                     dismiss();
-                });
+                }));
                 break;
             default:
                 main = UI.Button(w.Step == WizardStep.Welcome ? L("Get Started")
@@ -168,8 +168,17 @@ public sealed class WizardView(AppModel model, WizardModel w, Action dismiss)
             XamlRoot = root, Title = L("Saved. Continue Later"), Content = Rich(note), CloseButtonText = L("Close"),
             DefaultButton = ContentDialogButton.Close,
         });
-        model.Section = w.Planned.Count == 0 ? Section.Dmx : Section.Set;
-        dismiss();
+        await Finish(() =>
+        {
+            model.Section = w.Planned.Count == 0 ? Section.Dmx : Section.Set;
+            dismiss();
+        });
+    }
+
+    async Task Finish(Action action)
+    {
+        if (model.SongEditor is { } editor && !await editor.ConfirmLeave()) return;
+        action();
     }
 
     /// The note with its **bold** parts (the Mac's LocalizedStringKey markdown).

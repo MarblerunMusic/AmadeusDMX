@@ -306,6 +306,46 @@ def test_reanalysis_reads_only_selected_audio_and_keeps_song_cache(boundary_trac
     assert song_preview.preview(song, cache)["sections"] == before["sections"]
 
 
+def test_reanalysis_uses_unsaved_draft_without_persisting_it(boundary_track, monkeypatch):
+    song, cache = boundary_track
+    before = song_preview.preview(song, cache)
+    original = before["sections"][1]
+    middle = (original["start"] + original["end"]) / 2
+    sections = [{"start": original["start"], "end": middle, "name": "verse"}]
+    labels = [{"start": original["start"], "end": middle, "text": "Draft"}]
+    selected = {"start": original["start"], "end": middle, "name": "verse", "manual": True, "label": "Draft"}
+    finish = analysis._finish
+
+    def analyse_segment(path, cache_dir, verbose, cache_only):
+        samples, rate = sf.read(path)
+        assert len(samples) == round((middle - original["start"]) * rate)
+        return synthetic_analysis()
+
+    def finish_segment(a, path, *args, **kwargs):
+        if path.name.startswith("section-"):
+            a.phrases[0].part = "bridge"
+            a.phrases = a.phrases[:1]
+            return a
+        return finish(a, path, *args, **kwargs)
+
+    monkeypatch.setattr(analysis, "analyze", analyse_segment)
+    monkeypatch.setattr(analysis, "_finish", finish_segment)
+    kwargs = {"expected_rows": before["sections"], "sections": sections, "labels": labels}
+    assert song_section_edit.reanalyse(song, before["snapshot"], [selected], cache, **kwargs) == ["bridge"]
+    assert edits.load_file(song) is None
+    assert song_preview.preview(song, cache)["sections"] == before["sections"]
+    wrong_rows = copy.deepcopy(before["sections"])
+    wrong_rows[0]["name"] = "chorus"
+    with pytest.raises(ValueError, match="analysis changed"):
+        song_section_edit.reanalyse(song, before["snapshot"], [selected], cache,
+                                    **{**kwargs, "expected_rows": wrong_rows})
+    with pytest.raises(ValueError, match="selected sections changed"):
+        song_section_edit.reanalyse(song, before["snapshot"], [{**selected, "name": "chorus"}], cache, **kwargs)
+    song_section_edit.replace(song, before["snapshot"], before["sections"], sections, cache, labels=labels)
+    with pytest.raises(ValueError, match="changed since opening"):
+        song_section_edit.reanalyse(song, before["snapshot"], [selected], cache, **kwargs)
+
+
 def test_bad_cache_keeps_waveform_and_reports_the_error(tmp_path):
     song = tmp_path / "song.wav"
     sf.write(song, np.zeros(100), 8_000)

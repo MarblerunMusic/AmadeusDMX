@@ -25,7 +25,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     readonly CancellationTokenSource _cancellation = new();
     readonly TextBlock _status = UI.Text(L("Opening song…"), Font.Callout).Secondary().Wrap();
     readonly TextBlock _playbackError = UI.Text("", Font.Caption).Secondary().Wrap();
-    readonly TextBlock _editStatus = UI.Text(L("Shift-click to select a range; right-click to edit. Drag boundaries to move them."), Font.Caption).Secondary().Wrap();
+    readonly TextBlock _editStatus = UI.Text(L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press Ctrl+S to save."), Font.Caption).Secondary().Wrap();
     readonly List<(int Index, Button Button)> _sectionButtons = [];
     Button? _back;
     readonly Canvas _timeline = new() { Height = 190, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
@@ -45,14 +45,19 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     readonly HashSet<int> _selected = [];
     int _anchor = -1;
     readonly Stack<SongFormState> _undo = [], _redo = [];
-    readonly Queue<(SongFormState Before, SongFormState After)> _pending = [];
-    bool _processing, _analysing;
+    bool _processing, _analysing, _leaving, _seeking, _saveFailed, _drawing, _drawQueued;
+    Task<bool>? _saveTask, _leaveTask;
     int _dragIndex = -1;
     double _dragPosition;
     Rectangle? _dragMarker;
     Workspace? _workspace;
     double _zoom = 1;
     bool _closed;
+    MenuFlyout? _openMenu;
+    bool _redrawAfterMenu;
+
+    public bool RequiresLeaveConfirmation => _processing || _analysing || _leaving ||
+        _state is { } state && _confirmed is { } saved && !SongFormEditor.SameEdits(state, saved);
 
     static readonly string[] SectionTypes =
         ["intro", "verse", "prechorus", "chorus", "bridge", "instrumental", "drop", "outro", "groove", "buildup", "breakdown"];
@@ -64,24 +69,41 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         zoom.SelectionChanged += (_, _) => { _zoom = Math.Pow(2, Math.Max(0, zoom.SelectedIndex)); Draw(); };
         _scroll.Content = _timeline;
         _scroll.SizeChanged += (_, _) => Draw();
-        _timeline.Tapped += (_, e) =>
+        _timeline.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
         {
-            if (_data is not { } data || _timeline.Width <= 0) return;
-            if (_player is not { } player || !player.PlaybackSession.CanSeek)
-            {
-                _playbackError.Text = L("This song is not ready to seek.");
-                return;
-            }
-            var time = Math.Clamp(e.GetPosition(_timeline).X / _timeline.Width, 0, 1) * data.Duration;
-            try { player.PlaybackSession.Position = TimeSpan.FromSeconds(time); }
-            catch (COMException ex)
-            {
-                _playbackError.Text = L("Could not seek in this song: {0}", ex.Message);
-                return;
-            }
-            _playbackError.Text = "";
-            MovePlayhead();
+            if (!EditorKeys.ControlDown) return;
+            var delta = e.GetCurrentPoint(_scroll).Properties.MouseWheelDelta;
+            if (delta == 0) return;
+            var cursor = e.GetCurrentPoint(_scroll).Position.X;
+            var fraction = _timeline.Width > 0 ? (_scroll.HorizontalOffset + cursor) / _timeline.Width : 0;
+            zoom.SelectedIndex = Math.Clamp(zoom.SelectedIndex + Math.Sign(delta), 0, 3);
+            _scroll.ChangeView(Math.Max(0, fraction * _timeline.Width - cursor), null, null, true);
+            e.Handled = true;
+        }), true);
+        _timeline.PointerPressed += (_, e) =>
+        {
+            var point = e.GetCurrentPoint(_timeline);
+            if (point.Position.Y < 70 || point.Position.Y > 182 || !point.Properties.IsLeftButtonPressed
+                || !double.IsFinite(_timeline.Width) || _timeline.Width <= 0) return;
+            if (!_timeline.CapturePointer(e.Pointer)) return;
+            _seeking = true;
+            Seek(point.Position.X / _timeline.Width);
+            e.Handled = true;
         };
+        _timeline.PointerMoved += (_, e) =>
+        {
+            if (!_seeking) return;
+            Seek(e.GetCurrentPoint(_timeline).Position.X / _timeline.Width);
+            e.Handled = true;
+        };
+        _timeline.PointerReleased += (_, e) =>
+        {
+            if (!_seeking) return;
+            _seeking = false;
+            _timeline.ReleasePointerCapture(e.Pointer);
+            e.Handled = true;
+        };
+        _timeline.PointerCaptureLost += (_, _) => _seeking = false;
         _timer.Tick += (_, _) => MovePlayhead();
         var media = new MediaPlayerElement { AreTransportControlsEnabled = true, Height = 64 };
         try
@@ -104,7 +126,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             media.IsEnabled = false;
             _playbackError.Text = L("Could not play this song: {0}", e.Message);
         }
-        _back = UI.Button(L("Back to songs"), back);
+        _back = UI.Button(L("Back to songs"), () => _ = Back());
         var header = UI.HStack(12, _back,
             UI.Text(System.IO.Path.GetFileName(path), Font.Headline).Lines(1).Grow(),
             UI.Text(L("Zoom"), Font.Caption), zoom);
@@ -130,34 +152,106 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             layout.Children.Add(element);
         }
         var undo = new KeyboardAccelerator { Key = VirtualKey.Z, Modifiers = VirtualKeyModifiers.Control };
-        undo.Invoked += (_, e) => { if (_undo.Count > 0 && !_analysing) { Undo(); e.Handled = true; } };
+        undo.Invoked += (_, e) => { if (_undo.Count > 0 && !_analysing && !_processing && !_leaving) { Undo(); e.Handled = true; } };
         var redo = new KeyboardAccelerator { Key = VirtualKey.Y, Modifiers = VirtualKeyModifiers.Control };
-        redo.Invoked += (_, e) => { if (_redo.Count > 0 && !_analysing) { Redo(); e.Handled = true; } };
+        redo.Invoked += (_, e) => { if (_redo.Count > 0 && !_analysing && !_processing && !_leaving) { Redo(); e.Handled = true; } };
         var redoAlt = new KeyboardAccelerator { Key = VirtualKey.Z, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
-        redoAlt.Invoked += (_, e) => { if (_redo.Count > 0 && !_analysing) { Redo(); e.Handled = true; } };
+        redoAlt.Invoked += (_, e) => { if (_redo.Count > 0 && !_analysing && !_processing && !_leaving) { Redo(); e.Handled = true; } };
         layout.KeyboardAccelerators.Add(undo);
         layout.KeyboardAccelerators.Add(redo);
         layout.KeyboardAccelerators.Add(redoAlt);
+        var save = new KeyboardAccelerator { Key = VirtualKey.S, Modifiers = VirtualKeyModifiers.Control };
+        save.Invoked += (sender, e) => { e.Handled = true; if (!_leaving && !_analysing) _ = Save(); };
+        var play = new KeyboardAccelerator { Key = VirtualKey.Space };
+        play.Invoked += (_, e) => { if (!EditingText()) { e.Handled = true; TogglePlayback(); } };
+        var start = new KeyboardAccelerator { Key = VirtualKey.Space, Modifiers = VirtualKeyModifiers.Shift };
+        start.Invoked += (_, e) => { if (!EditingText()) { e.Handled = true; Seek(0); } };
+        layout.KeyboardAccelerators.Add(save);
+        layout.KeyboardAccelerators.Add(play);
+        layout.KeyboardAccelerators.Add(start);
         _scroll.ViewChanged += (_, e) => { if (!e.IsIntermediate && _dragIndex < 0) Draw(); };
-        layout.Loaded += (_, _) => { _timer.Start(); _ = Load(); };
+        layout.Loaded += (_, _) => { model.SongEditor = this; _timer.Start(); _ = Load(); };
         layout.Unloaded += (_, _) =>
         {
             _closed = true;
+            if (ReferenceEquals(model.SongEditor, this))
+            {
+                model.SongEditor = null;
+                _timeline.DispatcherQueue.TryEnqueue(model.ApplyDeferredWorkspace);
+            }
             _timer.Stop();
             if (!_processing)
             {
                 _cancellation.Cancel();
                 _cancellation.Dispose();
             }
+
             if (_player is { } player)
             {
-                player.Pause();
+                if (player.PlaybackSession.CanPause) player.Pause();
                 player.Source = null;
+                media.SetMediaPlayer(null);
                 player.Dispose();
+                _player = null;
             }
         };
         return layout;
     }
+
+    async Task Back()
+    {
+        if (await ConfirmLeave()) back();
+    }
+
+    public async Task<bool> ConfirmLeave()
+    {
+        if (_leaveTask is { } existing) return await existing;
+        var task = ConfirmLeaveCore();
+        _leaveTask = task;
+        try { return await task; }
+        finally { if (ReferenceEquals(_leaveTask, task)) _leaveTask = null; }
+    }
+
+    async Task<bool> ConfirmLeaveCore()
+    {
+        _leaving = true;
+        try
+        {
+            if (_analysing)
+            {
+                await Dialogs.Alert(_timeline.XamlRoot, L("Analysis in progress"),
+                    L("Wait for the selected sections to finish analysing before leaving."));
+                return false;
+            }
+            if (_saveTask is { } saving && !await saving) return false;
+            if (!RequiresDirtyPrompt()) return true;
+            if (_timeline.XamlRoot is not { } root)
+            {
+                _editStatus.Text = L("Could not open the save dialog.");
+                return false;
+            }
+            var result = await Dialogs.Show(new ContentDialog
+            {
+                XamlRoot = root, Title = L("Save song changes?"),
+                Content = L("Save your changes before leaving this song?"),
+                PrimaryButtonText = L("Save"), SecondaryButtonText = L("Don't save"),
+                CloseButtonText = L("Cancel"), DefaultButton = ContentDialogButton.Primary,
+            });
+            if (result == ContentDialogResult.Primary) return await Save();
+            if (result != ContentDialogResult.Secondary) return false;
+            _state = _confirmed;
+            _undo.Clear(); _redo.Clear(); _selected.Clear(); _anchor = -1;
+            QueueDraw();
+            return true;
+        }
+        finally
+        {
+            _leaving = false;
+            if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
+        }
+    }
+
+    bool RequiresDirtyPrompt() => _state is { } state && _confirmed is { } saved && !SongFormEditor.SameEdits(state, saved);
 
     async Task Load()
     {
@@ -204,6 +298,28 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
 
     void Draw()
     {
+        if (_closed) return;
+        if (_drawing) { QueueDraw(); return; }
+        _drawing = true;
+        try { DrawTimeline(); }
+        finally { _drawing = false; }
+    }
+
+    void QueueDraw()
+    {
+        if (_closed || _drawQueued) return;
+        _drawQueued = true;
+        if (_timeline.DispatcherQueue.TryEnqueue(() =>
+            {
+                _drawQueued = false;
+                if (!_closed) Draw();
+            })) return;
+        _drawQueued = false;
+        if (!_closed) _editStatus.Text = L("Could not refresh the song editor.");
+    }
+
+    void DrawTimeline()
+    {
         _timeline.Children.Clear();
         _sectionButtons.Clear();
         if (_data is not { } data || _scroll.ActualWidth <= 0) return;
@@ -246,6 +362,12 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             {
                 if (!_selected.Contains(index)) SelectSection(index, false);
                 var menu = SectionMenu();
+                _openMenu = menu;
+                menu.Closed += (_, _) =>
+                {
+                    if (ReferenceEquals(_openMenu, menu)) _openMenu = null;
+                    if (_redrawAfterMenu) { _redrawAfterMenu = false; Draw(); }
+                };
                 if (e.TryGetPosition(cell, out var where)) menu.ShowAt(cell, where);
                 else menu.ShowAt(cell);
                 e.Handled = true;
@@ -294,7 +416,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
 
     void SelectSection(int index, bool shift)
     {
-        if (_analysing || _snapshot is null || _state is null) return;
+        if (_analysing || _processing || _leaving || _snapshot is null || _state is null) return;
         if (!shift || _anchor < 0)
         {
             _selected.Clear();
@@ -308,8 +430,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         }
         var scope = _snapshot.Saved?.Scope == "copy"
             ? L("Changes apply to this copy.") : L("Changes are shared by identical copies.");
-        _editStatus.Text = L("{0} sections selected. {1}", _selected.Count, scope)
-            + (_processing ? " " + L("Saving changes…") : "");
+        _editStatus.Text = L("{0} sections selected. {1}", _selected.Count, scope);
         foreach (var (buttonIndex, button) in _sectionButtons)
         {
             button.BorderBrush = _selected.Contains(buttonIndex) ? Tint.Brush(Tint.White) : ShowUI.Ink(0.5);
@@ -326,12 +447,12 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             auto,
             UI.Item(L("Reset to original analysis"), () => Edit((state, data, selected) =>
                 SongFormEditor.Label(state, data.Automatic, data.Snapshot!.Duration, selected, new string?[selected.Length]))),
-            UI.Separator(),
+            new MenuFlyoutSeparator { Margin = new Thickness(0, 5, 0, 5) },
             UI.Item(L("Split"), () => Edit((state, data, selected) =>
                 SongFormEditor.Split(state, data.Automatic, data.Snapshot!.Duration, data.Beats, selected))),
             UI.Item(L("Rename…"), () => _ = Rename()),
             merge,
-            UI.Separator());
+            new MenuFlyoutSeparator { Margin = new Thickness(0, 5, 0, 5) });
         foreach (var type in SectionTypes)
         {
             var name = type;
@@ -339,9 +460,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 SongFormEditor.Label(state, data.Automatic, data.Snapshot!.Duration, selected,
                     Enumerable.Repeat<string?>(name, selected.Length).ToArray()))));
         }
-        foreach (var item in menu.Items.OfType<MenuFlyoutItem>()) item.IsEnabled = !_analysing && _selected.Count > 0;
-        auto.IsEnabled = !_processing && !_analysing && _selected.Count > 0;
-        merge.IsEnabled = !_analysing && _selected.Count > 1;
+        foreach (var item in menu.Items.OfType<MenuFlyoutItem>()) item.IsEnabled = !_processing && !_leaving && !_analysing && _selected.Count > 0;
+        auto.IsEnabled = !_processing && !_leaving && !_analysing && _selected.Count > 0;
+        merge.IsEnabled = !_processing && !_leaving && !_analysing && _selected.Count > 1;
         return menu;
     }
 
@@ -357,7 +478,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         var current = selected.Length == 1 ? state.Sections[selected[0]].Label ?? "" : "";
         var name = await Dialogs.AskText(root, L("Rename section"), L("Custom name (empty uses the section type)"),
             current, L("Rename"));
-        if (name is null || _closed) return;
+        if (name is null || _closed || _processing || _leaving) return;
         if (!ReferenceEquals(_state, state) || !selected.SequenceEqual(_selected.Order()))
         {
             _editStatus.Text = L("The selected section changed. Select it again.");
@@ -375,14 +496,14 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
 
     void Edit(Func<SongFormState, SongPreviewData, int[], SongFormState> action)
     {
-        if (_data is not { Snapshot: not null } data || _state is not { } state || _analysing) return;
+        if (_data is not { Snapshot: not null } data || _state is not { } state || _analysing || _processing || _leaving) return;
         try { Submit(action(state, data, _selected.Order().ToArray())); }
         catch (InvalidOperationException e) { _editStatus.Text = L("Could not edit sections: {0}", L(e.Message)); }
     }
 
     void Submit(SongFormState next, bool record = true)
     {
-        if (_state is not { } current || _snapshot is null) return;
+        if (_state is not { } current || _snapshot is null || _processing || (_leaving && !_analysing)) return;
         if (_workspace != model.Workspace)
         {
             _editStatus.Text = L("The workspace changed. Return to songs and open this track again.");
@@ -390,13 +511,11 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         }
         if (current.Edits.SequenceEqual(next.Edits) && current.Labels.SequenceEqual(next.Labels)) return;
         if (record) { _undo.Push(current); _redo.Clear(); }
-        _pending.Enqueue((current, next));
         _state = next;
         _selected.Clear();
         _anchor = -1;
-        _editStatus.Text = L("Saving changes…");
         Draw();
-        if (!_processing) _ = SavePending();
+        if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
     }
 
     void Undo()
@@ -413,66 +532,70 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         Submit(next, record: false);
     }
 
-    async Task SavePending()
+    async Task<bool> Save()
     {
-        if (_workspace is not { } workspace || _snapshot is null || _confirmed is null) return;
+        if (_saveTask is { } existing) return await existing;
+        if (!RequiresDirtyPrompt()) return true;
+        var task = SaveCore();
+        _saveTask = task;
+        try { return await task; }
+        finally { if (ReferenceEquals(_saveTask, task)) _saveTask = null; }
+    }
+
+    async Task<bool> SaveCore()
+    {
+        if (_workspace is not { } workspace || _snapshot is null || _confirmed is null || _state is null) return false;
         _processing = true;
-        if (_back is not null) _back.IsEnabled = false;
         try
         {
-            while (_pending.TryPeek(out var item))
+            if (workspace != model.Workspace)
+                throw new InvalidOperationException(L("The workspace changed. Return to songs and open this track again."));
+            var draft = _state;
+            var result = await SongPreview.Replace(workspace, path, _snapshot, _confirmed.Sections,
+                draft.Edits, draft.Labels, _cancellation.Token);
+            _snapshot = _snapshot with { Saved = result.Saved };
+            _confirmed = new SongFormState(result.Sections, draft.Edits, draft.Labels);
+            _state = _confirmed;
+            _data = _data! with { Snapshot = _snapshot };
+            if (_saveFailed)
             {
-                if (workspace != model.Workspace)
-                    throw new InvalidOperationException(L("The workspace changed. Return to songs and open this track again."));
-                if (!SongFormEditor.CanRebase(item.Before, item.After, _confirmed))
-                    throw new InvalidOperationException(L("The displayed form changed. Reopen the song and try again."));
-                var result = await SongPreview.Replace(workspace, path, _snapshot, _confirmed.Sections,
-                    item.After.Edits, item.After.Labels, _cancellation.Token);
-                _snapshot = _snapshot with { Saved = result.Saved };
-                _confirmed = new SongFormState(result.Sections, item.After.Edits, item.After.Labels);
-                _pending.Dequeue();
-                if (workspace != model.Workspace)
-                    throw new InvalidOperationException(L("The workspace changed. Return to songs and open this track again."));
+                _saveFailed = false;
+                _editStatus.Text = L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press Ctrl+S to save.");
             }
-            if (_state is not null && !_state.Sections.SequenceEqual(_confirmed.Sections))
+            if (!draft.Sections.SequenceEqual(_confirmed.Sections))
             {
                 _selected.Clear();
                 _anchor = -1;
+                if (_openMenu is { } menu)
+                {
+                    foreach (var item in menu.Items.OfType<MenuFlyoutItem>()) item.IsEnabled = false;
+                    _redrawAfterMenu = true;
+                }
+                else if (!_closed) Draw();
             }
-            _state = _confirmed;
-            _data = _data! with { Snapshot = _snapshot };
-            if (!_closed)
-            {
-                _editStatus.Text = L("Section saved. It will apply the next time the song loads.");
-                Draw();
-            }
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
                                   or InvalidOperationException or JsonException or OperationCanceledException)
         {
-            _pending.Clear();
-            _undo.Clear();
-            _redo.Clear();
-            _state = _confirmed;
-            _selected.Clear();
-            _data = _data! with { Snapshot = null };
-            _snapshot = null;
-            var message = L("Save could not be confirmed. Reopen the song before editing: {0}", e.Message);
+            var message = L("Could not save song changes: {0}", e.Message);
+            _saveFailed = true;
             if (_closed) CrashLog.Write("Amadeus DMX", e, "saving song sections after leaving the editor");
-            else { _editStatus.Text = message; Draw(); }
+            else _editStatus.Text = message;
+            return false;
         }
         finally
         {
             _processing = false;
             if (_closed) { _cancellation.Cancel(); _cancellation.Dispose(); }
-            else if (_back is not null) _back.IsEnabled = true;
+            else if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
         }
     }
 
     async Task AutoAnalyse()
     {
-        if (_processing || _analysing || _state is not { } state || _snapshot is not { } snapshot
-            || _data is not { } data || _workspace is not { } workspace || _selected.Count == 0) return;
+        if (_processing || _analysing || _leaving || _state is not { } state || _confirmed is not { } confirmed
+            || _snapshot is not { } snapshot || _data is not { } data || _workspace is not { } workspace || _selected.Count == 0) return;
         var selected = _selected.Order().ToArray();
         _analysing = true;
         if (_back is not null) _back.IsEnabled = false;
@@ -480,7 +603,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         try
         {
             var names = await SongPreview.Reanalyse(workspace, path, snapshot,
-                selected.Select(i => state.Sections[i]).ToArray(), _cancellation.Token);
+                selected.Select(i => state.Sections[i]).ToArray(), confirmed.Sections, state.Edits, state.Labels,
+                _cancellation.Token);
             if (_closed) return;
             Submit(SongFormEditor.Label(state, data.Automatic, snapshot.Duration, selected, names));
         }
@@ -494,12 +618,12 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         {
             _analysing = false;
             if (!_closed && !_processing && _back is not null) _back.IsEnabled = true;
+            if (!_closed && !model.Updates.IsBusy()) model.Updates.BecameIdle();
         }
     }
 
     void DrawBeatgrid(SongPreviewData data, double width, double top, double height)
     {
-        if (data.Beats.Length == 0) return;
         var spacing = data.Beats.Length > 1
             ? (data.Beats[^1] - data.Beats[0]) / (data.Beats.Length - 1) / data.Duration * width : 0;
         var bars = data.Bars.Select((beat, bar) => (beat, bar)).ToDictionary(pair => pair.beat, pair => pair.bar);
@@ -509,22 +633,31 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         {
             var x = data.Beats[i] / data.Duration * width;
             if (x < left || x > right) continue;
-            var isBar = bars.TryGetValue(i, out var bar);
-            var major = isBar && bar % 8 == 0;
-            if (!isBar && spacing < 8 || isBar && !major && spacing * 4 < 4) continue;
+            var isBar = bars.ContainsKey(i);
+            if (!isBar && spacing < 8 || isBar && spacing * 4 < 4) continue;
             var line = new Line
             {
                 X1 = x, X2 = x, Y1 = top, Y2 = top + height, IsHitTestVisible = false,
-                Stroke = Tint.Brush(Tint.White, major ? 0.75 : isBar ? 0.45 : 0.2),
-                StrokeThickness = major ? 2 : isBar ? 1.2 : 0.5,
+                Stroke = Tint.Brush(Tint.White, isBar ? 0.45 : 0.2),
+                StrokeThickness = isBar ? 1.2 : 0.5,
             };
             _timeline.Children.Add(line);
+        }
+        foreach (var section in (_state?.Sections ?? data.Sections).Skip(1))
+        {
+            var x = section.Start / data.Duration * width;
+            if (x < left || x > right) continue;
+            _timeline.Children.Add(new Line
+            {
+                X1 = x, X2 = x, Y1 = top, Y2 = top + height, IsHitTestVisible = false,
+                Stroke = SectionBrush(section.Name), StrokeThickness = 2.5,
+            });
         }
     }
 
     void BeginDrag(int index, BoundaryHandle handle, PointerRoutedEventArgs e)
     {
-        if (_analysing || _snapshot is null || _state is null || _data is null
+        if (_analysing || _processing || _leaving || _snapshot is null || _state is null || _data is null
             || !e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed) return;
         if (_data.Beats.Length == 0)
         {
@@ -593,6 +726,39 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         var position = Math.Clamp(player.PlaybackSession.Position.TotalSeconds / data.Duration, 0, 1);
         Canvas.SetLeft(_playhead, position * _timeline.Width);
     }
+
+    void Seek(double fraction)
+    {
+        if (_data is not { } data || _player is not { } player || !player.PlaybackSession.CanSeek)
+        {
+            _playbackError.Text = L("This song is not ready to seek.");
+            return;
+        }
+        try { player.PlaybackSession.Position = TimeSpan.FromSeconds(Math.Clamp(fraction, 0, 1) * data.Duration); }
+        catch (COMException ex) { _playbackError.Text = L("Could not seek in this song: {0}", ex.Message); return; }
+        _playbackError.Text = "";
+        MovePlayhead();
+    }
+
+    void TogglePlayback()
+    {
+        if (_player is not { } player || _data is null)
+        {
+            _playbackError.Text = L("This song is not ready to play.");
+            return;
+        }
+
+        try
+        {
+            if (player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing) player.Pause();
+            else player.Play();
+            _playbackError.Text = "";
+        }
+        catch (COMException ex) { _playbackError.Text = L("Could not play this song: {0}", ex.Message); }
+    }
+
+    bool EditingText() => _timeline.XamlRoot is { } root
+        && FocusManager.GetFocusedElement(root) is TextBox or RichEditBox or PasswordBox or ComboBox;
 
     static Brush SectionBrush(string name) => name switch
     {

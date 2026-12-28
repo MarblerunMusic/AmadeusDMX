@@ -180,7 +180,9 @@ def replace(path: str | Path, snapshot: dict, expected_rows: list, sections: lis
     return result
 
 
-def reanalyse(path: str | Path, snapshot: dict, selected: list, cache_dir: Path = paths.CACHE) -> list[str]:
+def reanalyse(path: str | Path, snapshot: dict, selected: list, cache_dir: Path = paths.CACHE, *,
+              expected_rows: list | None = None, sections: list | None = None,
+              labels: list | None = None) -> list[str]:
     """Analyse only each selected audio span, without altering the song's analysis cache."""
     if not isinstance(selected, list) or not selected:
         raise ValueError("Select sections to analyse.")
@@ -193,7 +195,30 @@ def reanalyse(path: str | Path, snapshot: dict, selected: list, cache_dir: Path 
     if current is None or abs(current.duration - duration) > BOUNDARY_TOLERANCE:
         raise ValueError("Song analysis changed. Reopen the song and try again.")
     rows = song_preview.section_rows(current, saved)
-    if len({(s["start"], s["end"]) for s in selected}) != len(selected) or any(s not in rows for s in selected):
+    if expected_rows is not None:
+        if not isinstance(expected_rows, list):
+            raise ValueError("Invalid section edit request.")
+        for row in expected_rows:
+            _selection(row)
+        if rows != expected_rows:
+            raise ValueError("Song analysis changed. Reopen the song and try again.")
+        draft = _saved({"scope": saved.scope if saved else "shared",
+                        "edits": {"duration": duration, "sections": sections, "labels": labels}})
+        current = song_preview.prepared_form(source, original, cache_dir, saved=draft, use_saved=True)
+        if current is None:
+            raise ValueError("The analysis cache disappeared. Prepare the song again.")
+        rows = song_preview.section_rows(current, draft)
+    def identity(row):
+        return row["start"], row["end"], row["manual"], row["label"]
+
+    def matches(selected_row, row):
+        if expected_rows is None:
+            return selected_row == row
+        return (identity(selected_row) == identity(row)
+                and (not selected_row["manual"] or selected_row["name"] == row["name"]))
+
+    if (len({identity(s) for s in selected}) != len(selected)
+            or any(not any(matches(s, row) for row in rows) for s in selected)):
         raise ValueError("The selected sections changed. Reopen the song and try again.")
     names = []
     with tempfile.TemporaryDirectory(prefix="amadeus-section-") as directory, sf.SoundFile(source) as audio:
@@ -249,6 +274,11 @@ def main() -> None:
                                   labels=request["labels"]))
         elif set(request) == {"snapshot", "selected", "analyse"} and request["analyse"] is True:
             result["names"] = reanalyse(sys.argv[1], request["snapshot"], request["selected"])
+        elif (set(request) == {"snapshot", "selected", "analyse", "expected_rows", "sections", "labels"}
+              and request["analyse"] is True):
+            result["names"] = reanalyse(sys.argv[1], request["snapshot"], request["selected"],
+                                        expected_rows=request["expected_rows"], sections=request["sections"],
+                                        labels=request["labels"])
         else:
             raise ValueError("Invalid section change request.")
     json.dump(result, sys.stdout)

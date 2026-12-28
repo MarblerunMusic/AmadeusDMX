@@ -6,6 +6,19 @@ namespace AmadeusKit.Tests;
 public sealed class SongPreviewTests
 {
     [Fact]
+    public void DirtyStateTracksSavedSectionAndDisplayNameChanges()
+    {
+        SongPreviewSection[] original = [new(0, 4, "intro", false)];
+        var saved = new SongFormState(original, []);
+        var changed = SongFormEditor.Label(saved, original, 4, [0], ["verse"]);
+        var renamed = SongFormEditor.Rename(saved, original, 4, [0], "Opening");
+        Assert.True(SongFormEditor.SameEdits(saved, new SongFormState(original, [])));
+        Assert.False(SongFormEditor.SameEdits(saved, changed));
+        Assert.False(SongFormEditor.SameEdits(saved, renamed));
+        Assert.True(SongFormEditor.SameEdits(saved, SongFormEditor.Rename(renamed, original, 4, [0], null)));
+    }
+
+    [Fact]
     public void EverySongSectionHasADistinctColor()
     {
         string[] names = ["intro", "verse", "prechorus", "chorus", "bridge", "instrumental",

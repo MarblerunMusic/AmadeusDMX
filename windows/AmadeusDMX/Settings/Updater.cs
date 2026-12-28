@@ -29,7 +29,7 @@ public sealed class Updater : IUpdater
     readonly SynchronizationContext? _ui = SynchronizationContext.Current;
     Updates? _rules;
     Func<XamlRoot?> _root = () => null;
-    Action _quit = () => { };
+    Func<Task<bool>> _quit = () => Task.FromResult(false);
     bool _busy, _quitting;
     (AppCastItem Item, string Path)? _downloaded;   // downloaded in the background: installed when you quit
     TaskCompletionSource<string?>? _download;
@@ -80,7 +80,20 @@ public sealed class Updater : IUpdater
         {
             if (_quitting) return Task.CompletedTask;  // installing at quit: the app is closing already (and its UI thread waits)
             var done = new TaskCompletionSource();
-            Post(() => { if (!_quitting) { _quitting = true; _quit(); } done.TrySetResult(); });
+            Post(async () =>
+            {
+                try
+                {
+                    if (!_quitting && !await _quit())
+                    {
+                        done.TrySetCanceled();
+                        return;
+                    }
+                    _quitting = true;
+                    done.TrySetResult();
+                }
+                catch (Exception e) { done.TrySetException(e); }
+            });
             return done.Task;
         };
     }
@@ -101,7 +114,13 @@ public sealed class Updater : IUpdater
     {
         _rules = model.Updates;
         _root = () => window.Root;
-        _quit = () => { window.Close(); Application.Current.Exit(); };
+        _quit = async () =>
+        {
+            if (!await window.ConfirmSongLeave()) return false;
+            window.Close();
+            Application.Current.Exit();
+            return true;
+        };
         var asked = false;
         window.Activated += async (_, _) =>
         {
@@ -322,8 +341,8 @@ public sealed class Updater : IUpdater
         if (_rules?.ShouldPostponeInstall(Now) == true)
         {
             if (quiet) return;  // the status says it waits for the show
-            _ = Dialogs.Alert(_root(), L("The update installs when the show stops"),
-                L("Amadeus DMX never restarts during a show: the update is ready and installs as soon as you stop the show."));
+            _ = Dialogs.Alert(_root(), L("The update is waiting"),
+                L("The update installs after the show stops and unsaved song changes are resolved."));
             return;
         }
         Now();

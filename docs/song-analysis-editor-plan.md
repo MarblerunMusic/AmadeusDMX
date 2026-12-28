@@ -134,6 +134,8 @@ capabilities.
 
 ### 4. Waveform and form editor
 
+- [x] On Windows, keep section edits as a draft until Ctrl+S and ask whether to save before leaving.
+  Ctrl+wheel zooms, dragging the waveform seeks, playback has keyboard shortcuts, and coloured lines mark section changes.
 - [x] Change an existing section's label or return that interval to automatic in the Windows preview. The editor uses
   the existing section names, preserves other saved intervals and their shared/copy scope, and refuses stale changes.
   Changes apply when the song next loads; choosing independent copy edits in the UI is still to come.
