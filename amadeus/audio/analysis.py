@@ -102,8 +102,13 @@ def readable_audio(path: str | Path, cache_dir: str | Path = paths.CACHE) -> Pat
     tool = ffmpeg()
     if tool:
         print(f"Decoding {path.name} with ffmpeg …")
-        subprocess.run([tool, "-loglevel", "error", "-y", "-i", str(path), str(out)], check=True,
-                       stdin=subprocess.DEVNULL, **_no_window())  # fmt: skip
+        part = system._temporary(out)
+        try:
+            subprocess.run([tool, "-loglevel", "error", "-y", "-i", str(path), "-f", "wav", str(part)], check=True,
+                           stdin=subprocess.DEVNULL, **_no_window())  # fmt: skip
+            system.replace(part, out)
+        finally:
+            part.unlink(missing_ok=True)
         return out
     if sys.platform == "win32":
         from amadeus.audio import winmf
@@ -179,7 +184,9 @@ def analyze(
     tempo: str | None = None,
     *,
     _refresh: bool = False,
+    cache_only: bool = False,
 ) -> Analysis:
+    """Analyse a track. `cache_only` prepares the automatic audio cache without genre, form or a light show."""
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(exist_ok=True)
     original = Path(path)
@@ -188,8 +195,8 @@ def analyze(
     if not _refresh and npz_path.exists() and json_path.exists():
         a = _load(npz_path, json_path)
         if not tempo and halftime.heard(a):  # the separated drums play half time: the grid at half the tempo
-            return analyze(original, cache_dir, verbose, tempo="half")
-        return _finish(a, path, original, cache_dir, verbose, tempo)
+            return analyze(original, cache_dir, verbose, tempo="half", cache_only=cache_only)
+        return a if cache_only else _finish(a, path, original, cache_dir, verbose, tempo)
 
     log = print if verbose else (lambda *a, **k: None)
     log(f"Analysing {path.name} …")
@@ -315,8 +322,8 @@ def analyze(
     _save(a, npz_path, json_path)
     if not tempo and halftime.heard(a):
         log(f"  half time: the snare on every fourth beat, the kick sparse: {a.bpm / 2:.1f} BPM")
-        return analyze(original, cache_dir, verbose, tempo="half")
-    return _finish(a, path, original, cache_dir, verbose, tempo)
+        return analyze(original, cache_dir, verbose, tempo="half", cache_only=cache_only)
+    return a if cache_only else _finish(a, path, original, cache_dir, verbose, tempo)
 
 
 def _bar_chroma(chroma: np.ndarray, fps: float, db_times: np.ndarray) -> np.ndarray:

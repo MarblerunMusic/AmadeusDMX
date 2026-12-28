@@ -100,6 +100,9 @@ capabilities.
 - [ ] Run a bounded background preparation queue that analyses and separates without invoking a director, writing a
   show or making network requests. Resolve the genre-detection path explicitly: existing detection may use the
   Decisions API, so offline preparation must disable that path rather than merely omit the director.
+- [x] Add an offline, cache-only audio-analysis worker that skips genre detection and show generation, and make
+  interrupted ffmpeg decodes safe to retry. The worker is not connected to the Songs page yet; scheduling, live-show
+  coordination, and offline instrument separation are still needed.
 - [ ] Show per-song and overall progress, failures, cancellation/retry, missing models, and storage requirements.
   Keep the interface responsive; coordinate resource use with any live show and avoid duplicate jobs.
 - [ ] Test real cached and uncached files, partial failures, cancellation, repeat runs and offline/no-model cases.
