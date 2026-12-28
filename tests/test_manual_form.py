@@ -234,6 +234,68 @@ def test_the_engine_switches_at_the_manually_chosen_boundary(cached_track):
     assert engine.decision_at(end)[1].section != "breakdown"
 
 
+def test_offline_preparation_and_saved_edits_reach_real_shows(tmp_path, monkeypatch):
+    from amadeus.audio import hits, instruments, notes
+    from amadeus.timecode import tape
+
+    song = tmp_path / "song.wav"
+    sr = 22050
+    t = np.arange(sr * 20) / sr
+    sf.write(song, 0.5 * np.sin(2 * np.pi * 100 * t) * np.exp(-((t % 0.5) / 0.08)), sr)
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(pipeline, "CACHE", cache)
+    monkeypatch.setattr(edits, "DIR", tmp_path / "edits")
+    monkeypatch.setattr(genre, "OVERRIDES", tmp_path / "genres.json")
+    monkeypatch.setattr(stems, "STEMS_DIR", tmp_path / "stems")
+    monkeypatch.setattr(instruments, "MODELS", tmp_path / "no-models")
+    monkeypatch.setattr(instruments, "OLD_MODELS", tmp_path / "no-old-models")
+    monkeypatch.setattr(tape, "DIR", tmp_path / "shows")
+    monkeypatch.setattr(notes, "available", lambda: False)
+    monkeypatch.setattr(halftime, "heard", lambda a: False)
+    monkeypatch.setattr(genre, "from_model", lambda *args: pytest.fail("unexpected online genre lookup"))
+    load_hits = hits.load_or_detect
+    monkeypatch.setattr(hits, "load_or_detect", lambda path: load_hits(path, cache))
+
+    automatic = analysis.analyze(song, cache_dir=cache, verbose=False, cache_only=True)
+    genre.set_track_override(song, "techno")
+    start, end = 2.0, 7.0
+    track = edits.identify(song)
+    rig = load_rig("tests/sets/small.json")
+    legacy = tape.DIR / f"song.{tape.rig_id(rig)}.timecode.json"
+    legacy.parent.mkdir()
+    legacy.write_text('{"legacy":true}', encoding="utf-8")
+
+    for label in ("instrumental", "prechorus"):
+        edits.save(track, edits.SongEdits(automatic.duration, (edits.Section(start, end, label),)), scope="copy")
+        for director in ("rules", "timecode"):
+            a, plan = pipeline.get_plan(song, director, False, rig=rig)
+            assert (a.genre, a.genre_source) == ("techno", "you")
+            engine = Engine(a, plan, rig, real_output=False)
+            assert engine.decision_at(start)[1].section == label
+            assert engine.decision_at(end)[1].section != label
+            if director == "timecode":
+                assert any(s["name"] == label and s["start"] == start for s in engine.tc_tape["sections"])
+                assert tape.load(tape.path_for(song, rig))["key"] == engine.tc_tape["key"]
+
+    previous_key = engine.tc_tape["key"]
+    genre.set_track_override(song, "house")
+    analysis.analyze(song, cache_dir=cache, verbose=False, cache_only=True, _refresh=True)
+    npz, metadata = analysis.cache_paths(song, cache)
+    assert not any(p.manual_section for p in analysis._load(npz, metadata).phrases)
+    a, plan = pipeline.get_plan(song, "timecode", False, rig=rig)
+    updated = Engine(a, plan, rig, real_output=False)
+    assert (a.genre, a.genre_source) == ("house", "you")
+    assert updated.decision_at(start)[1].section == "prechorus"
+    assert updated.tc_tape["key"] != previous_key
+
+    edits.use_shared(track)
+    restored, _ = pipeline.get_plan(song, "rules", False, rig=rig)
+    assert restored.genre == "house"
+    assert not any(p.manual_section for p in restored.phrases)
+    assert edits.load_file(song) is None
+    assert legacy.read_text(encoding="utf-8") == '{"legacy":true}'
+
+
 def test_timecode_cache_includes_manual_labels_even_when_the_plan_looks_the_same(monkeypatch):
     a = synthetic_analysis()
     a.path = ""

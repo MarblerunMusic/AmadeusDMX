@@ -71,4 +71,16 @@ public sealed class SongBrowserTests
         Assert.ThrowsAny<IOException>(() => store.Add([], t.Root));
         Assert.Equal("", File.ReadAllText(Path.Combine(t.Root, "not-a-directory")));
     }
+
+    [Fact]
+    public void PreparationStatusAcceptsSpecificCacheProblemsAndRejectsUnknownOnes()
+    {
+        const string json = """[{"path":"song.wav","analysis":"stale","stems":"incomplete","error":null}]""";
+        var result = Assert.Single(SongPreparationStatuses.Parse(json, ["song.wav"]));
+        Assert.Equal("stale", result.Analysis);
+        Assert.Equal("incomplete", result.Stems);
+        Assert.Throws<System.Text.Json.JsonException>(() =>
+            SongPreparationStatuses.Parse(json.Replace("incomplete", "stale"), ["song.wav"]));
+        Assert.Throws<System.Text.Json.JsonException>(() => SongPreparationStatuses.Parse(json, ["other.wav"]));
+    }
 }

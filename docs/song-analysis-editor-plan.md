@@ -43,6 +43,51 @@ capabilities.
   [`architecture.md`](architecture.md). A live DJ integration is not necessarily a DJ library or beatgrid importer,
   so the format and availability of each library and grid need separate verification.
 
+### Current preparation and planning data flow
+
+- [`analysis.py`](../amadeus/audio/analysis.py) uses the original file when it is readable, or caches a decoded WAV
+  for other formats. The decoded cache is keyed by original path, size and modification time; automatic analysis
+  caches are keyed by the readable file's path, size and modification time, analysis version and tempo choice.
+  Moving a file can therefore require preparing it again even when its byte-identical saved edits remain available.
+- Audio-only preparation writes automatic analysis without a genre or show. Normal analysis loads the original
+  file's saved edits, attaches available notes and vocal information from the readable file's
+  [`stems.py`](../amadeus/audio/stems.py) cache, determines genre and automatic form, then overlays manual section
+  intervals. Stem caches are also location- and metadata-based. Older analysis missing measurements needed for
+  edited sections is refreshed; the automatic cache itself does not become the edited form.
+- [`edits.py`](../amadeus/audio/edits.py) stores versioned sections separately from caches, shared by full file
+  bytes unless a location-specific copy exists. [`genre.py`](../amadeus/audio/genre.py) stores manual genres by
+  file bytes, with a legacy filename-based fallback. Changing file bytes, including tags, changes the current
+  content identity. Recovery after such a change still needs a safe design.
+- [`pipeline.py`](../amadeus/pipeline.py) receives the finished analysis for live, single-track and timecode
+  planning. Its plan key includes the section/measurement signature for manually edited forms and the selected
+  manual genre; an editor-only custom display name does not change lighting or invalidate a plan.
+  [`show/tracks.py`](../amadeus/show/tracks.py) retains already prepared shows in memory and can replan after stems
+  finish; edits are not a live replacement of an already installed show.
+- [`timecode/build.py`](../amadeus/timecode/build.py) uses the same planning path; the
+  [`timecode engine`](../amadeus/engine/timecode.py) checks a separate show key before loading or rewriting cues.
+  [`tape.py`](../amadeus/timecode/tape.py) identifies a generated show by the original file's content and location,
+  plus the rig. Older shows with only a filename and rig are retained but not automatically reused: they cannot be
+  attributed safely, so a new show is generated. A mismatched show key still causes a rewrite, which would not
+  preserve future hand-edited cues. The separate baked DMX file is only rewritten when baking.
+
+### Override and regeneration rules
+
+- The automatic analysis is disposable; sections and display labels are a separate sparse layer. A copy-specific
+  layer takes precedence over shared edits, and automatic form fills the remaining intervals. Custom display names
+  do not change lighting. A manual genre overrides detection for identical files; choosing automatic suppresses the
+  legacy filename fallback for those bytes.
+- Resetting a section removes its manual interval so that automatic analysis supplies it again. Returning an
+  independent copy to shared sections removes that copy's layer, revealing the current shared layer or automatic
+  form. Resetting the genre is separate and does not remove sections. These choices must not erase unrelated edits.
+- Reanalysis, completed stems and updated models can change the automatic measurements or form, but do not write
+  over saved manual sections or genre choices. Reapply the manual layer after automatic form and recalculate
+  measurements for its spans. Analysis versions select new audio caches; stem caches do not currently identify every
+  model change, so upgrading a model does not itself guarantee that existing stems are regenerated.
+- Planning must use the finished form and genre, with changed inputs invalidating dependent plans and generated
+  cues. An already playing show changes on its next load. For a future lighting editor, preserve any manually edited
+  show when regeneration is needed: keep the original and let the user explicitly choose or reconcile a regenerated
+  version rather than silently overwrite it. This preservation policy is not implemented yet.
+
 ## Phased checklist
 
 ### 0. Agree the first milestone
@@ -72,17 +117,19 @@ capabilities.
   their existing caches. This one-time refresh can take time and should eventually be surfaced in preparation UI.
 - [x] On Windows, explicitly recover independent copy edits after a move or rename when the file is byte-identical.
   Choose the original location; the original and shared records remain unchanged. Recovery for changed bytes remains open.
-- [ ] Trace the existing analysis, genre override, stems and plan/timecode cache paths end to end, including decoded
-  audio and existing tracks, before choosing storage and identity rules.
+- [x] Trace the existing analysis, genre override, stems and plan/timecode cache paths end to end, including decoded
+  audio and existing tracks. The current flow and unresolved identity risks are recorded above.
 - [ ] Design versioned, durable per-track manual edits separately from disposable analysis caches. Define how files
   moved, renamed, replaced, duplicated, deleted or on removable/network drives are identified and recovered; never
   silently apply an edit to the wrong recording.
-- [ ] Define how detected data and individual manual corrections combine, how to reset to automatic, and how
+- [x] Define how detected data and individual manual corrections combine, how to reset to automatic, and how
   reanalysis, stem completion, model upgrades and genre changes preserve user work.
 - [ ] Apply overrides consistently before every relevant live, single-track and timecode planning path. Recompute
   dependent data and invalidate cached plans/shows when timing, section labels or genre change. Decide how to handle
   an already-generated show without silently losing future hand edits.
-- [ ] Add focused tests for persistence, precedence, stale caches, missing/moved files and unchanged behavior when
+  Generated timecode shows now use content and location identity rather than filename alone; legacy shows are
+  retained, not reassigned. Preserving future hand-edited cues across regeneration remains open.
+- [x] Add focused tests for persistence, precedence, stale caches, missing/moved files and unchanged behavior when
   no overrides exist. Deliver a small vertical slice proving a saved correction affects a real show.
 
 ### 2. Song browser and offline preparation
@@ -97,8 +144,9 @@ capabilities.
 - [ ] Display separate, accurate analysis and stem statuses, including missing, queued, in progress, complete,
   failed and stale where applicable; distinguish preparation from light-show generation.
   Windows shows current-version cache snapshots and queued, running and failed states for both audio and instruments.
-  It checks cache structure, not every byte. Stale reasons and full
-  verification still need to be added.
+  It identifies incomplete current caches and prior-version audio caches when the current source path and metadata
+  still match. It checks cache structure, not every byte. Older caches for changed or moved files and stale instrument
+  caches cannot yet be identified reliably; broader stale reasons and full verification remain open.
 - [x] Support multi-selection including Shift-click, and a context action on selected songs or a folder. Folder
   preparation includes files directly in that folder, not subfolders; the menu says so.
 - [x] Run a bounded background preparation queue that analyses and separates without invoking a director, writing a
@@ -116,7 +164,10 @@ capabilities.
   of an invented percentage; completion and failures remain visible when leaving the Songs page.
 - [ ] Show per-song and overall progress, failures, cancellation/retry, missing models, and storage requirements.
   Keep the interface responsive; coordinate resource use with any live show and avoid duplicate jobs.
-- [ ] Test real cached and uncached files, partial failures, cancellation, repeat runs and offline/no-model cases.
+  Windows shows each active song's measured stage, completed-step progress, all errors and stopped steps, and can
+  retry failed or stopped steps without repeating successful ones. Instrument storage is an estimate, not a
+  per-selection disk-space calculation; full storage requirements and remaining queue refinements are still open.
+- [x] Test real cached and uncached files, partial failures, cancellation, repeat runs and offline/no-model cases.
 
 ### 3. VirtualDJ library integration
 

@@ -13,6 +13,9 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- Generated timecode shows for different songs with the same filename no longer overwrite one another. Existing shows are kept, and a new show is generated on first use.
+- **Windows:** **Songs** now flags incomplete preparation caches and older analysis versions so you know when to prepare them again.
+- **Windows:** see preparation progress beside each song, review all preparation errors and retry only failed or stopped steps.
 - **Windows:** recover a song's independent section edits after moving or renaming an identical file, without removing the original edits.
 - **Windows:** the sidebar shows song preparation, audio-reading and instrument-separation progress, plus song loading and saving activity.
 - **Windows:** pressing Ctrl+S in the song editor shows when saving finishes, or explains if it failed.
@@ -70,6 +73,9 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- Los shows de timecode generados para canciones distintas con el mismo nombre de archivo ya no se sobrescriben. Los shows existentes se conservan y se genera uno nuevo al usarlos por primera vez.
+- **Windows:** **Canciones** ahora señala las cachés de preparación incompletas y las versiones anteriores del análisis para que sepas cuándo preparar de nuevo.
+- **Windows:** ve el progreso de preparación junto a cada canción, revisa todos los errores y reintenta solo los pasos fallidos o detenidos.
 - **Windows:** recupera los cambios independientes de secciones de una canción después de mover o renombrar un archivo idéntico, sin eliminar los cambios originales.
 - **Windows:** la barra lateral muestra el progreso de preparación de canciones, lectura de audio y separación de instrumentos, además de la carga y el guardado de canciones.
 - **Windows:** al presionar Ctrl+S en el editor de canciones, verás cuándo termina el guardado o por qué falló.

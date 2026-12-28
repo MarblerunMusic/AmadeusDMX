@@ -43,10 +43,16 @@ public static class SongPreparationStatuses
         var stdout = await output;
         var stderr = await error;
         if (process.ExitCode != 0) throw new InvalidOperationException($"Status reader failed: {stderr.Trim()}");
-        var results = JsonSerializer.Deserialize<List<SongPreparationStatus>>(stdout)
+        return Parse(stdout, paths);
+    }
+
+    internal static IReadOnlyList<SongPreparationStatus> Parse(string json, IReadOnlyList<string> paths)
+    {
+        var results = JsonSerializer.Deserialize<List<SongPreparationStatus>>(json)
             ?? throw new JsonException("The status reader returned no results.");
         if (results.Count != paths.Count || results.Where((result, i) => result.Path != paths[i]).Any()
-            || results.Any(r => r.Analysis is not ("cached" or "missing" or "error") || r.Stems is not ("cached" or "missing" or "error")))
+            || results.Any(r => r.Analysis is not ("cached" or "missing" or "error" or "incomplete" or "stale")
+                || r.Stems is not ("cached" or "missing" or "error" or "incomplete")))
             throw new JsonException("The status reader returned invalid results.");
         return results;
     }

@@ -1,4 +1,4 @@
-"""A timecode show on disk: `config/shows/<track>.<rig>.timecode.json`, the cues of one song on one set and rig.
+"""A timecode show on disk: `config/shows/<track>.<identity>.<rig>.timecode.json`.
 
 The file holds what the show was written from (the score's lanes, the casting, the sections and who plays in
 each) and the cues themselves: per cue its time, its lights, level, hold, release, colour and the lane it plays;
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -30,10 +31,24 @@ def rig_id(rig: dict) -> str:
     return hashlib.sha1(json.dumps(ids).encode()).hexdigest()[:8]
 
 
-def path_for(track: str | Path, rig: dict) -> Path:
+def path_for(track: str | Path, rig: dict, *, require_file: bool = False) -> Path:
+    from amadeus.audio import edits
+
+    if not track:
+        key = "missing:"
+    else:
+        track = Path(track)
+        try:
+            identity = edits.identify(track)
+            key = f"{identity.content}:{identity.location}"
+        except FileNotFoundError:
+            if require_file:
+                raise
+            key = f"missing:{os.path.normcase(str(track.resolve()))}"
+    track_id = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
     stem = Path(track).name.split(".decoded")[0].removesuffix(".wav")
     stem = re.sub(r"\.[0-9a-f]{8}$", "", stem)  # (a decoded copy's name carries its source's hash)
-    return system.fit(DIR, stem, f".{rig_id(rig)}.timecode.json", name_room=5, path_room=5)  # (.dmx.npz)
+    return system.fit(DIR, stem, f".{track_id}.{rig_id(rig)}.timecode.json", name_room=5, path_room=5)  # (.dmx.npz)
 
 
 def load(path: Path, key: str | None = None) -> dict | None:

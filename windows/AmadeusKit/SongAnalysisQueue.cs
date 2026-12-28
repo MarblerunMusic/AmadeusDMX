@@ -41,6 +41,7 @@ public sealed class SongAnalysisQueue
     public bool WasStopped { get; private set; }
     public bool StopRequested { get { lock (_gate) return _stopRequested; } }
     public string? StopError { get; private set; }
+    public bool CanRetry => !IsRunning && _items.Any(item => item.State is SongAnalysisState.Failed or SongAnalysisState.Cancelled);
 
     public void Start(Workspace workspace, IEnumerable<string> paths, IEnumerable<SongPreparationKind>? kinds = null)
     {
@@ -54,6 +55,26 @@ public sealed class SongAnalysisQueue
 
     public void DownloadModel(Workspace workspace) =>
         StartItems(workspace, [new SongAnalysisItem("", SongAnalysisState.Queued, Kind: SongPreparationKind.ModelDownload)]);
+
+    public void RetryUnfinished()
+    {
+        Workspace workspace;
+        lock (_gate)
+        {
+            if (!CanRetry || Workspace is not { } current)
+                throw new InvalidOperationException("There are no unfinished preparation steps to retry.");
+            workspace = current;
+            for (var i = 0; i < _items.Count; i++)
+                if (_items[i].State is SongAnalysisState.Failed or SongAnalysisState.Cancelled)
+                    _items[i] = _items[i] with { State = SongAnalysisState.Queued, Error = null, Progress = null };
+            _stopRequested = false;
+            StopError = null;
+            WasStopped = false;
+            IsRunning = true;
+        }
+        Changed?.Invoke();
+        _ = Run(workspace);
+    }
 
     void StartItems(Workspace workspace, IEnumerable<SongAnalysisItem> items)
     {
@@ -84,6 +105,7 @@ public sealed class SongAnalysisQueue
                 lock (_gate)
                 {
                     if (_stopRequested) break;
+                    if (_items[index].State != SongAnalysisState.Queued) continue;
                     job = _start(workspace, _items[index].Path, _items[index].Kind);
                     _job = job;
                 }

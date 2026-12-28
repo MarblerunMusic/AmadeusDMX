@@ -198,17 +198,7 @@ public sealed class SongActivityFooter(AppModel model)
             else if (queue.IsRunning && queue.StopRequested) text = L("Stopping song preparation…");
             else if (queue.IsRunning && current is not null)
             {
-                var stage = current.Progress switch
-                {
-                    { Stage: "audio_scan", Percent: { } p } => L("Reading audio for analysis: {0}%", p),
-                    { Stage: "audio_finishing" } => L("Finishing audio analysis…"),
-                    { Stage: "instruments", Percent: { } p } => L("Separating instruments: ~{0}%", p),
-                    { Stage: "instruments_finishing" } => L("Saving separated instruments…"),
-                    { Stage: "instruments_restart" } => L("Restarting separation on the processor…"),
-                    _ when current.Kind == SongPreparationKind.Audio => L("Loading audio for analysis…"),
-                    _ when current.Kind == SongPreparationKind.Instruments => L("Loading instrument separation…"),
-                    _ => L("Downloading the instrument model…"),
-                };
+                var stage = Formatting.SongPreparationStage(current);
                 text = current.Kind == SongPreparationKind.ModelDownload ? stage
                     : L("{0} ({1}/{2})", System.IO.Path.GetFileName(current.Path), finished + 1, queue.Items.Count)
                       + "\n" + stage;

@@ -321,7 +321,8 @@ class TimecodeMixin(LightshowMixin):
             return super()._cine_events()
         self._cine_pictures()  # (the moves name them: made before the cinematic program would)
         key = self.tc_key()
-        path = tape.path_for(self.a.path, self.rig)
+        original = getattr(self.a, "original_path", "")
+        path = tape.path_for(original or self.a.path, self.rig, require_file=bool(original))
         saved = None if self.tc_rebuild else tape.load(path, key)
         self.tc_from = "saved" if saved is not None else "written"
         if saved is None:

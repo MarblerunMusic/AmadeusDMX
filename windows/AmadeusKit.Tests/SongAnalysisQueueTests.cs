@@ -229,6 +229,63 @@ public sealed class SongAnalysisQueueTests
     }
 
     [Fact]
+    public async Task RetryRunsOnlyFailedAndStoppedStepsWithoutRepeatingCompletedWork()
+    {
+        using var workspace = new TempWorkspace();
+        var jobs = new List<Job>();
+        var started = new List<(string, SongPreparationKind)>();
+        var queue = new SongAnalysisQueue((_, path, kind) =>
+        {
+            started.Add((path, kind));
+            var job = new Job();
+            jobs.Add(job);
+            return job;
+        });
+        queue.Start(workspace.Ws, ["first.wav", "second.wav"],
+            [SongPreparationKind.Audio, SongPreparationKind.Instruments]);
+        jobs[0].Finish();
+        await Until(queue, () => jobs.Count == 2);
+        jobs[1].Report("instruments", 30);
+        jobs[1].Finish("model missing");
+        await Until(queue, () => jobs.Count == 3);
+        jobs[2].Finish();
+        await Until(queue, () => jobs.Count == 4);
+        Assert.True(queue.StopAndWait());
+        await Until(queue, () => !queue.IsRunning);
+        Assert.True(queue.CanRetry);
+
+        queue.RetryUnfinished();
+        Assert.False(queue.CanRetry);
+        Assert.False(queue.WasStopped);
+        Assert.False(queue.StopRequested);
+        Assert.Equal(("first.wav", SongPreparationKind.Instruments), started[4]);
+        Assert.Null(queue.Items[1].Error);
+        Assert.Null(queue.Items[1].Progress);
+        jobs[4].Finish();
+        await Until(queue, () => jobs.Count == 6);
+        Assert.Equal(("second.wav", SongPreparationKind.Instruments), started[5]);
+        jobs[5].Finish();
+        await Until(queue, () => !queue.IsRunning);
+        Assert.All(queue.Items, item => Assert.Equal(SongAnalysisState.Complete, item.State));
+        Assert.False(queue.CanRetry);
+        Assert.Equal(6, started.Count);
+    }
+
+    [Fact]
+    public async Task RetryRequiresAnUnfinishedIdleQueue()
+    {
+        using var workspace = new TempWorkspace();
+        var job = new Job();
+        var queue = new SongAnalysisQueue((_, _) => job);
+        Assert.Throws<InvalidOperationException>(queue.RetryUnfinished);
+        queue.Start(workspace.Ws, ["song.wav"]);
+        Assert.Throws<InvalidOperationException>(queue.RetryUnfinished);
+        job.Finish();
+        await Until(queue, () => !queue.IsRunning);
+        Assert.Throws<InvalidOperationException>(queue.RetryUnfinished);
+    }
+
+    [Fact]
     public async Task ModelDownloadUsesTheSameCancelableQueue()
     {
         using var workspace = new TempWorkspace();
@@ -241,5 +298,29 @@ public sealed class SongAnalysisQueueTests
         await Until(queue, () => !queue.IsRunning);
         Assert.True(job.Stopped);
         Assert.Equal(SongAnalysisState.Cancelled, Assert.Single(queue.Items).State);
+    }
+
+    [Fact]
+    public async Task FailedModelDownloadCanBeRetriedExplicitly()
+    {
+        using var workspace = new TempWorkspace();
+        var jobs = new List<Job>();
+        var kinds = new List<SongPreparationKind>();
+        var queue = new SongAnalysisQueue((_, _, kind) =>
+        {
+            kinds.Add(kind);
+            var job = new Job();
+            jobs.Add(job);
+            return job;
+        });
+        queue.DownloadModel(workspace.Ws);
+        jobs[0].Finish("offline");
+        await Until(queue, () => !queue.IsRunning);
+        Assert.True(queue.CanRetry);
+        queue.RetryUnfinished();
+        jobs[1].Finish();
+        await Until(queue, () => !queue.IsRunning);
+        Assert.Equal([SongPreparationKind.ModelDownload, SongPreparationKind.ModelDownload], kinds);
+        Assert.Equal(SongAnalysisState.Complete, Assert.Single(queue.Items).State);
     }
 }

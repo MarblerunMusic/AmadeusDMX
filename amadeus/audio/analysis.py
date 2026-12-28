@@ -50,14 +50,24 @@ ANALYSIS_VERSION = 53
 HARD_AGREE = 0.5  # a hard track takes the one-tempo grid when this share of the tracker's beats is on it
 
 
-def cache_paths(path: Path, cache_dir: Path, tempo: str | None = None):
-    st = path.stat()
+def _cache_paths(path: Path, cache_dir: Path, tempo: str | None, version: int, st, resolved: Path):
     key = hashlib.sha1(
-        f"{path.resolve()}|{st.st_size}|{st.st_mtime}|{ANALYSIS_VERSION}|{tempo or ''}".encode()
+        f"{resolved}|{st.st_size}|{st.st_mtime}|{version}|{tempo or ''}".encode()
     ).hexdigest()[:12]
     tail = f".{key}.analysis"
     base = system.fit(cache_dir, path.stem, tail, name_room=5, path_room=5)
     return Path(f"{base}.npz"), Path(f"{base}.json")
+
+
+def cache_paths(path: Path, cache_dir: Path, tempo: str | None = None):
+    return _cache_paths(path, cache_dir, tempo, ANALYSIS_VERSION, path.stat(), path.resolve())
+
+
+def previous_cache_paths(path: Path, cache_dir: Path):
+    """Earlier analysis versions for the same path and current file metadata."""
+    st, resolved = path.stat(), path.resolve()
+    for version in range(ANALYSIS_VERSION - 1, 0, -1):
+        yield _cache_paths(path, cache_dir, None, version, st, resolved)
 
 
 FFMPEG_PLACES = ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg")  # Homebrew (Apple Silicon, Intel)

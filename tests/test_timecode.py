@@ -299,6 +299,78 @@ def test_a_show_written_for_another_rig_is_written_again(show, tmp_path, monkeyp
     assert len(again.tc_tape["cues"]) == len(e.tc_tape["cues"])
 
 
+def test_show_paths_distinguish_same_names_copies_and_replacements(tmp_path, monkeypatch):
+    monkeypatch.setattr(tape, "DIR", tmp_path / "shows")
+    rig = load_rig("tests/sets/small.json")
+    first = tmp_path / "one" / "song.wav"
+    second = tmp_path / "two" / "song.wav"
+    first.parent.mkdir()
+    second.parent.mkdir()
+    first.write_bytes(b"first recording")
+    second.write_bytes(b"second recording")
+    first_path = tape.path_for(first, rig)
+    second_path = tape.path_for(second, rig)
+    assert first_path != second_path
+    tape.save(first_path, {"version": tape.VERSION, "key": "first", "cues": []})
+    tape.save(second_path, {"version": tape.VERSION, "key": "second", "cues": []})
+
+    second.write_bytes(first.read_bytes())
+    assert tape.path_for(second, rig) not in (first_path, second_path)
+    first.write_bytes(b"replacement recording")
+    assert tape.path_for(first, rig) not in (first_path, second_path)
+    assert tape.load(first_path)["key"] == "first"
+    assert tape.load(second_path)["key"] == "second"
+    first.unlink()
+    with pytest.raises(FileNotFoundError):
+        tape.path_for(first, rig, require_file=True)
+
+
+def test_timecode_keeps_same_named_tracks_separate_and_reuses_each(tmp_path, monkeypatch):
+    from amadeus import pipeline
+    from amadeus.timecode import build
+
+    monkeypatch.setattr(tape, "DIR", tmp_path / "shows")
+    monkeypatch.setattr(notelib, "available", lambda: False)
+    rig = load_rig("tests/sets/small.json")
+    sources = [tmp_path / "one" / "song.wav", tmp_path / "two" / "song.wav"]
+    engines = []
+    for i, source in enumerate(sources):
+        source.parent.mkdir()
+        source.write_bytes(f"recording {i}".encode())
+        decoded = source.with_name("song.decoded.wav")
+        decoded.write_bytes(f"decoded {i}".encode())
+        a = tune()
+        a.path = str(decoded)
+        a.original_path = str(source)
+        engine = Engine(a, direct(a, TimecodeDirector(), verbose=False), rig, real_output=False)
+        engines.append(engine)
+        assert engine.tc_from == "written"
+        assert tape.path_for(source, rig).is_file()
+        assert not tape.path_for(decoded, rig).exists()
+
+    legacy = tape.DIR / f"song.{tape.rig_id(rig)}.timecode.json"
+    tape.save(legacy, dict(engines[0].tc_tape, cues=[]))
+    tape.path_for(sources[0], rig).unlink()
+    a = tune()
+    a.path = str(sources[0].with_name("song.decoded.wav"))
+    a.original_path = str(sources[0])
+    rebuilt = Engine(a, direct(a, TimecodeDirector(), verbose=False), rig, real_output=False)
+    assert rebuilt.tc_from == "written"
+    assert rebuilt.tc_tape["cues"] and tape.load(legacy)["cues"] == []
+
+    for source, original in zip(sources, engines):
+        a = tune()
+        a.path = str(source.with_name("song.decoded.wav"))
+        a.original_path = str(source)
+        again = Engine(a, direct(a, TimecodeDirector(), verbose=False), rig, real_output=False)
+        assert again.tc_from == "saved"
+        assert again.tc_tape["key"] == original.tc_tape["key"]
+
+    monkeypatch.setattr(pipeline, "separate_now", lambda wav: None)
+    monkeypatch.setattr(pipeline, "get_plan", lambda *args, **kwargs: (a, again.plan))
+    assert build.run(source, Path("tests/sets/small.json"), quiet=True) == tape.path_for(source, rig)
+
+
 def test_motifs_find_a_riff_again():
     bars = np.arange(0, 17, 2.0)
     t = np.concatenate([b + np.array([0, 0.5, 1.0, 1.5]) for b in bars[:-1]])

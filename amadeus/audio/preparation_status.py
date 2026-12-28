@@ -14,7 +14,24 @@ from amadeus import paths
 from amadeus.audio import analysis, stems
 
 
-def status(path: str | Path) -> dict[str, str]:
+class _AnalysisCacheFiles:
+    def __init__(self, directory: Path):
+        self.directory = directory
+        self.names: set[str] | None = None
+
+    def has_previous(self, source: Path) -> bool:
+        if self.names is None:
+            try:
+                self.names = {path.name for path in self.directory.iterdir() if path.name.endswith(".analysis.json")}
+            except FileNotFoundError:
+                self.names = set()
+        if not self.names:
+            return False
+        return any(meta.name in self.names and meta.is_file() and npz.is_file()
+                   for npz, meta in analysis.previous_cache_paths(source, self.directory))
+
+
+def status(path: str | Path, listing: _AnalysisCacheFiles | None = None) -> dict[str, str]:
     path = Path(path)
     try:
         path.stat()
@@ -33,7 +50,8 @@ def status(path: str | Path) -> dict[str, str]:
 
     errors = []
     try:
-        if npz.is_file() and meta.is_file():
+        has_npz, has_meta = npz.is_file(), meta.is_file()
+        if has_npz and has_meta:
             with meta.open(encoding="utf-8") as file:
                 info = json.load(file)
             if (not isinstance(info, dict) or not isinstance(info.get("phrases"), list)
@@ -48,13 +66,26 @@ def status(path: str | Path) -> dict[str, str]:
                 if not required.issubset(data.files):
                     raise ValueError("Incomplete analysis cache")
             analysed = "cached"
+        elif has_npz or has_meta:
+            analysed = "incomplete"
+        elif (listing or _AnalysisCacheFiles(paths.CACHE)).has_previous(source):
+            analysed = "stale"
         else:
             analysed = "missing"
     except (OSError, ValueError, EOFError, zipfile.BadZipFile) as error:
         analysed = "error"
         errors.append(f"Analysis: {error}")
     try:
-        split = "cached" if stems.cache_complete(source) else "missing"
+        if stems.cache_complete(source):
+            split = "cached"
+        else:
+            folder = stems._dir(source)
+            if not folder.is_dir():
+                split = "missing"
+            else:
+                partial = [folder / f"{name}{suffix}" for name in stems.NAMES for suffix in (".npy", ".part.npy")]
+                partial.append(folder / "notes.npz")
+                split = "incomplete" if any(path.is_file() for path in partial) else "missing"
     except (OSError, ValueError, EOFError, zipfile.BadZipFile) as error:
         split = "error"
         errors.append(f"Stems: {error}")
@@ -65,7 +96,8 @@ def main() -> None:
     requested = json.load(sys.stdin)
     if not isinstance(requested, list) or not all(isinstance(p, str) for p in requested):
         raise ValueError("Expected a list of song paths")
-    json.dump([{"path": path, **status(path)} for path in requested], sys.stdout, ensure_ascii=False)
+    listing = _AnalysisCacheFiles(paths.CACHE)
+    json.dump([{"path": path, **status(path, listing)} for path in requested], sys.stdout, ensure_ascii=False)
     sys.stdout.write("\n")
 
 
