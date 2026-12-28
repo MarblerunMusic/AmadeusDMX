@@ -227,6 +227,48 @@ def use_shared(track: Track, directory: Path | None = None) -> None:
         copy.unlink(missing_ok=True)
 
 
+def change_scope(
+    track: Track,
+    expected: LoadedEdits | None,
+    duration: float,
+    scope: str,
+    *,
+    directory: Path | None = None,
+    validate: Callable[[LoadedEdits | None], None] | None = None,
+) -> LoadedEdits | None:
+    """Make an independent snapshot or discard it in favour of the current shared edits."""
+    if scope not in ("copy", "shared"):
+        raise ValueError(f"Unknown song edit scope: {scope!r}")
+    _validate(SongEdits(duration, ()))
+    with _guard(track, directory):
+        _check(track)
+        current = _load(track, directory)
+        if current != expected:
+            raise ValueError("Song sections changed since opening. Reopen the song and try again.")
+        if (scope == "copy") == (current is not None and current.scope == "copy"):
+            raise ValueError("Song sections already use this scope.")
+        shared, copy = _paths(DIR if directory is None else Path(directory), track.content, track.location)
+        if scope == "copy":
+            result = LoadedEdits(current.edits if current else SongEdits(duration, ()), "copy")
+        else:
+            try:
+                result = LoadedEdits(_read(shared, track, "shared"), "shared")
+            except FileNotFoundError:
+                result = None
+        if result is not None:
+            _validate(result.edits)
+            if abs(result.edits.duration - duration) > 0.1:
+                raise ValueError("Song edit duration does not match the current analysis")
+        if validate is not None:
+            validate(result)
+        _check(track)
+        if scope == "copy":
+            _save(track, result.edits, "copy", directory)
+        else:
+            copy.unlink()
+        return result
+
+
 def change_section(
     track: Track,
     expected: LoadedEdits | None,

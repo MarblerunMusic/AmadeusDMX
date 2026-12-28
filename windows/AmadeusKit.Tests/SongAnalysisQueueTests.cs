@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace AmadeusKit.Tests;
 
 public sealed class SongAnalysisQueueTests
@@ -6,9 +8,11 @@ public sealed class SongAnalysisQueueTests
     {
         readonly TaskCompletionSource<string?> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<string?> Completion => _completion.Task;
+        public event Action<SongPreparationProgress>? Progress;
         public bool Stopped { get; private set; }
         public bool FailStop { get; set; }
         public void Finish(string? error = null) => _completion.TrySetResult(error);
+        public void Report(string stage, int? percent) => Progress?.Invoke(new(stage, percent));
         public void Stop()
         {
             if (FailStop) throw new InvalidOperationException("cannot stop");
@@ -23,8 +27,78 @@ public sealed class SongAnalysisQueueTests
         var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void Check() { if (condition()) changed.TrySetResult(); }
         queue.Changed += Check;
+        queue.ProgressChanged += Check;
         try { Check(); await changed.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
-        finally { queue.Changed -= Check; }
+        finally { queue.Changed -= Check; queue.ProgressChanged -= Check; }
+    }
+
+    [Fact]
+    public async Task ReportsCurrentProgressAndIgnoresUpdatesFromFinishedJobs()
+    {
+        using var workspace = new TempWorkspace();
+        var jobs = new List<Job>();
+        var queue = new SongAnalysisQueue((_, _) => { var job = new Job(); jobs.Add(job); return job; });
+        queue.Start(workspace.Ws, ["first.wav", "second.wav"]);
+        jobs[0].Report("audio_scan", 42);
+        await Until(queue, () => queue.Items[0].Progress?.Percent == 42);
+        jobs[0].Finish();
+        await Until(queue, () => jobs.Count == 2);
+        jobs[0].Report("audio_scan", 90);
+        jobs[1].Report("audio_finishing", null);
+        await Until(queue, () => queue.Items[1].Progress?.Stage == "audio_finishing");
+        Assert.Equal(42, queue.Items[0].Progress?.Percent);
+        jobs[1].Finish();
+        await Until(queue, () => !queue.IsRunning);
+    }
+
+    [Fact]
+    public void ValidatesWorkerProgressMessages()
+    {
+        Assert.True(SongAnalysisProcess.TryProgress("AMADEUS_PREPARATION audio_scan 42", out var progress));
+        Assert.Equal(new SongPreparationProgress("audio_scan", 42), progress);
+        Assert.True(SongAnalysisProcess.TryProgress("AMADEUS_PREPARATION instruments_finishing -", out _));
+        Assert.False(SongAnalysisProcess.TryProgress("AMADEUS_PREPARATION audio_scan 101", out _));
+        Assert.False(SongAnalysisProcess.TryProgress("AMADEUS_PREPARATION audio_finishing 50", out _));
+        Assert.False(SongAnalysisProcess.TryProgress("AMADEUS_PREPARATION unknown -", out _));
+    }
+
+    [Fact]
+    public async Task RealWorkerStreamsAudioProgressIntoTheQueue()
+    {
+        var root = EditorWorkspace.RepoRoot;
+        var python = Environment.GetEnvironmentVariable("AMADEUS_TEST_PYTHON") ?? Workspace.VenvPython(root);
+        if (!File.Exists(python)) return;
+        var temp = Directory.CreateTempSubdirectory("amadeus-progress-test-").FullName;
+        try
+        {
+            var song = Path.Combine(temp, "song.wav");
+            var start = new ProcessStartInfo(python)
+            {
+                WorkingDirectory = root, UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true,
+            };
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add("import sys,numpy as np,soundfile as sf; " +
+                "t=np.arange(22050*20)/22050; sf.write(sys.argv[1],0.5*np.sin(2*np.pi*100*t)*np.exp(-((t%0.5)/0.08)),22050)");
+            start.ArgumentList.Add(song);
+            using var generator = Process.Start(start)!;
+            var error = await generator.StandardError.ReadToEndAsync();
+            await generator.WaitForExitAsync();
+            Assert.True(generator.ExitCode == 0, error);
+            var queue = new SongAnalysisQueue();
+            var seen = new List<SongPreparationProgress>();
+            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            queue.ProgressChanged += () => { if (queue.Items[0].Progress is { } p) lock (seen) seen.Add(p); };
+            queue.Changed += () => { if (!queue.IsRunning) finished.TrySetResult(); };
+            queue.Start(new Workspace(root, temp, python), [song]);
+            await finished.Task.WaitAsync(TimeSpan.FromMinutes(3));
+            Assert.True(queue.Items[0].State == SongAnalysisState.Complete, queue.Items[0].Error);
+            lock (seen)
+            {
+                Assert.Contains(seen, p => p is { Stage: "audio_scan", Percent: 100 });
+                Assert.Contains(seen, p => p.Stage == "audio_finishing");
+            }
+        }
+        finally { Directory.Delete(temp, recursive: true); }
     }
 
     [Fact]

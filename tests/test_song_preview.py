@@ -248,6 +248,48 @@ def boundary_track(tmp_path, monkeypatch):
     return song, tmp_path
 
 
+def test_scope_switch_preserves_copy_until_explicitly_returned_to_shared(boundary_track):
+    song, cache = boundary_track
+    duplicate = song.with_name("duplicate.wav")
+    duplicate.write_bytes(song.read_bytes())
+    before = song_preview.preview(song, cache)
+    section = before["sections"][1]
+    song_section_edit.change(song, before["snapshot"], section, "verse", cache)
+    shared = song_preview.preview(song, cache)
+    copied = song_section_edit.change_scope(song, shared["snapshot"], shared["sections"], "copy", cache)
+    assert copied["saved"]["scope"] == "copy"
+    assert copied["sections"] == shared["sections"]
+
+    other = edits.identify(duplicate)
+    previous = edits.load(other)
+    edits.change_section(other, previous, before["snapshot"]["duration"], section["start"], section["end"], "chorus")
+    independent = song_preview.preview(song, cache)
+    assert any(row["name"] == "verse" and row["manual"] for row in independent["sections"])
+    restored = song_section_edit.change_scope(song, independent["snapshot"], independent["sections"], "shared", cache)
+    assert restored["saved"]["scope"] == "shared"
+    assert any(row["name"] == "chorus" and row["manual"] for row in restored["sections"])
+    assert song_preview.preview(song, cache)["sections"] == restored["sections"]
+
+
+def test_scope_switch_without_shared_edits_and_stale_requests(boundary_track):
+    song, cache = boundary_track
+    before = song_preview.preview(song, cache)
+    altered = copy.deepcopy(before["sections"])
+    altered[0]["name"] = "chorus"
+    with pytest.raises(ValueError, match="analysis changed"):
+        song_section_edit.change_scope(song, before["snapshot"], altered, "copy", cache)
+    assert edits.load_file(song) is None
+    copied = song_section_edit.change_scope(song, before["snapshot"], before["sections"], "copy", cache)
+    with pytest.raises(ValueError, match="changed since"):
+        song_section_edit.change_scope(song, before["snapshot"], before["sections"], "copy", cache)
+    current = song_preview.preview(song, cache)
+    assert current["snapshot"]["saved"] == copied["saved"]
+    restored = song_section_edit.change_scope(song, current["snapshot"], current["sections"], "shared", cache)
+    assert restored["saved"] is None
+    assert restored["sections"] == before["sections"]
+    assert edits.load_file(song) is None
+
+
 def test_split_move_relabel_and_merge_persist_and_reach_live_plan(boundary_track):
     song, cache = boundary_track
     before = song_preview.preview(song, cache)

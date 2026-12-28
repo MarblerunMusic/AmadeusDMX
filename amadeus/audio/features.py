@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -33,7 +34,7 @@ ONSET_BANDS = {  # band-limited spectral flux, one detector per "instrument"
 }
 
 
-def spectral_features(path: Path):
+def spectral_features(path: Path, *, progress: Callable[[float], None] | None = None):
     info = sf.info(str(path))
     src_sr = info.samplerate
     factor = 2 if src_sr >= 44100 else 1
@@ -59,8 +60,10 @@ def spectral_features(path: Path):
     # an onset in it is dated where it is heard instead of ~46 ms early
     carry = np.zeros(N_FFT // 2, dtype=np.float32)
     prev_log = None
+    processed = 0
 
     for block in sf.blocks(str(path), blocksize=src_sr * 20, dtype="float32", always_2d=True):
+        processed += len(block)
         mono = block.mean(axis=1)
         if lowpass is not None:  # stateful FIR keeps block edges seamless
             if zi is None:
@@ -71,6 +74,8 @@ def spectral_features(path: Path):
         n = (len(buf) - N_FFT) // HOP + 1
         if n <= 0:
             carry = buf
+            if progress is not None and info.frames > 0:
+                progress(min(1.0, processed / info.frames))
             continue
         frames = np.lib.stride_tricks.sliding_window_view(buf, N_FFT)[::HOP][:n]
         mag = np.abs(np.fft.rfft(frames * window, axis=1)).astype(np.float32)
@@ -92,6 +97,8 @@ def spectral_features(path: Path):
         prev_log = log_mag[-1:]
         for k, m in onset_masks.items():
             out[f"flux_{k}"].append(diff[:, m].sum(axis=1))
+        if progress is not None and info.frames > 0:
+            progress(min(1.0, processed / info.frames))
 
     feats = {k: np.concatenate(v).astype(np.float32) for k, v in out.items()}
     feats["chroma"] = np.concatenate(chroma_rows).astype(np.float32)

@@ -6,6 +6,7 @@ import contextlib
 import json
 import sys
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 
 import soundfile as sf
@@ -180,6 +181,39 @@ def replace(path: str | Path, snapshot: dict, expected_rows: list, sections: lis
     return result
 
 
+def change_scope(path: str | Path, snapshot: dict, expected_rows: list, scope: str,
+                 cache_dir: Path = paths.CACHE) -> dict:
+    """Switch sharing only if the saved edits and displayed form are still current."""
+    if not isinstance(expected_rows, list):
+        raise ValueError("Invalid section edit request.")
+    for row in expected_rows:
+        _selection(row)
+    original, track, saved, duration, source = _context(path, snapshot, cache_dir)
+    result = {}
+
+    def validate(target: edits.LoadedEdits | None) -> None:
+        current = song_preview.prepared_form(source, original, cache_dir, saved=saved, use_saved=True)
+        if current is None or abs(current.duration - duration) > BOUNDARY_TOLERANCE:
+            raise ValueError("Song analysis changed. Reopen the song and try again.")
+        if song_preview.section_rows(current, saved) != expected_rows:
+            raise ValueError("Song analysis changed. Reopen the song and try again.")
+        updated = song_preview.prepared_form(source, original, cache_dir, saved=target, use_saved=True)
+        if updated is None or abs(updated.duration - duration) > BOUNDARY_TOLERANCE:
+            raise ValueError("The analysis cache disappeared or changed. Prepare the song again.")
+        result["sections"] = song_preview.section_rows(updated, target)
+        if scope == "copy" and result["sections"] != expected_rows:
+            raise ValueError("The displayed form changed. Reopen the song and try again.")
+        result["saved"] = None if target is None else {
+            "scope": target.scope,
+            "edits": {"duration": target.edits.duration,
+                      "sections": [asdict(section) for section in target.edits.sections],
+                      "labels": [asdict(label) for label in target.edits.labels]},
+        }
+
+    edits.change_scope(track, saved, duration, scope, validate=validate)
+    return result
+
+
 def reanalyse(path: str | Path, snapshot: dict, selected: list, cache_dir: Path = paths.CACHE, *,
               expected_rows: list | None = None, sections: list | None = None,
               labels: list | None = None) -> list[str]:
@@ -272,6 +306,8 @@ def main() -> None:
         elif set(request) == {"snapshot", "expected_rows", "sections", "labels"}:
             result.update(replace(sys.argv[1], request["snapshot"], request["expected_rows"], request["sections"],
                                   labels=request["labels"]))
+        elif set(request) == {"snapshot", "expected_rows", "scope"}:
+            result.update(change_scope(sys.argv[1], request["snapshot"], request["expected_rows"], request["scope"]))
         elif set(request) == {"snapshot", "selected", "analyse"} and request["analyse"] is True:
             result["names"] = reanalyse(sys.argv[1], request["snapshot"], request["selected"])
         elif (set(request) == {"snapshot", "selected", "analyse", "expected_rows", "sections", "labels"}

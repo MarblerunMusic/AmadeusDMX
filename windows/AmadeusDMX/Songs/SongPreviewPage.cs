@@ -28,8 +28,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     readonly TextBlock _playbackError = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly SongGenrePicker _genre = new();
     readonly TextBlock _editStatus = UI.Text(L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press Ctrl+S to save."), Font.Caption).Secondary().Wrap();
+    readonly TextBlock _scopeStatus = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly List<(int Index, Button Button)> _sectionButtons = [];
-    Button? _back;
+    Button? _back, _scopeButton;
     ToggleButton? _followButton;
     readonly SongTimelineFollow _follow = new();
     readonly Canvas _timeline = new() { Height = 190, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
@@ -51,7 +52,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     int _anchor = -1;
     readonly Stack<SongFormState> _undo = [], _redo = [];
     bool _processing, _analysing, _leaving, _seeking, _saveFailed, _drawing, _drawQueued, _genreLoading;
-    Task<bool>? _saveTask, _leaveTask;
+    Task<bool>? _saveTask, _leaveTask, _scopeTask;
+    Task? _saveDialogTask;
     int _dragIndex = -1;
     double _dragPosition;
     Rectangle? _dragMarker;
@@ -163,7 +165,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             UI.Text(System.IO.Path.GetFileName(path), Font.Headline).Lines(1).Grow(),
             UI.Text(L("Genre"), Font.Caption), _genre.Control,
             UI.Text(L("Zoom"), Font.Caption), zoom);
-        var editor = _editStatus;
+        _scopeButton = UI.Button(L("Make this copy independent"), () => _ = ChangeScope());
+        _scopeButton.IsEnabled = false;
+        var editor = UI.VStack(4, UI.HStack(8, _scopeStatus.Grow(), _scopeButton), _editStatus);
         var future = new Border
         {
             Child = UI.Text(L("Space reserved for a future lighting editor"), Font.Callout).Secondary(),
@@ -198,7 +202,11 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         layout.KeyboardAccelerators.Add(redo);
         layout.KeyboardAccelerators.Add(redoAlt);
         var save = new KeyboardAccelerator { Key = VirtualKey.S, Modifiers = VirtualKeyModifiers.Control };
-        save.Invoked += (sender, e) => { e.Handled = true; if (!_leaving && !_analysing) _ = Save(); };
+        save.Invoked += (sender, e) =>
+        {
+            e.Handled = true;
+            if (!_leaving && !_analysing && !_processing) _ = SaveWithDialog();
+        };
         layout.KeyboardAccelerators.Add(save);
         var play = new KeyboardAccelerator { Key = VirtualKey.Space };
         play.Invoked += (_, e) => PlaybackWithoutFocus(e, start: false);
@@ -282,6 +290,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                     L("Wait for the selected sections to finish analysing before leaving."));
                 return false;
             }
+            if (_scopeTask is { } changing && !await changing) return false;
             if (_saveTask is { } saving && !await saving) return false;
             if (!RequiresDirtyPrompt()) return true;
             if (_timeline.XamlRoot is not { } root)
@@ -307,6 +316,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         finally
         {
             _leaving = false;
+            if (!_closed) UpdateScope();
             if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
         }
     }
@@ -349,6 +359,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _status.Text = L("Choose an engine workspace to open songs.");
             return;
         }
+        var activity = model.BeginSongActivity(L("Loading song…"));
         try
         {
             var result = await SongPreview.Read(workspace, path, _cancellation.Token);
@@ -363,6 +374,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _snapshot = result.Snapshot;
             _state = _confirmed = new SongFormState(result.Sections, result.Snapshot?.Saved?.Edits.Sections ?? [],
                 result.Snapshot?.Saved?.Edits.Labels ?? []);
+            UpdateScope();
             try { if (_player is { } player) player.Source = MediaSource.CreateFromUri(new Uri(result.Source)); }
             catch (Exception e) when (e is ArgumentException or UriFormatException or IOException or COMException)
             {
@@ -383,6 +395,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         {
             if (!_cancellation.IsCancellationRequested) _status.Text = L("Could not open this song: {0}", e.Message);
         }
+        finally { model.EndSongActivity(activity); }
     }
 
     void Draw()
@@ -627,14 +640,174 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         Submit(next, record: false);
     }
 
+    void UpdateScope()
+    {
+        if (_scopeButton is null) return;
+        var independent = _snapshot?.Saved?.Scope == "copy";
+        _scopeButton.Content = independent ? L("Use shared sections…") : L("Make this copy independent");
+        _scopeButton.IsEnabled = _snapshot is not null && !_processing && !_analysing && !_leaving;
+        _scopeStatus.Text = _snapshot is null ? "" : independent
+            ? L("Section edits are independent. Moving or renaming this file will stop using them.")
+            : L("Section edits are shared with identical copies.");
+        _scopeButton.Tooltip(independent
+            ? L("Return to the shared sections, discarding this copy's independent edits.")
+            : L("Independent edits stay at this file location; moving or renaming the file will stop using them."));
+    }
+
+    async Task<bool> ChangeScope()
+    {
+        if (_scopeTask is { } existing) return await existing;
+        if (_processing || _analysing || _leaving || _snapshot is null || _state is null || _confirmed is null) return false;
+        var task = ChangeScopeCore();
+        _scopeTask = task;
+        try { return await task; }
+        finally { if (ReferenceEquals(_scopeTask, task)) _scopeTask = null; }
+    }
+
+    async Task<bool> ChangeScopeCore()
+    {
+        if (_workspace is not { } workspace || _snapshot is not { } snapshot || _state is not { } draft
+            || _confirmed is not { } confirmed || _data is null) return false;
+        var target = snapshot.Saved?.Scope == "copy" ? "shared" : "copy";
+        var dirty = !SongFormEditor.SameEdits(draft, confirmed);
+        if (target == "shared" && dirty)
+        {
+            _editStatus.Text = L("Save or undo your section changes before using shared sections.");
+            return false;
+        }
+        _processing = true;
+        _genre.Control.IsEnabled = false;
+        UpdateScope();
+        var attempted = false;
+        int? activity = null;
+        try
+        {
+            if (target == "shared")
+            {
+                if (_timeline.XamlRoot is not { } root)
+                    throw new InvalidOperationException(L("Could not open the confirmation dialog."));
+                if (!await Dialogs.Confirm(root, L("Use shared sections?"),
+                    L("This permanently removes the independent section edits for this file. It will use the current shared edits, or automatic sections if none exist."),
+                    L("Use shared sections"), destructive: true)) return false;
+            }
+            if (workspace != model.Workspace)
+                throw new InvalidOperationException(L("The workspace changed. Return to songs and open this track again."));
+            attempted = true;
+            activity = model.BeginSongActivity(L("Saving section sharing…"));
+            var result = await SongPreview.ChangeScope(workspace, path, snapshot, confirmed.Sections, target, _cancellation.Token);
+            _snapshot = snapshot with { Saved = result.Saved };
+            _data = _data with { Snapshot = _snapshot };
+            _confirmed = new SongFormState(result.Sections, result.Saved?.Edits.Sections ?? [],
+                result.Saved?.Edits.Labels ?? []);
+            if (!dirty || target == "shared") _state = _confirmed;
+            if (target == "shared")
+            {
+                _selected.Clear(); _anchor = -1; _undo.Clear(); _redo.Clear();
+                if (_openMenu is { } menu)
+                {
+                    foreach (var item in menu.Items.OfType<MenuFlyoutItem>()) item.IsEnabled = false;
+                    _redrawAfterMenu = true;
+                }
+                else if (!_closed) Draw();
+            }
+            _editStatus.Text = target == "shared"
+                ? L("This file now uses shared sections. The change applies when the song next loads.")
+                : dirty
+                    ? L("This copy is independent. Press Ctrl+S to save your section changes.")
+                    : L("This copy is independent. The change applies when the song next loads.");
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                  or InvalidOperationException or JsonException or OperationCanceledException)
+        {
+            if (_closed) CrashLog.Write("Amadeus DMX", e, "changing song section sharing");
+            else if (attempted)
+            {
+                _snapshot = null;
+                _editStatus.Text = L("Section sharing could not be confirmed. Reopen the song; unsaved section changes cannot be saved: {0}", e.Message);
+            }
+            else _editStatus.Text = L("Could not change section sharing: {0}", e.Message);
+            return false;
+        }
+        finally
+        {
+            if (activity is { } id) model.EndSongActivity(id);
+            _processing = false;
+            if (!_closed)
+            {
+                _genre.Control.IsEnabled = !_genreLoading;
+                UpdateScope();
+                if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
+            }
+            else { _cancellation.Cancel(); _cancellation.Dispose(); }
+        }
+    }
+
     async Task<bool> Save()
     {
         if (_saveTask is { } existing) return await existing;
+        if (_scopeTask is { } changing && !await changing) return false;
+        if (_saveTask is { } pending) return await pending;
         if (!RequiresDirtyPrompt()) return true;
         var task = SaveCore();
         _saveTask = task;
         try { return await task; }
         finally { if (ReferenceEquals(_saveTask, task)) _saveTask = null; }
+    }
+
+    async Task SaveWithDialog()
+    {
+        if (_saveDialogTask is { } existing) { await existing; return; }
+        var task = SaveWithDialogCore();
+        _saveDialogTask = task;
+        try { await task; }
+        finally { if (ReferenceEquals(_saveDialogTask, task)) _saveDialogTask = null; }
+    }
+
+    async Task SaveWithDialogCore()
+    {
+        if (_timeline.XamlRoot is not { } root)
+        {
+            _editStatus.Text = L("Could not open the save dialog.");
+            return;
+        }
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var busy = true;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = L("Saving…"),
+            Content = UI.HStack(10, UI.Spinner(), UI.Text(L("Saving song changes…")).Wrap()),
+        };
+        dialog.Opened += (_, _) => opened.TrySetResult();
+        dialog.Closing += (_, e) => { if (busy) e.Cancel = true; };
+        try
+        {
+            var shown = Dialogs.Show(dialog);
+            if (await Task.WhenAny(opened.Task, shown) == shown)
+            {
+                await shown;
+                _editStatus.Text = L("Could not open the save dialog.");
+                return;
+            }
+            bool saved;
+            if (_data is null)
+            {
+                _editStatus.Text = L("Wait for the song to open before saving.");
+                saved = false;
+            }
+            else saved = await Save();
+            busy = false;
+            dialog.Title = saved ? L("Saved") : L("Could not save song changes");
+            dialog.Content = UI.Text(saved ? L("Your song changes are saved.") : _editStatus.Text).Wrap();
+            dialog.CloseButtonText = L("Done");
+            dialog.DefaultButton = ContentDialogButton.Close;
+            await shown;
+        }
+        catch (Exception e) when (e is InvalidOperationException or COMException)
+        {
+            if (!_closed) _editStatus.Text = L("Could not open the save dialog: {0}", e.Message);
+        }
     }
 
     async Task<bool> SaveCore()
@@ -646,11 +819,16 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         }
         _processing = true;
         _genre.Control.IsEnabled = false;
+        UpdateScope();
+        var activity = model.BeginSongActivity(L("Saving song changes…"));
         var sectionsSaved = false;
         try
         {
             if (workspace != model.Workspace || _workspace != workspace)
                 throw new InvalidOperationException(L("The workspace changed. Return to songs and open this track again."));
+            if (_state is { } pending && _confirmed is { } previous && !SongFormEditor.SameEdits(pending, previous)
+                && _snapshot is null)
+                throw new InvalidOperationException(L("Reopen the song before saving section changes."));
             if (_state is { } draft && _confirmed is { } confirmed && _snapshot is { } snapshot
                 && !SongFormEditor.SameEdits(draft, confirmed))
             {
@@ -699,8 +877,10 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         }
         finally
         {
+            model.EndSongActivity(activity);
             _processing = false;
             if (!_closed) _genre.Control.IsEnabled = !_genreLoading;
+            if (!_closed) UpdateScope();
             if (_closed) { _cancellation.Cancel(); _cancellation.Dispose(); }
             else if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
         }
@@ -717,6 +897,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _snapshot = result.Snapshot;
             _state = _confirmed = new SongFormState(result.Sections, result.Snapshot?.Saved?.Edits.Sections ?? [],
                 result.Snapshot?.Saved?.Edits.Labels ?? []);
+            UpdateScope();
             _selected.Clear(); _anchor = -1; _undo.Clear(); _redo.Clear();
             _status.Text = L("Genre saved. The new genre applies when the show is restarted.");
             if (_openMenu is { } menu)
@@ -730,6 +911,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                                   or InvalidOperationException or JsonException)
         {
             _snapshot = null; _state = null; _confirmed = null;
+            UpdateScope();
             _status.Text = L("Genre saved, but the song could not be refreshed. Reopen it: {0}", e.Message);
         }
     }
@@ -740,6 +922,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             || _snapshot is not { } snapshot || _data is not { } data || _workspace is not { } workspace || _selected.Count == 0) return;
         var selected = _selected.Order().ToArray();
         _analysing = true;
+        UpdateScope();
+        var activity = model.BeginSongActivity(L("Analysing selected sections…"));
         if (_back is not null) _back.IsEnabled = false;
         _editStatus.Text = L("Analysing selected sections…");
         try
@@ -758,7 +942,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         }
         finally
         {
+            model.EndSongActivity(activity);
             _analysing = false;
+            if (!_closed) UpdateScope();
             if (!_closed && !_processing && _back is not null) _back.IsEnabled = true;
             if (!_closed && !model.Updates.IsBusy()) model.Updates.BecameIdle();
         }

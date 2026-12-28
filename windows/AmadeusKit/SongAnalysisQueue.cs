@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 
 namespace AmadeusKit;
@@ -8,11 +9,14 @@ public enum SongAnalysisState { Queued, Running, Complete, Failed, Cancelled }
 public enum SongPreparationKind { Audio, Instruments, ModelDownload }
 
 public sealed record SongAnalysisItem(string Path, SongAnalysisState State, string? Error = null,
-    SongPreparationKind Kind = SongPreparationKind.Audio);
+    SongPreparationKind Kind = SongPreparationKind.Audio, SongPreparationProgress? Progress = null);
+
+public sealed record SongPreparationProgress(string Stage, int? Percent);
 
 internal interface ISongAnalysisJob : IDisposable
 {
     Task<string?> Completion { get; }
+    event Action<SongPreparationProgress>? Progress;
     void Stop();
 }
 
@@ -30,6 +34,7 @@ public sealed class SongAnalysisQueue
     internal SongAnalysisQueue(Func<Workspace, string, SongPreparationKind, ISongAnalysisJob> start) => _start = start;
 
     public event Action? Changed;
+    public event Action? ProgressChanged;
     public IReadOnlyList<SongAnalysisItem> Items => _items;
     public Workspace? Workspace { get; private set; }
     public bool IsRunning { get; private set; }
@@ -69,6 +74,7 @@ public sealed class SongAnalysisQueue
 
     async Task Run(Workspace workspace)
     {
+        var context = SynchronizationContext.Current;
         for (var index = 0; index < _items.Count; index++)
         {
             ISongAnalysisJob? job = null;
@@ -83,6 +89,23 @@ public sealed class SongAnalysisQueue
                 }
                 _items[index] = _items[index] with { State = SongAnalysisState.Running };
                 Changed?.Invoke();
+                var jobIndex = index;
+                var runningJob = job;
+                job.Progress += progress =>
+                {
+                    void Apply()
+                    {
+                        lock (_gate)
+                        {
+                            if (!ReferenceEquals(_job, runningJob) || _items[jobIndex].State != SongAnalysisState.Running)
+                                return;
+                            if (_items[jobIndex].Progress == progress) return;
+                            _items[jobIndex] = _items[jobIndex] with { Progress = progress };
+                        }
+                        ProgressChanged?.Invoke();
+                    }
+                    if (context is null) Apply(); else context.Post(_ => Apply(), null);
+                };
                 error = await job.Completion;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception
@@ -148,6 +171,7 @@ internal sealed class SongAnalysisProcess : ISongAnalysisJob
 {
     readonly Process _process;
     public Task<string?> Completion { get; }
+    public event Action<SongPreparationProgress>? Progress;
 
     public SongAnalysisProcess(Workspace workspace, string path, SongPreparationKind kind)
     {
@@ -175,14 +199,43 @@ internal sealed class SongAnalysisProcess : ISongAnalysisJob
 
     async Task<string?> ReadResult()
     {
-        var stdout = _process.StandardOutput.ReadToEndAsync();
         var stderr = _process.StandardError.ReadToEndAsync();
+        string? lastOutput = null;
+        string? protocolError = null;
+        while (await _process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+        {
+            if (line.StartsWith("AMADEUS_PREPARATION ", StringComparison.Ordinal))
+            {
+                if (TryProgress(line, out var progress)) Progress?.Invoke(progress!);
+                else protocolError = "The preparation worker returned invalid progress.";
+            }
+            else if (!string.IsNullOrWhiteSpace(line)) lastOutput = line.Trim();
+        }
         await _process.WaitForExitAsync().ConfigureAwait(false);
-        var output = await stdout.ConfigureAwait(false);
         var error = await stderr.ConfigureAwait(false);
-        if (_process.ExitCode == 0) return null;
-        var last = (error.Length > 0 ? error : output).Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim();
+        if (_process.ExitCode == 0) return protocolError;
+        var last = error.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim() ?? lastOutput;
         return string.IsNullOrEmpty(last) ? $"Worker exited with code {_process.ExitCode}." : last;
+    }
+
+    internal static bool TryProgress(string line, out SongPreparationProgress? progress)
+    {
+        progress = null;
+        var parts = line.Split(' ');
+        if (parts.Length != 3 || parts[0] != "AMADEUS_PREPARATION") return false;
+        var numeric = parts[1] is "audio_scan" or "instruments";
+        if (!numeric && parts[1] is not ("audio_loading" or "audio_finishing" or "instruments_loading"
+            or "instruments_finishing" or "instruments_restart")) return false;
+        if (!numeric)
+        {
+            if (parts[2] != "-") return false;
+            progress = new SongPreparationProgress(parts[1], null);
+            return true;
+        }
+        if (!int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var percent)
+            || percent is < 0 or > 100) return false;
+        progress = new SongPreparationProgress(parts[1], percent);
+        return true;
     }
 
     public void Stop()

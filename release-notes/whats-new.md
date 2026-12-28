@@ -13,6 +13,9 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** the sidebar shows song preparation, audio-reading and instrument-separation progress, plus song loading and saving activity.
+- **Windows:** pressing Ctrl+S in the song editor shows when saving finishes, or explains if it failed.
+- **Windows:** in the song editor, make a copy's section edits independent or return to the shared sections. Independent edits stay at the file's current location.
 - **Windows:** **Songs** now loads each song's genre in the list as it becomes available, refreshes estimates after preparation and keeps identical copies in sync. Background loading pauses during a show or preparation.
 - **Windows:** the song editor and opened genre picker show an offline estimate of the automatic genre, or say when it is unknown or not yet analysed.
 - **Prechorus** and **Instrumental** are now lighting sections of their own, so those song sections keep their names in the show.
@@ -66,6 +69,9 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** la barra lateral muestra el progreso de preparación de canciones, lectura de audio y separación de instrumentos, además de la carga y el guardado de canciones.
+- **Windows:** al presionar Ctrl+S en el editor de canciones, verás cuándo termina el guardado o por qué falló.
+- **Windows:** en el editor de canciones, haz independientes los cambios de secciones de una copia o vuelve a las secciones compartidas. Los cambios independientes permanecen en la ubicación actual del archivo.
 - **Windows:** **Canciones** ahora carga el género de cada canción en la lista a medida que está disponible, actualiza las estimaciones después de prepararlas y mantiene sincronizadas las copias idénticas. La carga en segundo plano se pausa durante un show o la preparación.
 - **Windows:** el editor de canciones y el selector de género abierto muestran una estimación sin conexión del género automático, o indican si es desconocido o aún no se ha analizado.
 - **Pre-coro** e **Instrumental** ahora son secciones de iluminación propias, así que conservan sus nombres en el show.

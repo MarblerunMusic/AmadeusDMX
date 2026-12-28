@@ -661,6 +661,7 @@ public sealed class SongBrowserPage
         _rows.Clear();
         _songs.ItemsSource = null;
         _status.Text = L("Loading songs…");
+        var activity = _model.BeginSongActivity(L("Loading songs…"));
         try
         {
             var files = await Task.Run(() => SongBrowser.Songs(path));
@@ -674,6 +675,7 @@ public sealed class SongBrowserPage
         {
             if (version == _selectionVersion) _status.Text = L("Could not read this folder: {0}", e.Message);
         }
+        finally { _model.EndSongActivity(activity); }
 
     }
 
@@ -691,6 +693,7 @@ public sealed class SongBrowserPage
         _rows.Clear();
         _songs.ItemsSource = null;
         _status.Text = L("Loading songs…");
+        var activity = _model.BeginSongActivity(L("Loading songs…"));
         try
         {
             var contents = await Task.Run(() => VirtualDJLibrary.Read(list));
@@ -709,6 +712,7 @@ public sealed class SongBrowserPage
         {
             if (version == _selectionVersion) _status.Text = L("Could not read this VirtualDJ list: {0}", e.Message);
         }
+        finally { _model.EndSongActivity(activity); }
     }
 
     void ShowSongs(IReadOnlyList<VirtualDJTrack> tracks, bool paginate = true)
@@ -795,6 +799,7 @@ public sealed class SongBrowserPage
             var choice = picker.Selected;
             busy = true;
             picker.Control.IsEnabled = false;
+            var activity = _model.BeginSongActivity(L("Saving song genre…"));
             try
             {
                 var saved = await SongGenre.Change(workspace, path, choice, snapshot);
@@ -819,7 +824,7 @@ public sealed class SongBrowserPage
                 _treeStatus.Text = L("Could not save the song's genre: {0}", e.Message);
                 if (_isLoaded) _ = RefreshStatuses();
             }
-            finally { busy = false; picker.Control.IsEnabled = true; }
+            finally { _model.EndSongActivity(activity); busy = false; picker.Control.IsEnabled = true; }
         }
     }
 
