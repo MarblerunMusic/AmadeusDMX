@@ -57,9 +57,9 @@ capabilities.
 
 ### 1. Durable song preparation foundation
 
-- [x] Add storage for shared and per-copy section edits, separate from disposable caches. Connecting it to the
-  editor remains to be done. Shared identity currently uses the entire file's bytes, so changing tags or audio
-  creates a new identity; recovery for changed files is still needed.
+- [x] Add storage for shared and per-copy section edits, separate from disposable caches, and connect it to the
+  Windows editor. Shared identity currently uses the entire file's bytes, so changing tags or audio creates a new
+  identity; recovery for changed files and choosing independent copy edits in the UI are still needed.
 - [x] Apply saved section intervals on analysis and preserve them in rule, model and timecode plans, including
   cache keys when a label changes.
 - [x] Recalculate the available energy, rhythm, vocal and instrument measurements for manually split spans,
@@ -136,6 +136,13 @@ capabilities.
 
 - [x] On Windows, keep section edits as a draft until Ctrl+S and ask whether to save before leaving.
   Ctrl+wheel zooms, dragging the waveform seeks, playback has keyboard shortcuts, and coloured lines mark section changes.
+- [x] On Windows, follow the playhead while zoomed in, keeping it near 20% of the viewport when possible.
+  Manual scrolling or boundary dragging pauses following until *Follow playhead* is enabled again. When a song ends,
+  the playhead returns to the start without moving the view away from the end.
+- [x] On Windows, edit sections from the right-click menu: change types, rename, reset, reanalyse, split or merge
+  selected sections. Drag boundaries to beats, Shift-click to select a range, and use undo/redo for draft changes.
+  Custom display names are independent of lighting section types; split and move require at least 0.1 seconds per
+  resulting section.
 - [x] Change an existing section's label or return that interval to automatic in the Windows preview. The editor uses
   the existing section names, preserves other saved intervals and their shared/copy scope, and refuses stale changes.
   Changes apply when the song next loads; choosing independent copy edits in the UI is still to come.
@@ -144,19 +151,15 @@ capabilities.
   the live genre model and director may choose differently. Club phrases use the offline rule director's section
   classification without creating a lighting plan.
   The preview may create decoded audio and derived stem caches; it does not analyse a missing song, contact the
-  Decisions API or generate a show. Section editing, synchronized visual verification and wider playback format
-  testing remain.
-- [ ] Double-click a song to open an editor with an aligned, zoomable/scrollable waveform, time ruler and labelled
-  form sections. Provide navigation and playback/seek controls appropriate for checking boundaries.
-- [ ] Reserve the area above the waveform for a future manual lighting editor; leave it nonfunctional for now.
+  Decisions API or generate a show. Further synchronized visual verification and wider playback format testing remain.
+- [x] On Windows, double-click a song to open an editor with a zoomable/scrollable waveform, time ruler, labelled
+  form sections and playback/seek controls for checking boundaries.
+- [x] On Windows, reserve the area above the waveform for a future manual lighting editor; leave it nonfunctional for now.
   The attached reference shows a large upper grid with a thin section strip and waveform along the bottom; use it as
   a layout reference, not a requirement to copy another product.
-- [ ] Support changing section labels, moving boundaries, adding, splitting and merging sections. Define snapping,
-  minimum lengths, full-song coverage, undo/redo and save/reset behavior with the user.
-  Windows supports beat-snapped boundary dragging, multi-section splitting and merging, section reanalysis,
-  reset and session undo/redo. Custom display names are independent of the lighting section type. Boundary edits
-  make affected types manual; split and move require at least 0.1 seconds per resulting section. Creating sections
-  outside the analysed form and verifying the editor on real songs remain.
+- [ ] Bring the waveform and form editor, including the reserved lighting-editor area, to Mac.
+- [ ] Complete section editing beyond the Windows features above: create sections outside the analysed form,
+  settle full-song coverage and review the section vocabulary and lighting meanings with the user.
 - [ ] Make edits work even where a musical section boundary does not match an existing computed phrase; preserve
   or recalculate the features and relationships needed by the director rather than merely changing a visual label.
 - [ ] Verify save/reopen, edit plus reanalysis, genre changes, first/last boundaries, and audible alignment on real
@@ -164,6 +167,8 @@ capabilities.
 
 ### 5. DJ beatgrids
 
+- [x] On Windows, display the analysed beatgrid and bar lines on the waveform as zoom permits, with section-coloured
+  boundary lines. Section boundaries snap to analysed beats; this is not yet a VirtualDJ-imported or editable grid.
 - [ ] Inspect real VirtualDJ data and determine whether an accurate grid, beat phase, variable tempo and downbeat
   information can be read reliably, including units, offsets and missing or stale metadata.
 - [ ] Show grid source and confidence/availability, with a clear fallback to Amadeus analysis. Preserve variable
