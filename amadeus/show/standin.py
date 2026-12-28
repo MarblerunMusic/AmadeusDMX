@@ -120,6 +120,7 @@ def groove_analysis(bpm: float, duration: float, kind: str = "groove") -> Analys
             brightness_trend=0.0,
             drop_score=drop if i == 0 else 0.0,  # a drop hits once, then carries on (rules: after a drop)
             part=part,
+            manual_section="buildup" if kind == "buildup" else "",
         )
         for i in range(int(np.ceil(n_beats / (BARS * 4))))
     ]

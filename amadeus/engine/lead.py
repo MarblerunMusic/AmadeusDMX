@@ -22,7 +22,7 @@ from amadeus.director.decision import Decision
 LEAD = "lead"  # the lead group's class (rig/groups.py)
 CALM = ("intro", "breakdown", "bridge", "outro")
 QUIET_VERSE = 1  # a verse this quiet or quieter is the lead's alone too
-LEADS = ("buildup", "groove", "verse")  # sections the lead leads in a split
+LEADS = ("buildup", "prechorus", "groove", "instrumental", "verse")  # sections the lead leads in a split
 WHOLE = ("drop", "chorus")  # sections the whole rig plays: the lead leads when one group does
 PER_BEAT = {
     "step_on_beat",

@@ -76,7 +76,7 @@ DANCE_SLOW_BARS = 4
 KIT_HOLD = 0.6  # no drum around (a drumless verse, a break): both voices hold this, steady, instead of going dark
 
 ACCENT_SHARE = 3  # one light in this many plays the accents (the synth's stabs); the others keep the rhythm
-ACCENT_SECTIONS = ("groove", "drop", "buildup", "verse", "chorus")
+ACCENT_SECTIONS = ("groove", "instrumental", "drop", "buildup", "prechorus", "verse", "chorus")
 BLOCK_BARS = 4  # in energetic parts the group's kick pattern and the accent roles change this often
 CAMERA_UNITS = 4  # the heads playing the camera go by sections if the rig has this many, else by mirrored pairs
 MIN_STABS = 3  # a phrase needs this many stabs before lights are given to them
@@ -88,7 +88,7 @@ MIN_STABS = 3  # a phrase needs this many stabs before lights are given to them
 # plays in short stretches: a whole drop of it is too much.
 HEAD_BURST_BARS = 8  # a burst in the last bar of every this many (counted from the phrase's start)
 HEAD_BURST_NOTES = 4  # 1/16 notes
-HEAD_BURST_SECTIONS = ("drop", "chorus", "groove")
+HEAD_BURST_SECTIONS = ("drop", "chorus", "groove", "instrumental")
 HEAD_STROBE_ON_S = 0.05  # a flash: two DMX frames
 HAMMER_BARS = 4  # the hammer (head light): this many bars of beams punching on the kick, then as many strobing. A
 # strobe is dark most of the time: alone it would chop a moving shape into dots, and a long climax needs its turns
@@ -117,7 +117,7 @@ def kick_turn(pattern: str, k: int, n: int, hit: int) -> bool:
 # The run (par accent and head light "run"): a short shot stepping across the rig's mirrored pairs, from the middle
 # out, on the beat grid where the kick runs (notes per beat by section, halved until every light keeps the flash
 # limit: a light flashes once a lap), on the synth's notes where it doesn't. Hard styles' fast sequences.
-RUN_DIV = {"drop": 4, "buildup": 2, "groove": 2}  # 1/16 in a drop, 1/8 in a groove or build (1/16 in its last half)
+RUN_DIV = {"drop": 4, "buildup": 2, "prechorus": 2, "groove": 2, "instrumental": 2}
 RUN_HOLD_S, RUN_RELEASE_S = 0.05, 0.1
 RUN_STAB_S = 1.0  # no note for this long: the run rests
 RUN_NOTE_S = 0.15  # where it runs on the synth's notes: a step at most this often
@@ -580,7 +580,7 @@ class LooksMixin:
 
             div = notes(div)
             step = beat * div + int(phase * div)
-            if d.section == "buildup":  # twice as fast from halfway, the count going on (no light hit twice)
+            if d.section in ("buildup", "prechorus"):  # twice as fast from halfway, without hitting a light twice
                 half = self.beat_info(d.start + 0.5 * (d.end - d.start))[0] + 1
                 fast = notes(2 * div)
                 if beat >= half and fast > div:
@@ -1294,7 +1294,8 @@ class LooksMixin:
                     st.layer_gobo = d.phrase  # (one place of the animation wheel, a phrase long)
                 if st.layer != "gobo2":
                     st.layer_speed = CALM_TEXTURE_SPEED
-            elif d.beam_fx in GOBO_FX and d.section == "buildup" and "animation" in self.head_textures[j]:
+            elif (d.beam_fx in GOBO_FX and d.section in ("buildup", "prechorus")
+                  and "animation" in self.head_textures[j]):
                 st.layer = "animation"  # the animation wheel turning ever faster in front of the gobo
                 st.layer_gobo = d.phrase
                 lo, hi = BUILD_TEXTURE_SPEED
@@ -1345,7 +1346,7 @@ class LooksMixin:
         lights twinkles, each star at its own random moment (no shared beat: a whole rig stepping at once looks
         like a game dropping frames), coming up quickly, holding a moment and fading gently, in star white; the
         rest of the show plays on underneath. A few at a time in calm parts, more in a drop."""
-        busy = d.section in ("drop", "buildup") or d.intensity >= 3
+        busy = d.section in ("drop", "buildup", "prechorus") or d.intensity >= 3
         lights = self._star_lights()
         rate = STAR_RATE_BUSY if busy else STAR_RATE  # new stars per second over the set, whatever its size
         share = min(0.6, rate * STAR_SLOT_S / max(len(lights), 1))

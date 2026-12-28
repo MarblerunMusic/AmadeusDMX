@@ -76,7 +76,7 @@ def grid_kicks(a: Analysis, plan, sections: tuple) -> tuple[np.ndarray, np.ndarr
     low = np.maximum(a.bands_db["sub"], a.bands_db["bass"])
     look = max(int(KICK_LOOK_S * a.fps), 1)
     for d in plan:
-        if d.section not in sections:
+        if d.section not in sections and not (d.section == "instrumental" and "groove" in sections):
             continue
         beats = a.beats[(a.beats >= d.start) & (a.beats < d.end)]
         frames = (beats * a.fps).astype(int)

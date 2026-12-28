@@ -183,6 +183,7 @@ final class WallRenderer {
     private static let rules: [String: [String]] = [
         "intro": ["off", "ambient"], "groove": ["off", "figure", "equalizer", "off", "figure", "words"],
         "buildup": ["words", "figure"], "drop": ["psychedelic", "figure", "equalizer"],
+        "instrumental": ["off", "figure", "equalizer", "off", "figure", "words"], "prechorus": ["words", "figure"],
         "breakdown": ["ambient", "off", "figure"], "outro": ["ambient", "off"],
         "verse": ["off", "ambient", "words"], "chorus": ["figure", "equalizer", "words"], "bridge": ["ambient", "off"],
     ]
@@ -204,7 +205,7 @@ final class WallRenderer {
         let slot = Int(max(0, f.t) * max(h.bpm, 1) / 960)
         let family = WallFamily(h), key = ChoiceKey(track: h.track, phrase: f.phrase, slot: slot, mode: mode, family: WallFamily(h))
         if choiceKey != key {
-            let energetic = (d?.intensity ?? 0) >= 2 || ["drop", "chorus", "buildup"].contains(d?.section ?? "")
+            let energetic = (d?.intensity ?? 0) >= 2 || ["drop", "chorus", "buildup", "prechorus"].contains(d?.section ?? "")
                 || (!f.bands.isEmpty && f.bands.reduce(0, +) / Float(f.bands.count) >= 0.65)
             let preferred = Self.preferred(mode, family: family), calm = Self.preferred("ambient", family: family)
             let candidates = (energetic ? WallScene.allCases.filter { $0 != .auto && $0 != .off }
@@ -276,7 +277,7 @@ final class WallRenderer {
             target = mean < 0.01 ? 0.05 : min(1, 0.3 + 1.4 * mean)
         } else {
             draw(f, d, h, cols, bp, bass, dt)
-            let calm = d?.section != "drop" && d?.section != "buildup"
+            let calm = !["drop", "buildup", "prechorus"].contains(d?.section ?? "")
             target = cur.mode == "off" ? 0 : cur.scene == .ambient ? 0.4 : cur.scene == .starfield && calm ? 0.55 : 0.95
         }
         level += (target * min(1, wall * 2) * fade - level) * min(1, dt * 10)
@@ -300,7 +301,7 @@ final class WallRenderer {
         let beatNow = Int(floor(bp)), phase = Float(bp - floor(bp)), section = d?.section ?? ""
         let masks: [Float] = switch WallFamily(h) { case .hard: [5, 3, 1, 7, 6]; case .club: [2, 1, 3, 4, 7]; case .other: [4, 6, 1, 0] }
         let lively = force != .off && wall >= 0.5 && cur.mode != "off" && cur.scene != .ambient
-            && ["drop", "chorus", "buildup"].contains(section)
+            && ["drop", "chorus", "buildup", "prechorus"].contains(section)
         let lift = lively ? Self.beatLift(phase) * (section == "drop" ? 1 : 0.75) * fade : 0
         let layer = SIMD4<Float>(Self.forceMask ?? masks[Self.hash(f.phrase, 91) % masks.count], lift, phase, Float(((beatNow % 2) + 2) % 2))
         return WallState(level: max(level, flash * 0.95), psychedelic: cur.scene == .psychedelic, palette: Palettes.colors(d?.palette),
@@ -385,7 +386,7 @@ final class WallRenderer {
         let crisp: Set<WallScene> = [.lines, .grid, .wolf, .spikes]   // sharp scenes leave next to no trail
         let fadeShare = cur.scene == .words ? 0.8 : crisp.contains(cur.scene) ? 0.75 : [.tunnel, .scope, .claws].contains(cur.scene) ? 0.6 : 0.45
         // the tunnel, the stars and the shapes travel with the beat, faster in a drop (a jump in the song is no travel)
-        let drop = d?.section == "drop", build = d?.section == "buildup"
+        let drop = d?.section == "drop", build = ["buildup", "prechorus"].contains(d?.section ?? "")
         let rate = cur.scene == .starfield ? (drop ? 2.5 : build ? 1.2 : 0.5) : drop ? 2.0 : 1.0
         if let last = lastBp, bp > last, bp - last < 2 { travel += (bp - last) * rate }
         lastBp = bp

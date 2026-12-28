@@ -18,7 +18,6 @@ import math
 import numpy as np
 
 from amadeus.audio import ramps
-from amadeus.audio.edits import director_section
 from amadeus.audio.model import Analysis
 from amadeus.director.decision import Decision
 
@@ -100,7 +99,7 @@ class LightshowDirector:
         if (ramped := ramps.section(p, section)) != section:  # a tempo ramp builds (or winds down)
             section, palette = ramped, "warm" if ramped == "buildup" else "ice"
         if p.manual_section:
-            section = director_section(p.manual_section)
+            section = p.manual_section
             palette = {"intro": "cool", "outro": "ice", "breakdown": "ice", "bridge": "ice",
                        "drop": "fire"}.get(section, "warm")  # fmt: skip
         return Decision(

@@ -289,11 +289,6 @@ def replace_sections(
         _save(track, updated, current.scope if current else "shared", directory)
 
 
-def director_section(name: str) -> str:
-    """Translate a song part to the director's section vocabulary."""
-    return {"prechorus": "buildup", "instrumental": "groove"}.get(name, name)
-
-
 def plan_signature(analysis: Analysis) -> str:
     """The manual form and its measured inputs, for plans and timecode shows."""
     digest = hashlib.sha256()

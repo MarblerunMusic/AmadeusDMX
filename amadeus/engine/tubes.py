@@ -84,7 +84,7 @@ class TubesMixin:
             self.tube_rank[fid] = k / max(len(tubes) - 1, 1)
 
     def _tube_pattern(self, d) -> str:
-        if d.section == "buildup":
+        if d.section in ("buildup", "prechorus"):
             return BUILD[0]
         if d.section == "drop":
             options = DROP

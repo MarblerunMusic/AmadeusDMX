@@ -32,7 +32,7 @@ LADDER = (1, 2, 4, 8)  # notes per beat: 1/4, 1/8, 1/16, 1/32
 FLASH_ON_S = 0.05  # a flash on the dimmer: two DMX frames
 TOP_LEVEL = (0.7, 1.0)  # the 1/32 rung: every light with a strobe channel, from this bright to full at the drop
 
-SHIMMER_SECTIONS = ("groove", "chorus", "drop", "verse", "bridge", "breakdown")
+SHIMMER_SECTIONS = ("groove", "instrumental", "chorus", "drop", "verse", "bridge", "breakdown")
 SHIMMER_EVERY = 3  # one phrase in this many of those that could shimmers
 SHIMMER_BLOCK, SHIMMER_BARS = 8, 2  # the last this many bars of every block of that many: short stretches
 SHIMMER_LEVEL = 0.45  # the lights' own level times this: dimmed, so it glitters instead of blinding
@@ -97,7 +97,7 @@ class StrobingMixin:
             div = int(self.roll_div[j])
             if div in LADDER:
                 return div
-        if d.section != "buildup" and getattr(d, "dynamics", "") != "rise":
+        if d.section not in ("buildup", "prechorus") and getattr(d, "dynamics", "") != "rise":
             return 0
         bar = 4 * self._beat_s()
         n = max(1.0, round((d.end - d.start) / bar))

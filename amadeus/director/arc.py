@@ -128,7 +128,7 @@ def laser_star(d: Decision, arc: dict, lasers, next_best=None) -> bool:
             d.laser_move = "melody"
             return True
         return False
-    if d.section in ("groove", "buildup", "drop", "chorus") and arc["energy"] >= 0.6:
+    if d.section in ("groove", "instrumental", "buildup", "prechorus", "drop", "chorus") and arc["energy"] >= 0.6:
         d.laser_look = (next_best("laser_look", {"off"}) if next_best else None) or "fan"
         if arc.get("synth", 0) >= SYNTH_LINE:
             d.laser_move = "melody"
@@ -167,7 +167,7 @@ def apply_arc(d: Decision, arc: dict, lasers, groups, next_best=None) -> bool:
             d.grouping, changed = "split", True
         if multi and role == "gentle_drop" and d.layer_split == "none":
             d.layer_split, changed = "alternate", True
-    if d.section == "buildup":  # flashing, pulsing light builds better than big movement
+    if d.section in ("buildup", "prechorus"):  # flashing, pulsing light builds better than big movement
         if d.head_light in ("steady", "breathe"):
             d.head_light, changed = "pulse", True
         if d.movement in ("ballyhoo", "figure8", "circle", "rose", "knot"):
@@ -183,7 +183,7 @@ def apply_arc(d: Decision, arc: dict, lasers, groups, next_best=None) -> bool:
     big = role in ("main_drop", "main_chorus") or (d.section == "drop" and d.intensity >= 3)
     if d.movement == "bed" and big:
         d.movement, changed = "scissor", True
-    elif d.movement == "bed" and d.section == "buildup":
+    elif d.movement == "bed" and d.section in ("buildup", "prechorus"):
         d.movement, changed = "nod", True
     if d.movement == "bed":
         want = {

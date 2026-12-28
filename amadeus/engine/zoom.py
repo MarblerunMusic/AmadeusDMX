@@ -95,7 +95,7 @@ class ZoomMixin:
         if kind is None or role["movement"] == "bed":  # the bed: every beam as thin as it goes, like a laser's
             return 0.0
         big = d.section == "drop" or d.dynamics == "impact" or d.intensity >= 3
-        building = d.dynamics == "rise" or d.section == "buildup"
+        building = d.dynamics == "rise" or d.section in ("buildup", "prechorus")
         if kind == "beam":
             if d.beam_fx in BEAM_ZOOM:
                 return BEAM_ZOOM[d.beam_fx]
@@ -130,7 +130,7 @@ class ZoomMixin:
         if wide is None:
             return None
         peak = FIXED_PEAK * wide
-        if d.dynamics == "rise" or d.section == "buildup":
+        if d.dynamics == "rise" or d.section in ("buildup", "prechorus"):
             return wide + (peak - wide) * progress
         if d.section == "drop" or d.dynamics == "impact" or d.intensity >= 3:
             return peak

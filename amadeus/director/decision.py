@@ -124,7 +124,7 @@ class Decision:
         return f"{pars:<28} {heads:<56} {self.palette:<5}{dyn}{grp}"
 
 
-DRIVEN = ("groove", "chorus", "buildup", "drop")
+DRIVEN = ("groove", "instrumental", "chorus", "buildup", "prechorus", "drop")
 
 
 def default_clock(section: str, intensity: int, turn: int = 0) -> str:

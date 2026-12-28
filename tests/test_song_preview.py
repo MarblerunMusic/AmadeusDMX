@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+from amadeus import system
 from amadeus.audio import analysis, edits, form, genre, halftime, instruments, song_preview, song_section_edit
 from amadeus.director import RuleDirector, direct
 from tests.synthetic import synthetic_analysis
@@ -86,6 +87,123 @@ def test_prepared_track_uses_offline_form_and_saved_sections(tmp_path, monkeypat
     assert any(p.manual_section == "chorus" and d.section == "chorus" for p, d in zip(live.phrases, plan))
     song_section_edit.change(song, updated["snapshot"], chosen, None, cache)
     assert not edits.load_file(song).edits.sections
+
+
+@pytest.mark.parametrize(("missing", "already_edited"), [("centroid", False), ("tempo_ramps", True)])
+def test_legacy_preview_refreshes_once_and_saves_sections(tmp_path, monkeypatch, missing, already_edited):
+    song = tmp_path / "song.wav"
+    sr = 22050
+    t = np.arange(sr * 20) / sr
+    sf.write(song, 0.5 * np.sin(2 * np.pi * 100 * t) * np.exp(-((t % 0.5) / 0.08)), sr)
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(edits, "DIR", tmp_path / "saved")
+    monkeypatch.setattr(instruments, "MODELS", tmp_path / "no-models")
+    monkeypatch.setattr(instruments, "OLD_MODELS", tmp_path / "no-old-models")
+    monkeypatch.setattr(halftime, "heard", lambda a: False)
+    monkeypatch.setattr(socket.socket, "connect", lambda *args: pytest.fail("preview attempted a connection"))
+    monkeypatch.setattr(genre, "detect", lambda a, **kwargs: genre.GenreCall("pop", "you"))
+    automatic = analysis.analyze(song, cache_dir=cache, verbose=False, cache_only=True)
+    phrase = automatic.phrases[0]
+    original_edit = edits.SongEdits(automatic.duration, (edits.Section(phrase.start, phrase.end, "verse"),))
+    if already_edited:
+        edits.save(edits.identify(song), original_edit, scope="copy")
+    npz, metadata = analysis.cache_paths(song, cache)
+    with np.load(npz) as contents:
+        legacy = {key: contents[key] for key in contents.files if key != missing}
+    system.save_npz(npz, **legacy)
+    assert getattr(analysis._load(npz, metadata), missing) is None
+
+    analyze = analysis.analyze
+    calls = []
+
+    def refresh(*args, **kwargs):
+        calls.append(kwargs)
+        return analyze(*args, **kwargs)
+
+    monkeypatch.setattr(analysis, "analyze", refresh)
+    preview = song_preview.preview(song, cache)
+    assert preview["form"] == "ready", preview["error"]
+    assert len(calls) == 1 and calls[0]["cache_only"] and calls[0]["_refresh"]
+    if already_edited:
+        assert edits.load_file(song).edits == original_edit
+        assert any(section["name"] == "verse" and section["manual"] for section in preview["sections"])
+    section = preview["sections"][0]
+    changed = [{"start": section["start"], "end": section["end"], "name": "chorus"}]
+    song_section_edit.replace(song, preview["snapshot"], preview["sections"], changed, cache)
+    reopened = song_preview.preview(song, cache)
+    assert reopened["form"] == "ready", reopened["error"]
+    assert any(section["name"] == "chorus" and section["manual"] for section in reopened["sections"])
+    assert edits.load_file(song).scope == ("copy" if already_edited else "shared")
+    assert len(calls) == 1
+    refreshed = analysis._load(npz, metadata)
+    assert refreshed.centroid is not None and refreshed.tempo_ramps is not None
+
+
+def test_legacy_preview_refreshes_the_selected_half_time_cache(tmp_path, monkeypatch):
+    song = tmp_path / "song.wav"
+    song.touch()
+    for tempo in (None, "half"):
+        for path in analysis.cache_paths(song, tmp_path, tempo):
+            path.touch()
+    a = synthetic_analysis()
+    a.tempo_ramps = None
+    refreshed = synthetic_analysis()
+    monkeypatch.setattr(analysis, "_load", lambda *args: a)
+    monkeypatch.setattr(halftime, "heard", lambda a: True)
+    calls = []
+    monkeypatch.setattr(analysis, "analyze", lambda *args, **kwargs: calls.append(kwargs) or refreshed)
+    monkeypatch.setattr(analysis, "_finish", lambda a, *args, **kwargs: a)
+    assert song_preview.prepared_form(song, song, tmp_path) is refreshed
+    assert calls == [{"verbose": False, "tempo": "half", "_refresh": True, "cache_only": True}]
+
+
+def test_refresh_also_replaces_an_old_half_time_cache_if_detection_changes(tmp_path, monkeypatch):
+    song = tmp_path / "song.wav"
+    sr = 22050
+    t = np.arange(sr * 20) / sr
+    sf.write(song, 0.5 * np.sin(2 * np.pi * 100 * t) * np.exp(-((t % 0.5) / 0.08)), sr)
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(edits, "DIR", tmp_path / "saved")
+    monkeypatch.setattr(instruments, "MODELS", tmp_path / "no-models")
+    monkeypatch.setattr(instruments, "OLD_MODELS", tmp_path / "no-old-models")
+    monkeypatch.setattr(halftime, "heard", lambda a: False)
+    monkeypatch.setattr(genre, "detect", lambda a, **kwargs: genre.GenreCall("pop", "you"))
+    for tempo in (None, "half"):
+        analysis.analyze(song, cache_dir=cache, verbose=False, tempo=tempo, cache_only=True)
+        npz, _ = analysis.cache_paths(song, cache, tempo)
+        with np.load(npz) as contents:
+            legacy = {key: contents[key] for key in contents.files if key != "centroid"}
+        system.save_npz(npz, **legacy)
+    calls = iter((False, True))
+    monkeypatch.setattr(halftime, "heard", lambda a: next(calls))
+    result = song_preview.preview(song, cache)
+    assert result["form"] == "ready", result["error"]
+    half_npz, half_meta = analysis.cache_paths(song, cache, "half")
+    assert analysis._load(half_npz, half_meta).centroid is not None
+    section = result["sections"][0]
+    changed = [{"start": section["start"], "end": section["end"], "name": "verse"}]
+    monkeypatch.setattr(halftime, "heard", lambda a: True)
+    song_section_edit.replace(song, result["snapshot"], result["sections"], changed, cache)
+    assert edits.load_file(song).edits.sections[0].name == "verse"
+
+
+def test_failed_legacy_refresh_keeps_existing_edits(boundary_track, monkeypatch):
+    song, cache = boundary_track
+    a = synthetic_analysis()
+    a.centroid = None
+    a.path = str(song)
+    existing = edits.SongEdits(a.duration, (edits.Section(a.phrases[0].start, a.phrases[0].end, "verse"),))
+    edits.save(edits.identify(song), existing, scope="shared")
+    monkeypatch.setattr(analysis, "_load", lambda *args: copy.deepcopy(a))
+
+    def fail(*args, **kwargs):
+        raise OSError("Cannot refresh analysis")
+
+    monkeypatch.setattr(analysis, "analyze", fail)
+    result = song_preview.preview(song, cache)
+    assert result["form"] == "error"
+    assert result["error"] == "Cannot refresh analysis"
+    assert edits.load_file(song).edits == existing
 
 
 def test_preview_names_club_sections_and_preserves_song_and_manual_labels(tmp_path, monkeypatch):

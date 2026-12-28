@@ -97,6 +97,10 @@ Every track gets a **genre**, one word (cinematic, classical, ambient, edm, chil
 3. a **genre tag** in the file;
 4. the **audio**, as the fallback. Reggaeton first, by its **dembow**: the snare on the 16th before the second beat and on its "and" (3+3+2), where house and pop put theirs on the beat. Then **disco**, by its sound: its beat is house's, but the style model of the instrument recognition (EffNet-Discogs, with the models installed) hears the band, the strings and the bass guitar's octaves. Disco sounds like disco to it 0.39–0.76 on average and more like disco than like funk or house for most of the track; house stays under 0.33. Then how much of the track grooves (the same rhythm bar after bar, in the low end or the highs). Club tracks groove for 55–100% of their length, film scores for ~15%: a beat-less genre never goes to a track that grooves.
 
+On Windows, choose the genre in **Songs** or in the song editor; the editor saves it with Ctrl+S. New choices follow
+byte-identical files rather than matching filenames. Existing filename-based choices still apply until a recording has
+its own choice or is set to automatic. A running show must be restarted to pick up a changed genre.
+
 **No guessing.** A tempo alone doesn't name a genre: tried on 307 tracks whose genre was known, it was right for fewer than one in three (hardstyle came out as psytrance or cinematic, pop as house). So when there is no key, no tag, and the **Genre recognition** pack isn't installed to listen to the sound, the genre is **unknown**: the app says so, and the track gets the everyday show, on its beat, in no genre's style. The app offers the pack for it. With the pack, a track without a sound of its own (below) gets the genre its whole sound reads as: the model's 400 styles, added up per genre ([styles.py](../amadeus/audio/styles.py)). When no genre clearly leads there either, it stays unknown.
 
 **Hardcore** (gabber, happy hardcore, speedcore) is found by its sound too, sung or not: the same style model hears it apart from hardstyle and drum and bass. Without the models a kick on nearly every beat at drum and bass's tempo tells it from a broken beat.

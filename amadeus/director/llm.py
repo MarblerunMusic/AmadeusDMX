@@ -10,7 +10,6 @@ from pathlib import Path
 
 from amadeus import aikey
 from amadeus.audio import ramps
-from amadeus.audio.edits import director_section
 from amadeus.audio.model import DROP_THRESHOLD, Analysis
 from amadeus.director.arc import apply_arc, laser_star, song_arc
 from amadeus.director.decision import (
@@ -27,7 +26,8 @@ from amadeus.director.rules import PART_SECTION, PER_BEAT, RuleDirector
 from amadeus.director.style import Style
 from amadeus.director.vocabulary import SONG_SECTIONS, VOICED
 
-CLUB_SECTION = {"verse": "groove", "chorus": "groove", "bridge": "breakdown"}  # song parts in a club track
+CLUB_SECTION = {"verse": "groove", "prechorus": "buildup", "chorus": "groove", "bridge": "breakdown",
+                "instrumental": "groove"}  # song parts in a club track
 
 MODEL = "gpt-6-luna"
 
@@ -125,7 +125,7 @@ class OpenAIDirector:
         # Musical facts first: a drop the analysis is sure about stays a drop (the AI keeps its other choices).
         manual = a.phrases[i].manual_section
         if manual:
-            d.section = director_section(manual)
+            d.section = manual
         score = a.phrases[i].drop_score
         nxt = a.phrases[i + 1].drop_score if i + 1 < len(a.phrases) else 0.0
         guarded = False
@@ -190,7 +190,8 @@ class OpenAIDirector:
             guarded = True
         # The heads' strobe is for energy: a drop, a peak, the top of a build; elsewhere they play the kick.
         strobing = d.head_light in ("strobe", "hammer")
-        if strobing and (d.section not in ("drop", "buildup", "groove", "chorus") or d.intensity < 2):
+        if strobing and (d.section not in ("drop", "buildup", "prechorus", "groove", "instrumental", "chorus")
+                         or d.intensity < 2):
             d.head_light, guarded = "beat", True
         if d.movement == "follow_lead":  # retired option (old cached answers)
             d.movement, guarded = "sweep", True
@@ -232,7 +233,9 @@ class OpenAIDirector:
                 d.palette, guarded = alt, True
 
         # Lasers build too: never a static shape in a buildup or a drop.
-        if self.lasers and d.laser_look != "off" and d.laser_move == "still" and d.section in ("buildup", "drop"):
+        if self.lasers and d.laser_look != "off" and d.laser_move == "still" and d.section in (
+            "buildup", "prechorus", "drop"
+        ):
             d.laser_move, guarded = next_best("laser_move", {"still"}) or "rotate", True
 
         # Groups: a drop needs the whole rig going; a split needs a real counter-movement; and the grouping

@@ -208,6 +208,7 @@ public sealed partial class WallRenderer : IDisposable
     {
         ["intro"] = ["off", "ambient"], ["groove"] = ["off", "figure", "equalizer", "off", "figure", "words"],
         ["buildup"] = ["words", "figure"], ["drop"] = ["psychedelic", "figure", "equalizer"],
+        ["instrumental"] = ["off", "figure", "equalizer", "off", "figure", "words"], ["prechorus"] = ["words", "figure"],
         ["breakdown"] = ["ambient", "off", "figure"], ["outro"] = ["ambient", "off"],
         ["verse"] = ["off", "ambient", "words"], ["chorus"] = ["figure", "equalizer", "words"], ["bridge"] = ["ambient", "off"],
     };
@@ -235,7 +236,7 @@ public sealed partial class WallRenderer : IDisposable
         var key = (h.Track, f.Phrase, slot, mode, family);
         if (_choiceKey != key)
         {
-            var energetic = (d?.Intensity ?? 0) >= 2 || d?.Section is "drop" or "chorus" or "buildup"
+            var energetic = (d?.Intensity ?? 0) >= 2 || d?.Section is "drop" or "chorus" or "buildup" or "prechorus"
                 || (f.Bands.Length > 0 && f.Bands.Average() >= 0.65f);
             var preferred = Preferred(mode, family);
             var calm = Preferred("ambient", family);
@@ -317,7 +318,7 @@ public sealed partial class WallRenderer : IDisposable
         else
         {
             Draw(f, d, h, cols, bp, bass, dt);
-            var calm = d?.Section != "drop" && d?.Section != "buildup";
+            var calm = d?.Section is not ("drop" or "buildup" or "prechorus");
             target = _cur.Mode == "off" ? 0 : _cur.Scene == WallScene.Ambient ? 0.4f : _cur.Scene == WallScene.Starfield && calm ? 0.55f : 0.95f;
         }
         _level += (target * MathF.Min(1, wall * 2) * _fade - _level) * MathF.Min(1, dt * 10);
@@ -346,7 +347,7 @@ public sealed partial class WallRenderer : IDisposable
         var section = d?.Section ?? "";
         float[] masks = WallScenes.Family(h) switch { WallFamily.Hard => [5, 3, 1, 7, 6], WallFamily.Club => [2, 1, 3, 4, 7], _ => [4, 6, 1, 0] };
         var lively = Force != WallScene.Off && wall >= 0.5f && _cur.Mode != "off" && _cur.Scene != WallScene.Ambient
-            && section is "drop" or "chorus" or "buildup";
+            && section is "drop" or "chorus" or "buildup" or "prechorus";
         var lift = lively ? BeatLift(phase) * (section == "drop" ? 1 : 0.75f) * _fade : 0;
         var layer = new Vector4(ForceMask ?? masks[Mod(Hash(f.Phrase, 91), masks.Length)], lift, phase, Mod(beatNow, 2));
         return new WallState(MathF.Max(_level, _flash * 0.95f), _cur.Scene == WallScene.Psychedelic, Palettes.Colors(d?.Palette), bandsV,
@@ -503,7 +504,7 @@ public sealed partial class WallRenderer : IDisposable
         var fadeShare = _cur.Scene == WallScene.Words ? 0.8 : _cur.Scene is WallScene.Lines or WallScene.Grid or WallScene.Wolf or WallScene.Spikes ? 0.75
             : _cur.Scene is WallScene.Tunnel or WallScene.Scope or WallScene.Claws ? 0.6 : 0.45;
         // the tunnel, the stars and the shapes travel with the beat, faster in a drop (a jump in the song is no travel)
-        bool drop = d?.Section == "drop", build = d?.Section == "buildup";
+        bool drop = d?.Section == "drop", build = d?.Section is "buildup" or "prechorus";
         var rate = _cur.Scene == WallScene.Starfield ? (drop ? 2.5 : build ? 1.2 : 0.5) : drop ? 2.0 : 1.0;
         if (_lastBp is { } last && bp > last && bp - last < 2) _travel += (bp - last) * rate;
         _lastBp = bp;
