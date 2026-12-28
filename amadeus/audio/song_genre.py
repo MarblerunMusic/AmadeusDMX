@@ -51,7 +51,7 @@ def _estimate(path: Path) -> tuple[str | None, str, str | None]:
 
 def read(path: str | Path) -> dict:
     track = edits.identify(path)
-    choice, source = genre.track_override(track.path, _legacy_key(track.path))
+    choice, source = genre.track_override_for(track, _legacy_key(track.path))
     estimate, estimate_state, estimate_error = _estimate(track.path)
     if edits.identify(track.path) != track:
         raise ValueError(f"Song changed while reading its genre: {track.path}")
@@ -72,7 +72,19 @@ def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Expected one audio file")
     request = json.load(sys.stdin)
+    output = sys.stdout
     with contextlib.redirect_stdout(sys.stderr):
+        if sys.argv[1] == "--batch":
+            if not isinstance(request, list) or not all(isinstance(path, str) for path in request):
+                raise ValueError("Expected a list of song paths")
+            for path in request:
+                try:
+                    result = {"path": path, "snapshot": read(path), "error": None}
+                except (OSError, ValueError, RuntimeError, EOFError, KeyError, IndexError, TypeError, OverflowError,
+                        zipfile.BadZipFile, zlib.error) as error:
+                    result = {"path": path, "snapshot": None, "error": str(error) or error.__class__.__name__}
+                print(json.dumps(result, ensure_ascii=False, allow_nan=False), file=output, flush=True)
+            return
         if request == {"action": "read"}:
             result = read(sys.argv[1])
         elif (isinstance(request, dict) and set(request) == {"action", "choice", "expected"}

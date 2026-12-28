@@ -90,6 +90,32 @@ public sealed class SongPreviewTests
     }
 
     [Fact]
+    public async Task GenreBatchStreamsResultsAndReportsInvalidOrIncompleteOutput()
+    {
+        var snapshot = new SongGenreSnapshot(new string('a', 64), null, "auto", ["rock"],
+            "rock", "detected", null);
+        var first = JsonSerializer.Serialize(new SongGenreResult("first", snapshot, null));
+        var second = JsonSerializer.Serialize(new SongGenreResult("second", null, "file unavailable"));
+        var received = new List<SongGenreResult>();
+        await SongGenre.ReadBatchResults(new StringReader(first + "\n" + second + "\n"), ["first", "second"],
+            received.Add, CancellationToken.None);
+        Assert.Equal("rock", received[0].Snapshot?.Estimate);
+        Assert.Equal("file unavailable", received[1].Error);
+        await Assert.ThrowsAsync<JsonException>(() => SongGenre.ReadBatchResults(
+            new StringReader(first), ["first", "second"], _ => { }, CancellationToken.None));
+        await Assert.ThrowsAsync<JsonException>(() => SongGenre.ReadBatchResults(
+            new StringReader(second), ["first"], _ => { }, CancellationToken.None));
+        var invalid = JsonSerializer.Serialize(new SongGenreResult("first", snapshot, "unexpected error"));
+        await Assert.ThrowsAsync<JsonException>(() => SongGenre.ReadBatchResults(
+            new StringReader(invalid), ["first"], _ => Assert.Fail("Invalid results must not be delivered."),
+            CancellationToken.None));
+        using var cancellation = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SongGenre.ReadBatchResults(
+            new StringReader(first + "\n" + second), ["first", "second"], _ => cancellation.Cancel(),
+            cancellation.Token));
+    }
+
+    [Fact]
     public void ReadsAValidPreviewAndRejectsBrokenWaveformsAndSections()
     {
         var source = Path.GetFullPath("song.wav");
@@ -275,6 +301,11 @@ public sealed class SongPreviewTests
             var workspace = new Workspace(root, temp, python);
             var initial = await SongGenre.Read(workspace, song);
             Assert.Null(initial.Choice);
+            var results = new List<SongGenreResult>();
+            await SongGenre.ReadBatch(workspace, [song, Path.Combine(temp, "missing.wav")], results.Add, CancellationToken.None);
+            Assert.Equal((initial.Content, "missing"), (results[0].Snapshot?.Content, results[0].Snapshot?.EstimateState));
+            Assert.Null(results[1].Snapshot);
+            Assert.False(string.IsNullOrWhiteSpace(results[1].Error));
             var saved = await SongGenre.Change(workspace, song, "rock", initial);
             Assert.Equal(("rock", "manual"), (saved.Choice, saved.Source));
             Assert.Equal("rock", (await SongGenre.Read(workspace, song)).Choice);

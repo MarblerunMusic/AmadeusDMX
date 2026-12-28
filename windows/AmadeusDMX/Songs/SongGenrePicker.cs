@@ -8,6 +8,7 @@ sealed class SongGenrePicker
     }
 
     bool _updating;
+    SongGenreSnapshot? _pending;
     public ComboBox Control { get; } = new() { MinWidth = 135 };
     public SongGenreSnapshot? Snapshot { get; private set; }
     public int Revision { get; private set; }
@@ -24,6 +25,8 @@ sealed class SongGenrePicker
             UpdateTooltip();
             Changed?.Invoke();
         };
+        Control.DropDownClosed += (_, _) => ApplyPending();
+        Control.IsEnabledChanged += (_, _) => ApplyPending();
         Placeholder(L("Genre…"));
     }
 
@@ -31,6 +34,7 @@ sealed class SongGenrePicker
     {
         _updating = true;
         Revision++;
+        _pending = null;
         Snapshot = null;
         Control.ItemsSource = new[] { new Choice(null, text) };
         Control.SelectedIndex = 0;
@@ -41,6 +45,7 @@ sealed class SongGenrePicker
     {
         _updating = true;
         Revision++;
+        _pending = null;
         Snapshot = snapshot;
         var automatic = snapshot.EstimateState switch
         {
@@ -54,6 +59,30 @@ sealed class SongGenrePicker
         Control.SelectedIndex = snapshot.Choice is null ? 0 : Array.IndexOf(snapshot.Genres, snapshot.Choice) + 1;
         _updating = false;
         UpdateTooltip();
+    }
+
+    public void OfferSnapshot(SongGenreSnapshot snapshot, int revision)
+    {
+        if (Revision != revision) return;
+        if (Control.IsDropDownOpen || !Control.IsEnabled || Dirty)
+        {
+            _pending = snapshot;
+            return;
+        }
+        SetSnapshot(snapshot);
+    }
+
+    public void OfferChoice(SongGenreSnapshot saved)
+    {
+        var current = _pending ?? Snapshot;
+        if (current?.Content == saved.Content)
+            OfferSnapshot(current with { Choice = saved.Choice, Source = saved.Source }, Revision);
+    }
+
+    void ApplyPending()
+    {
+        if (_pending is not { } snapshot || Control.IsDropDownOpen || !Control.IsEnabled || Dirty) return;
+        SetSnapshot(snapshot);
     }
 
     void UpdateTooltip()
