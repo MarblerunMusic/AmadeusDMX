@@ -92,17 +92,19 @@ capabilities.
   disconnected or missing folders remain listed and show an error when selected.
 - [ ] Display separate, accurate analysis and stem statuses, including missing, queued, in progress, complete,
   failed and stale where applicable; distinguish preparation from light-show generation.
-  Windows now shows a read-only snapshot of current-version audio-analysis and instrument cache files, without
-  starting preparation. It checks cache structure, not every byte; refresh to update it. Queue, progress, stale
-  reasons and full verification still need to be added.
+  Windows shows a snapshot of current-version audio-analysis and instrument cache files, plus queued, running and
+  failed audio-analysis states. It checks cache structure, not every byte. Stem jobs, stale reasons and full
+  verification still need to be added.
 - [ ] Support multi-selection including Shift-click, and a context action on selected songs or a folder. Specify
   whether folder actions include subfolders before implementation.
 - [ ] Run a bounded background preparation queue that analyses and separates without invoking a director, writing a
   show or making network requests. Resolve the genre-detection path explicitly: existing detection may use the
   Decisions API, so offline preparation must disable that path rather than merely omit the director.
 - [x] Add an offline, cache-only audio-analysis worker that skips genre detection and show generation, and make
-  interrupted ffmpeg decodes safe to retry. The worker is not connected to the Songs page yet; scheduling, live-show
-  coordination, and offline instrument separation are still needed.
+  interrupted ffmpeg decodes safe to retry.
+- [x] Let Windows users select songs and run that audio-only worker sequentially, with progress, per-song errors and
+  cancellation. Starting a show in the app stops its queue first; an attached external show stops it when detected.
+  It does not separate instruments or generate a light show. Folder actions and instrument preparation remain.
 - [ ] Show per-song and overall progress, failures, cancellation/retry, missing models, and storage requirements.
   Keep the interface responsive; coordinate resource use with any live show and avoid duplicate jobs.
 - [ ] Test real cached and uncached files, partial failures, cancellation, repeat runs and offline/no-model cases.
