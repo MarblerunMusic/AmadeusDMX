@@ -151,6 +151,10 @@ capabilities.
   a layout reference, not a requirement to copy another product.
 - [ ] Support changing section labels, moving boundaries, adding, splitting and merging sections. Define snapping,
   minimum lengths, full-song coverage, undo/redo and save/reset behavior with the user.
+  Windows supports beat-snapped boundary dragging, multi-section splitting and merging, section reanalysis,
+  reset and session undo/redo. Custom display names are independent of the lighting section type. Boundary edits
+  make affected types manual; split and move require at least 0.1 seconds per resulting section. Creating sections
+  outside the analysed form and verifying the editor on real songs remain.
 - [ ] Make edits work even where a musical section boundary does not match an existing computed phrase; preserve
   or recalculate the features and relationships needed by the director rather than merely changing a visual label.
 - [ ] Verify save/reopen, edit plus reanalysis, genre changes, first/last boundaries, and audible alignment on real

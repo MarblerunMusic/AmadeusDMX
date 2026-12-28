@@ -13,7 +13,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
-- **Windows:** select a section in the song preview to change its label or return it to automatic. Your change takes effect the next time the song loads.
+- **Windows:** edit song sections from their right-click menu: change types, add custom display names, split, merge, analyse selected audio again or reset to the original analysis. Shift-click selects a range, and Ctrl+Z / Ctrl+Y undo and redo changes.
+- **Windows:** drag song-section boundaries to move them, snapped to the analysed beatgrid. Beat and bar lines appear on the waveform as you zoom; edits apply the next time the song loads.
 - **Windows:** double-click a song on **Songs** to preview its waveform, listen and seek, and zoom in on its analysed sections, shown with their names and colours. Labels are an offline preview and may differ from the live show.
 - **Windows:** browse **VirtualDJ** databases, virtual folders and saved playlists on the **Songs** page, and prepare available tracks without changing your VirtualDJ library. Missing and unsupported tracks remain visible.
 - **Windows:** prepare audio analysis and separated instruments offline for selected songs or all songs directly in a folder. Download the instrument model once while online; no light show is generated.
@@ -55,7 +56,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
-- **Windows:** selecciona una sección en la vista previa de la canción para cambiar su etiqueta o volver a la automática. El cambio se aplicará la próxima vez que se cargue la canción.
+- **Windows:** edita secciones de canciones desde el menú de clic derecho: cambia tipos, agrega nombres personalizados, divide, une, vuelve a analizar el audio seleccionado o restablece el análisis original. Con Mayús y clic seleccionas un rango; Ctrl+Z / Ctrl+Y deshacen y rehacen cambios.
+- **Windows:** arrastra los límites de las secciones para moverlos y ajustarlos a la cuadrícula de pulsos analizada. Las líneas de pulsos y compases aparecen en la forma de onda al ampliar; los cambios se aplican la próxima vez que se cargue la canción.
 - **Windows:** haz doble clic en una canción de **Canciones** para ver su forma de onda, escucharla, cambiar de posición y ampliar sus secciones analizadas, con sus nombres y colores. Las etiquetas son una vista previa sin conexión y pueden diferir del show en vivo.
 - **Windows:** explora bases de datos, carpetas virtuales y listas guardadas de **VirtualDJ** en la página **Canciones**, y prepara los tracks disponibles sin cambiar tu biblioteca de VirtualDJ. Los tracks faltantes o incompatibles siguen visibles.
 - **Windows:** prepara sin conexión el análisis de audio y los instrumentos separados de las canciones seleccionadas o de todas las canciones directamente dentro de una carpeta. Descarga el modelo de instrumentos una vez mientras estás conectado; no se genera un show de luces.

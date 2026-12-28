@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Diagnostics;
 
 namespace AmadeusKit.Tests;
 
@@ -21,7 +22,8 @@ public sealed class SongPreviewTests
         var source = Path.GetFullPath("song.wav");
         string Preview(double duration, float[] peaks, object[] sections) => JsonSerializer.Serialize(new
         {
-            source, duration, peaks, sections, form = "ready", error = (string?)null,
+            source, duration, peaks, sections, automatic = sections, beats = Array.Empty<double>(),
+            bars = Array.Empty<int>(), form = "ready", error = (string?)null,
             snapshot = new { content = new string('a', 64), location = new string('b', 64), duration = 2, saved = (object?)null },
         });
         var valid = Preview(2, [0, 0.5f, 1], [new { start = 0.1, end = 1.5, name = "verse", manual = true }]);
@@ -46,5 +48,129 @@ public sealed class SongPreviewTests
         Assert.Equal(1, root.GetProperty("selected").GetProperty("start").GetDouble());
         Assert.True(root.GetProperty("selected").GetProperty("manual").GetBoolean());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("name").ValueKind);
+    }
+
+    [Fact]
+    public void EditsMultipleSectionsAndResetsToOriginalForm()
+    {
+        SongPreviewSection[] original =
+        [
+            new(0, 4, "intro", false), new(4, 8, "verse", false), new(8, 12, "chorus", false),
+        ];
+        var state = new SongFormState(original, []);
+        var split = SongFormEditor.Split(state, original, 12, [0, 1, 3, 4, 5, 6, 7, 8, 12], [0, 1]);
+        Assert.Equal(new[] { 0d, 1, 4, 6, 8 }, split.Sections.Select(s => s.Start));
+        Assert.All(split.Sections.Take(4), s => Assert.True(s.Manual));
+        var merged = SongFormEditor.Merge(split, original, 12, [0, 1, 2]);
+        Assert.Equal(new SongPreviewSection(0, 6, "intro", true), merged.Sections[0]);
+        var reset = SongFormEditor.Label(merged, original, 12, [0], [null]);
+        Assert.Equal(new SongPreviewSection(0, 4, "intro", false), reset.Sections[0]);
+        Assert.Equal(new SongPreviewSection(4, 6, "verse", false), reset.Sections[1]);
+        Assert.Equal(new SongPreviewSection(6, 8, "verse", true), reset.Sections[2]);
+    }
+
+    [Fact]
+    public void DraggingToEitherOuterBoundaryRemovesTheCoveredSection()
+    {
+        SongPreviewSection[] original =
+        [
+            new(0, 4, "intro", false), new(4, 8, "verse", false), new(8, 12, "chorus", false),
+        ];
+        var state = new SongFormState(original, []);
+        var rightDeleted = SongFormEditor.Move(state, original, 12, 0, 8);
+        Assert.Equal(new SongPreviewSection(0, 8, "intro", true), rightDeleted.Sections[0]);
+        Assert.Equal(original[2], rightDeleted.Sections[1]);
+        var leftDeleted = SongFormEditor.Move(state, original, 12, 0, 0);
+        Assert.Equal(new SongPreviewSection(0, 8, "verse", true), leftDeleted.Sections[0]);
+        Assert.Equal(3, SongFormEditor.NearestBeat([1, 3, 4], 2.8, 0.1, 3.9));
+        Assert.Null(SongFormEditor.NearestBeat([1, 4], 2, 1.1, 3.9));
+    }
+
+    [Fact]
+    public void CustomNamesFollowEditsWithoutChangingSectionTypes()
+    {
+        SongPreviewSection[] original = [new(0, 4, "intro", false), new(4, 8, "verse", false)];
+        var state = SongFormEditor.Rename(new SongFormState(original, []), original, 8, [0], "Opening");
+        Assert.Equal("Opening", state.Sections[0].Label);
+        Assert.Empty(state.Edits);
+        var split = SongFormEditor.Split(state, original, 8, [0, 2, 4, 6, 8], [0]);
+        Assert.Equal(new[] { "Opening", "Opening" }, split.Sections.Take(2).Select(s => s.Label));
+        var moved = SongFormEditor.Move(split, original, 8, 1, 8);
+        Assert.Equal("Opening", moved.Sections[1].Label);
+        Assert.Equal("intro", moved.Sections[1].Name);
+        var cleared = SongFormEditor.Rename(state, original, 8, [0], null);
+        Assert.Equal(original, cleared.Sections);
+        Assert.Empty(cleared.Labels);
+    }
+
+    [Fact]
+    public void RebasingAllowsUnrelatedAutomaticChangesButNotChangedTypesBeingEdited()
+    {
+        SongPreviewSection[] predicted = [new(0, 4, "intro", false), new(4, 8, "verse", false)];
+        var before = new SongFormState(predicted, []);
+        var actual = new SongFormState([predicted[0], predicted[1] with { Name = "chorus" }], []);
+        var editFirst = SongFormEditor.Label(before, predicted, 8, [0], ["bridge"]);
+        var editSecond = SongFormEditor.Split(before, predicted, 8, [0, 2, 4, 6, 8], [1]);
+        Assert.True(SongFormEditor.CanRebase(before, editFirst, actual));
+        Assert.False(SongFormEditor.CanRebase(before, editSecond, actual));
+    }
+
+    [Fact]
+    public async Task PredictedEditsMatchTheRealWorkerAcrossMultipleOperations()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "pyproject.toml")))
+            directory = directory.Parent;
+        if (directory is null) return;
+        var root = directory.FullName;
+        var python = Environment.GetEnvironmentVariable("AMADEUS_TEST_PYTHON") ?? Workspace.VenvPython(root);
+        if (!File.Exists(python)) return;
+        var temp = Directory.CreateTempSubdirectory("amadeus-song-editor-test-").FullName;
+        try
+        {
+            var song = Path.Combine(temp, "song.wav");
+            var start = new ProcessStartInfo(python)
+            {
+                WorkingDirectory = root, UseShellExecute = false, RedirectStandardError = true,
+                RedirectStandardOutput = true, CreateNoWindow = true,
+            };
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add(
+                "import sys, pathlib, numpy as np, soundfile as sf; " +
+                "from tests.synthetic import synthetic_analysis; from amadeus.audio import analysis; " +
+                "p=pathlib.Path(sys.argv[1]); c=pathlib.Path(sys.argv[2]) / '.cache'; c.mkdir(); " +
+                "a=synthetic_analysis(); a.path=str(p); a.roll=np.zeros(len(a.beats)); " +
+                "a.pauses=np.zeros((0,2)); sf.write(p,np.zeros(round(a.duration*1000)),1000); " +
+                "analysis._save(a,*analysis.cache_paths(p,c))");
+            start.ArgumentList.Add(song);
+            start.ArgumentList.Add(temp);
+            using var process = Process.Start(start)!;
+            var stderr = await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            Assert.True(process.ExitCode == 0, stderr);
+            var workspace = new Workspace(root, temp, python);
+            var data = await SongPreview.Read(workspace, song, CancellationToken.None);
+            Assert.Equal("ready", data.Form);
+            var snapshot = data.Snapshot!;
+            var state = new SongFormState(data.Sections, []);
+            async Task Apply(SongFormState next)
+            {
+                var response = await SongPreview.Replace(workspace, song, snapshot, state.Sections,
+                    next.Edits, next.Labels, CancellationToken.None);
+                Assert.Equal(next.Sections, response.Sections);
+                state = next;
+                snapshot = snapshot with { Saved = response.Saved };
+            }
+            await Apply(SongFormEditor.Label(state, data.Automatic, snapshot.Duration, [1], ["chorus"]));
+            await Apply(SongFormEditor.Rename(state, data.Automatic, snapshot.Duration, [1], "Special chorus"));
+            await Apply(SongFormEditor.Split(state, data.Automatic, snapshot.Duration, data.Beats, [1]));
+            var boundary = state.Sections[1].End;
+            var target = data.Beats.First(beat => beat > boundary + 0.1 && beat < state.Sections[2].End - 0.1);
+            await Apply(SongFormEditor.Move(state, data.Automatic, snapshot.Duration, 1, target));
+            await Apply(SongFormEditor.Merge(state, data.Automatic, snapshot.Duration, [1, 2]));
+            await Apply(SongFormEditor.Label(state, data.Automatic, snapshot.Duration, [1], [null]));
+            await Apply(SongFormEditor.Rename(state, data.Automatic, snapshot.Duration, [1], null));
+        }
+        finally { Directory.Delete(temp, recursive: true); }
     }
 }
