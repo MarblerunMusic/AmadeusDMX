@@ -72,6 +72,24 @@ public sealed class SongPreviewTests
     }
 
     [Fact]
+    public void GenreEstimatesDistinguishUnknownMissingAndErrors()
+    {
+        string Response(string state, string? estimate = null, string? error = null) =>
+            JsonSerializer.Serialize(new
+            {
+                content = new string('a', 64), choice = (string?)null, source = "auto",
+                genres = new[] { "rock", "pop" }, estimate, estimate_state = state, estimate_error = error,
+            });
+        Assert.Equal("rock", SongGenre.Parse(Response("detected", "rock")).Estimate);
+        Assert.Equal("unknown", SongGenre.Parse(Response("unknown")).EstimateState);
+        Assert.Equal("missing", SongGenre.Parse(Response("missing")).EstimateState);
+        Assert.Equal("bad cache", SongGenre.Parse(Response("error", error: "bad cache")).EstimateError);
+        Assert.Throws<JsonException>(() => SongGenre.Parse(Response("detected")));
+        Assert.Throws<JsonException>(() => SongGenre.Parse(Response("unknown", "rock")));
+        Assert.Throws<JsonException>(() => SongGenre.Parse(Response("error")));
+    }
+
+    [Fact]
     public void ReadsAValidPreviewAndRejectsBrokenWaveformsAndSections()
     {
         var source = Path.GetFullPath("song.wav");

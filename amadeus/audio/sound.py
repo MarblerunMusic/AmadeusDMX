@@ -27,13 +27,22 @@ def _cached(path: Path) -> Path:
     return system.fit(CACHE, path.stem, f".{key}.json")
 
 
-def facts(path: str | Path) -> dict:
-    """The sound's facts for the audio file ({"disco", "hardstyle", "hardcore", "cumbia", …}), or {} without the
-    models or the file."""
+def facts(path: str | Path, *, cache_only: bool = False) -> dict:
+    """The sound's facts for the audio file. With `cache_only`, read existing facts without running a model."""
+    path = Path(path)
+    if not path.is_file():
+        return {}
+    if cache_only:
+        cached = _cached(path)
+        if not cached.exists():
+            return {}
+        data = json.loads(cached.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Invalid cached sound facts")
+        return data
     from amadeus.audio import instruments
 
-    path = Path(path)
-    if not path.is_file() or not instruments.available():
+    if not instruments.available():
         return {}
     cached = _cached(path)
     if cached.exists():

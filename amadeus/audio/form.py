@@ -75,11 +75,13 @@ def vocal_share(sung: np.ndarray, alive: np.ndarray, fps: float, start: float, e
     return round(float(sung[s][al].mean()), 2) if al.any() else 0.0
 
 
-def _vocals(a: Analysis, path: Path) -> bool:
+def _vocals(a: Analysis, path: Path, *, cache_only: bool = False) -> bool:
     """Per phrase the share a voice sings the lead (Phrase.vocal); False when the track isn't separated."""
     from amadeus.audio import stems as stemlib
 
-    got = stemlib.vocal_presence(path) if path.exists() else None
+    if not path.exists():
+        return False
+    got = stemlib.vocal_presence(path, cache_only=True) if cache_only else stemlib.vocal_presence(path)
     if got is None:
         return False
     sung, alive, fps = got
@@ -104,13 +106,14 @@ def _real_drop(a: Analysis, i: int, voiced: bool) -> bool:
     return (rolled or paused) and (not voiced or p.vocal < DROP_SUNG)
 
 
-def facts(a: Analysis, path: str | Path) -> dict:
+def facts(a: Analysis, path: str | Path, *, cache_only: bool = False) -> dict:
     """What the audio says about the form. `song`: True (verses and choruses), False (a club track) or None (it
-    can't tell: without separated vocals only produced copies give a club track away)."""
+    can't tell: without separated vocals only produced copies give a club track away). `cache_only` uses vocal
+    presence only if it was already derived."""
     ph = a.phrases
     if not ph:
         return {"song": None}
-    voiced = _vocals(a, Path(path))
+    voiced = _vocals(a, Path(path), cache_only=cache_only)
     mid = [p for p in ph if p.start > 0.05 * a.duration and p.end < 0.95 * a.duration] or ph
     level = np.percentile([p.loudness_pct for p in mid], 60)
     loud = [p for p in mid if p.loudness_pct >= level]

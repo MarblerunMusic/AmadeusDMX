@@ -21,7 +21,7 @@ sealed class SongGenrePicker
         Control.SelectionChanged += (_, _) =>
         {
             if (_updating || Snapshot is null) return;
-            Control.Tooltip(Dirty ? L("Genre change not saved.") : L("Genre selection."));
+            UpdateTooltip();
             Changed?.Invoke();
         };
         Placeholder(L("Genre…"));
@@ -42,11 +42,30 @@ sealed class SongGenrePicker
         _updating = true;
         Revision++;
         Snapshot = snapshot;
-        Control.ItemsSource = new[] { new Choice(null, L("Automatic")) }
+        var automatic = snapshot.EstimateState switch
+        {
+            "detected" when snapshot.Estimate is { } estimate => L("Automatic (estimate: {0})", GenreArt.Title(estimate)),
+            "unknown" => L("Automatic (genre unknown)"),
+            "missing" => L("Automatic (not analysed)"),
+            _ => L("Automatic (estimate unavailable)"),
+        };
+        Control.ItemsSource = new[] { new Choice(null, automatic) }
             .Concat(snapshot.Genres.Select(name => new Choice(name, GenreArt.Title(name)))).ToArray();
         Control.SelectedIndex = snapshot.Choice is null ? 0 : Array.IndexOf(snapshot.Genres, snapshot.Choice) + 1;
-        Control.Tooltip(snapshot.Source == "legacy" ? L("This choice comes from an older filename-based override.")
-            : snapshot.Choice is null ? L("Genre is chosen automatically.") : L("Genre chosen manually."));
         _updating = false;
+        UpdateTooltip();
+    }
+
+    void UpdateTooltip()
+    {
+        if (Snapshot is not { } snapshot) return;
+        var text = Dirty ? L("Genre change not saved.")
+            : snapshot.Source == "legacy" ? L("This choice comes from an older filename-based override.")
+            : Selected is null ? L("Genre is chosen automatically.") : L("Genre chosen manually.");
+        if (Selected is null)
+            text += " " + (snapshot.EstimateState == "error"
+                ? L("Could not read the offline genre estimate: {0}", snapshot.EstimateError ?? "")
+                : L("This offline estimate may differ from the live show's genre."));
+        Control.Tooltip(text);
     }
 }
