@@ -70,9 +70,8 @@ capabilities.
 - [x] Recalculate brightness trends and tempo-ramp shares for split spans. New analyses retain the source detail;
   an older cached track with saved sections is reanalysed once on its next load to obtain it. Unedited tracks keep
   their existing caches. This one-time refresh can take time and should eventually be surfaced in preparation UI.
-- [ ] Add recovery for independent copy edits when their file is moved or renamed. Until then, copy-specific edits
-  remain tied to their original location; shared edits follow byte-identical files. Keep the original location in the
-  independent record so a later recovery workflow can identify it.
+- [x] On Windows, explicitly recover independent copy edits after a move or rename when the file is byte-identical.
+  Choose the original location; the original and shared records remain unchanged. Recovery for changed bytes remains open.
 - [ ] Trace the existing analysis, genre override, stems and plan/timecode cache paths end to end, including decoded
   audio and existing tracks, before choosing storage and identity rules.
 - [ ] Design versioned, durable per-track manual edits separately from disposable analysis caches. Define how files

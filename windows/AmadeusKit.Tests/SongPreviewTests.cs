@@ -279,6 +279,35 @@ public sealed class SongPreviewTests
             var shared = await SongPreview.ChangeScope(workspace, song, snapshot, state.Sections, "shared", CancellationToken.None);
             Assert.Equal("shared", shared.Saved?.Scope);
             Assert.Equal(state.Sections, shared.Sections);
+            snapshot = snapshot with { Saved = shared.Saved };
+            await SongPreview.ChangeScope(workspace, song, snapshot, shared.Sections, "copy", CancellationToken.None);
+            var moved = Path.Combine(temp, "renamed.wav");
+            File.Move(song, moved);
+            var refresh = new ProcessStartInfo(python)
+            {
+                WorkingDirectory = root, UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true,
+            };
+            refresh.ArgumentList.Add("-c");
+            refresh.ArgumentList.Add(
+                "import sys, pathlib, numpy as np; from tests.synthetic import synthetic_analysis; " +
+                "from amadeus.audio import analysis; p=pathlib.Path(sys.argv[1]); " +
+                "c=pathlib.Path(sys.argv[2]) / '.cache'; a=synthetic_analysis(); a.path=str(p); " +
+                "a.roll=np.zeros(len(a.beats)); a.pauses=np.zeros((0,2)); analysis._save(a,*analysis.cache_paths(p,c))");
+            refresh.ArgumentList.Add(moved);
+            refresh.ArgumentList.Add(temp);
+            using var refreshProcess = Process.Start(refresh)!;
+            var refreshError = await refreshProcess.StandardError.ReadToEndAsync();
+            await refreshProcess.WaitForExitAsync();
+            Assert.True(refreshProcess.ExitCode == 0, refreshError);
+            var movedData = await SongPreview.Read(workspace, moved, CancellationToken.None);
+            var candidates = await SongPreview.FindRecoveryCandidates(workspace, moved, movedData.Snapshot!, CancellationToken.None);
+            var selected = Assert.Single(candidates.Candidates);
+            Assert.Equal(song, selected.Location);
+            var recovered = await SongPreview.RecoverCopy(workspace, moved, movedData.Snapshot!, movedData.Sections,
+                selected, CancellationToken.None);
+            Assert.Equal("copy", recovered.Saved?.Scope);
+            Assert.Equal(state.Sections, recovered.Sections);
+            Assert.Equal(2, Directory.GetFiles(Path.Combine(temp, "config", "song-edits", "copies"), "*.json").Length);
         }
         finally { Directory.Delete(temp, recursive: true); }
     }
