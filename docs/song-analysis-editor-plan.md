@@ -134,6 +134,9 @@ capabilities.
 
 ### 4. Waveform and form editor
 
+- [x] Change an existing section's label or return that interval to automatic in the Windows preview. The editor uses
+  the existing section names, preserves other saved intervals and their shared/copy scope, and refuses stale changes.
+  Changes apply when the song next loads; choosing independent copy edits in the UI is still to come.
 - [x] Add an initial Windows song preview: double-click an available song to see its waveform, seek during playback,
   zoom and scroll, and view cached analysis phrases and saved section labels. Offline section labels are preliminary:
   the live genre model and director may choose differently. Club phrases use the offline rule director's section

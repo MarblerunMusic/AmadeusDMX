@@ -339,13 +339,13 @@ def _bar_chroma(chroma: np.ndarray, fps: float, db_times: np.ndarray) -> np.ndar
 
 def _finish(
     a: Analysis, path: Path, original: Path, cache_dir: Path, verbose: bool, tempo: str | None,
-    *, offline_preview: bool = False,
+    *, offline_preview: bool = False, saved_edits=None, use_saved_edits: bool = False,
 ) -> Analysis:
     """What isn't cached with the analysis itself: the separated notes, the song's form and the genre (your
     choice can change both), and, for a track with a program of its own (cinematic), its hits."""
     from amadeus.audio import edits, form, genre, hits
 
-    saved = edits.load_file(original) if edits.DIR.exists() else None
+    saved = saved_edits if use_saved_edits else edits.load_file(original) if edits.DIR.exists() else None
     if saved is not None and saved.edits.sections and (a.centroid is None or a.tempo_ramps is None):
         if offline_preview:
             raise ValueError("This edited song needs its older analysis refreshed before its form can be previewed.")

@@ -340,36 +340,12 @@ def separation_guard(path: str | Path):
     path = Path(path)
     STEMS_DIR.mkdir(parents=True, exist_ok=True)
     guard = _lock(path).with_suffix(".guard")
-    with guard.open("a+b") as handle:
-        if system.WINDOWS:
-            import errno
-            import msvcrt
-
-            while True:
-                try:
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError as error:
-                    if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
-                        raise
-                    time.sleep(0.1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    with system.file_guard(guard):
+        _lock(path).write_text(str(os.getpid()), encoding="utf-8")
         try:
-            _lock(path).write_text(str(os.getpid()), encoding="utf-8")
-            try:
-                yield
-            finally:
-                _lock(path).unlink(missing_ok=True)
+            yield
         finally:
-            if system.WINDOWS:
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            _lock(path).unlink(missing_ok=True)
 
 
 def prepare(path: str | Path, *, offline: bool = False, cancel: Path | None = None) -> tuple | None:
