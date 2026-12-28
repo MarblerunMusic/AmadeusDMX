@@ -88,7 +88,8 @@ capabilities.
 - [x] Add an initial Windows **Songs** page for browsing local drives and folders and listing supported audio in the
   selected folder. This first slice is read-only; DJ libraries, preparation, statuses and the editor remain below.
 - [ ] Extend the library page to show inaccessible files and missing DJ-library tracks clearly.
-- [ ] Add a right click menu to 'favourite' file paths to more easily access them later.
+- [x] Add a right-click menu to favourite local folders for easier access later. Favourites persist across restarts;
+  disconnected or missing folders remain listed and show an error when selected.
 - [ ] Display separate, accurate analysis and stem statuses, including missing, queued, in progress, complete,
   failed and stale where applicable; distinguish preparation from light-show generation.
 - [ ] Support multi-selection including Shift-click, and a context action on selected songs or a folder. Specify

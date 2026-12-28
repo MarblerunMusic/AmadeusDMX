@@ -1,3 +1,7 @@
+using System.Text.Json;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+
 namespace AmadeusDMX;
 
 public sealed class SongBrowserPage
@@ -17,11 +21,20 @@ public sealed class SongBrowserPage
 
     readonly TreeView _tree = new() { SelectionMode = TreeViewSelectionMode.Single };
     readonly ListView _songs = new() { SelectionMode = ListViewSelectionMode.Extended };
+    readonly TreeView _favoriteTree = new() { SelectionMode = TreeViewSelectionMode.Single, MaxHeight = 160 };
+    readonly SongFolderFavorites _favoriteStore;
+    readonly TextBlock _favoriteStatus = UI.Text("", Font.Caption).Secondary().Wrap();
+    Button? _favoriteButton;
+    List<string> _favorites = [];
+    bool _favoritesReady, _changingSelection;
     readonly TextBlock _treeStatus = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly TextBlock _path = UI.Text("", Font.Headline).Lines(1);
     readonly TextBlock _status = UI.Text(L("Select a folder to see its songs."), Font.Callout).Secondary().Wrap();
     int _rootsVersion, _selectionVersion;
     bool _started;
+
+    public SongBrowserPage(string? favoritesDataFolder = null) =>
+        _favoriteStore = new SongFolderFavorites(favoritesDataFolder ?? Workspace.DefaultDataFolder);
 
     public FrameworkElement Build()
     {
@@ -31,6 +44,7 @@ public sealed class SongBrowserPage
         };
         _tree.SelectionChanged += (_, _) =>
         {
+            if (_changingSelection) return;
             if (_tree.SelectedNode?.Content is Folder folder) _ = LoadSongs(folder.Value.Path);
             else
             {
@@ -39,19 +53,56 @@ public sealed class SongBrowserPage
                 _songs.ItemsSource = null;
                 _status.Text = L("Select a folder to see its songs.");
             }
+            if (_tree.SelectedNode is not null)
+            {
+                _changingSelection = true;
+                _favoriteTree.SelectedNode = null;
+                _changingSelection = false;
+            }
+            UpdateFavoriteButton();
+        };
+        _tree.ContextRequested += FolderMenu;
+        _favoriteTree.ContextRequested += FolderMenu;
+        _favoriteTree.Expanding += (sender, e) =>
+        {
+            if (e.Node.Content is Folder { Loaded: false }) _ = LoadFolders(e.Node);
+        };
+        _favoriteTree.SelectionChanged += (_, _) =>
+        {
+            if (_changingSelection) return;
+            _changingSelection = true;
+            _tree.SelectedNode = null;
+            _changingSelection = false;
+            if (_favoriteTree.SelectedNode?.Content is Folder folder) _ = LoadSongs(folder.Value.Path);
+            else
+            {
+                ++_selectionVersion;
+                _path.Text = "";
+                _songs.ItemsSource = null;
+                _status.Text = L("Select a folder to see its songs.");
+            }
+            UpdateFavoriteButton();
         };
         var refresh = UI.IconButton("arrow.triangle.2.circlepath", L("Refresh folders and songs"), () => _ = Refresh());
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(refresh, L("Refresh folders and songs"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_tree, L("Folders"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_songs, L("Songs"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_favoriteTree, L("Favourite folders"));
         var left = new Grid { Padding = new Thickness(12, 12, 8, 12) };
         left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var header = UI.HStack(8, UI.Text(L("Folders"), Font.Headline).Grow(), refresh);
-        Grid.SetRow(_treeStatus, 1);
-        Grid.SetRow(_tree, 2);
+        _favoriteButton = UI.IconButton("star", L("Add to favourites"), ToggleFavorite);
+        UpdateFavoriteButton();
+        var header = UI.HStack(8, UI.Text(L("Folders"), Font.Headline).Grow(), _favoriteButton, refresh);
+        var favorites = UI.VStack(4, UI.Text(L("Favourite folders"), Font.Subheadline).Secondary().Bold(),
+            _favoriteStatus, _favoriteTree).Margin(0, 4, 0, 8);
+        Grid.SetRow(favorites, 1);
+        Grid.SetRow(_treeStatus, 2);
+        Grid.SetRow(_tree, 3);
         left.Children.Add(header);
+        left.Children.Add(favorites);
         left.Children.Add(_treeStatus);
         left.Children.Add(_tree);
 
@@ -75,8 +126,95 @@ public sealed class SongBrowserPage
         root.Children.Add(left);
         root.Children.Add(divider);
         root.Children.Add(right);
-        root.Loaded += (_, _) => { if (!_started) { _started = true; _ = LoadRoots(); } };
+        root.Loaded += (_, _) => { if (!_started) { _started = true; LoadFavorites(); _ = LoadRoots(); } };
         return root;
+    }
+
+    void LoadFavorites()
+    {
+        try
+        {
+            _favorites = _favoriteStore.Load();
+            _favoritesReady = true;
+            ShowFavorites();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException or JsonException)
+        {
+            _favoriteStatus.Text = L("Could not load favourite folders: {0}", e.Message);
+        }
+    }
+
+    void ShowFavorites()
+    {
+        var selected = (_favoriteTree.SelectedNode?.Content as Folder)?.Value.Path;
+        _changingSelection = true;
+        _favoriteTree.RootNodes.Clear();
+        foreach (var path in _favorites)
+        {
+            var node = Node(new SongFolder(path, path));
+            _favoriteTree.RootNodes.Add(node);
+            if (path == selected) _favoriteTree.SelectedNode = node;
+        }
+        _changingSelection = false;
+        _favoriteStatus.Text = _favorites.Count == 0 ? L("Right-click a folder to add it here.") : "";
+        UpdateFavoriteButton();
+        if (selected is not null && _favoriteTree.SelectedNode is null)
+        {
+            ++_selectionVersion;
+            _path.Text = "";
+            _songs.ItemsSource = null;
+            _status.Text = L("Select a folder to see its songs.");
+        }
+    }
+
+    void ChangeFavorite(string path, bool add)
+    {
+        if (!_favoritesReady) return;
+        try
+        {
+            _favorites = add ? _favoriteStore.Add(_favorites, path) : _favoriteStore.Remove(_favorites, path);
+            ShowFavorites();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            _favoriteStatus.Text = L("Could not save favourite folders: {0}", e.Message);
+        }
+    }
+
+    void FolderMenu(UIElement sender, ContextRequestedEventArgs e)
+    {
+        DependencyObject? target = e.OriginalSource as DependencyObject;
+        while (target is not null && target is not TreeViewItem) target = VisualTreeHelper.GetParent(target);
+        if (sender is not TreeView tree || target is not TreeViewItem item
+            || tree.NodeFromContainer(item)?.Content is not Folder folder) return;
+        var favorite = _favoritesReady && _favoriteStore.Contains(_favorites, folder.Value.Path);
+        var action = UI.Item(favorite ? L("Remove from favourites") : L("Add to favourites"),
+            () => ChangeFavorite(folder.Value.Path, !favorite));
+        action.IsEnabled = _favoritesReady;
+        var menu = UI.Menu(action);
+        if (e.TryGetPosition(item, out var point)) menu.ShowAt(item, point);
+        else menu.ShowAt(item);
+        e.Handled = true;
+    }
+
+    string? SelectedFolder => (_favoriteTree.SelectedNode?.Content as Folder)?.Value.Path
+        ?? (_tree.SelectedNode?.Content as Folder)?.Value.Path;
+
+    void ToggleFavorite()
+    {
+        if (SelectedFolder is { } path) ChangeFavorite(path, !_favoriteStore.Contains(_favorites, path));
+    }
+
+    void UpdateFavoriteButton()
+    {
+        if (_favoriteButton is null) return;
+        var path = SelectedFolder;
+        var favorite = path is not null && _favoriteStore.Contains(_favorites, path);
+        var label = favorite ? L("Remove from favourites") : L("Add to favourites");
+        _favoriteButton.IsEnabled = _favoritesReady && path is not null;
+        _favoriteButton.Content = UI.Icon(favorite ? "star.fill" : "star", 14);
+        _favoriteButton.Tooltip(label);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_favoriteButton, label);
     }
 
     static TreeViewNode Node(SongFolder folder)
@@ -157,6 +295,11 @@ public sealed class SongBrowserPage
 
     async Task Refresh()
     {
+        if (_favoriteTree.SelectedNode is { Content: Folder favorite } favoriteNode)
+        {
+            await Task.WhenAll(LoadFolders(favoriteNode), LoadSongs(favorite.Value.Path));
+            return;
+        }
         if (_tree.SelectedNode is not { Content: Folder folder } node) { await LoadRoots(); return; }
         await Task.WhenAll(LoadFolders(node), LoadSongs(folder.Value.Path));
     }
