@@ -1,0 +1,28 @@
+"""Prepare separated instruments without generating a show or downloading models."""
+
+from __future__ import annotations
+
+import sys
+
+from amadeus import paths, system
+from amadeus.audio import stems
+from amadeus.audio.analysis import readable_audio
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        raise SystemExit("Expected one audio file")
+    system.lower_priority()
+    source = readable_audio(sys.argv[1], paths.CACHE)
+    try:
+        prepared = stems.prepare(source, offline=True)
+    except stems.OfflineModelUnavailable as error:
+        raise SystemExit(str(error)) from None
+    if prepared is None:
+        raise SystemExit("Instrument analysis is not installed. Install it in Settings before preparing instruments.")
+    if not stems.cache_complete(source):
+        raise SystemExit("Instrument separation did not produce a complete cache.")
+
+
+if __name__ == "__main__":
+    main()

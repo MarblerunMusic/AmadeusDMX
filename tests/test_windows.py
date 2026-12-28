@@ -474,7 +474,8 @@ def test_a_show_tells_its_background_separation_to_leave_it_a_core(tmp_path, mon
     track.write_bytes(b"x")
     stems.start_background(track, beside_show=True)
     stems.start_background(track)
-    assert seen[0][-1] == "--beside-show" and seen[1][-1] == str(track)
+    assert seen[0][-1] == "--beside-show" and "--beside-show" not in seen[1]
+    assert str(track) in seen[0] and str(track) in seen[1]
 
 
 def test_the_packs_environment_is_only_remade_when_the_app_moved(tmp_path, monkeypatch):

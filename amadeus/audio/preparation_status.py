@@ -54,20 +54,7 @@ def status(path: str | Path) -> dict[str, str]:
         analysed = "error"
         errors.append(f"Analysis: {error}")
     try:
-        folder = stems._dir(source)
-        separated = all((folder / f"{name}.npy").is_file() for name in stems.NAMES)
-        notes = folder / "notes.npz"
-        if separated and notes.is_file():
-            for name in stems.NAMES:
-                np.load(folder / f"{name}.npy", mmap_mode="r", allow_pickle=False)
-            with np.load(notes, allow_pickle=False) as data:
-                if not {"t", "s", "p"}.issubset(data.files):
-                    raise ValueError("Incomplete stem notes cache")
-                for name in ("t", "s", "p"):
-                    data[name]
-            split = "cached"
-        else:
-            split = "missing"
+        split = "cached" if stems.cache_complete(source) else "missing"
     except (OSError, ValueError, EOFError, zipfile.BadZipFile) as error:
         split = "error"
         errors.append(f"Stems: {error}")

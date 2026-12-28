@@ -11,6 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import os
+import signal
+import time
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +32,10 @@ NAMES = ("drums", "bass", "vocals", "other")
 STEMS_DIR = paths.CACHE / "stems"
 _separator = None
 _beside_show = False  # a show runs beside this separation (python -m amadeus.audio.stems TRACK --beside-show)
+
+
+class OfflineModelUnavailable(RuntimeError):
+    pass
 
 
 def available() -> bool:
@@ -66,7 +74,7 @@ def _key(path: Path) -> str:
     return hashlib.sha1(f"{path.resolve()}|{st.st_size}|{st.st_mtime}|htdemucs".encode()).hexdigest()[:12]
 
 
-def stems(path: str | Path, verbose: bool = True) -> dict[str, np.ndarray] | None:
+def stems(path: str | Path, verbose: bool = True, *, offline: bool = False) -> dict[str, np.ndarray] | None:
     """{name: mono float32 at STEM_SR} for the track, separated and cached on first use."""
     path = Path(path)
     out = _dir(path)
@@ -82,7 +90,10 @@ def stems(path: str | Path, verbose: bool = True) -> dict[str, np.ndarray] | Non
     if _separator is None:
         from demucs.api import Separator
 
-        _separator = Separator(model="htdemucs", device=device(torch), progress=False)
+        if offline:
+            _separator = _offline_separator(Separator, torch)
+        else:
+            _separator = Separator(model="htdemucs", device=device(torch), progress=False)
     if verbose:
         print(f"  separating instruments of {path.name} …", flush=True)
     wav, sr = sf.read(str(path), dtype="float32", always_2d=True)
@@ -112,6 +123,31 @@ def stems(path: str | Path, verbose: bool = True) -> dict[str, np.ndarray] | Non
         part.replace(out / f"{name}.npy")
         result[name] = mono
     return result
+
+
+def _offline_separator(separator, torch):
+    """Use either locally cached Demucs model format, without permitting either downloader to reach the network."""
+    import huggingface_hub
+
+    download = huggingface_hub.hf_hub_download
+    torch_download = torch.hub.download_url_to_file
+
+    def local_model(*args, **kwargs):
+        kwargs["local_files_only"] = True
+        return download(*args, **kwargs)
+
+    def no_download(*args, **kwargs):
+        raise OfflineModelUnavailable(
+            "The instrument separation model is not available locally. Use Download instrument model while online."
+        )
+
+    huggingface_hub.hf_hub_download = local_model
+    torch.hub.download_url_to_file = no_download
+    try:
+        return separator(model="htdemucs", device=device(torch), progress=False)
+    finally:
+        huggingface_hub.hf_hub_download = download
+        torch.hub.download_url_to_file = torch_download
 
 
 def notes(x: np.ndarray, sr: int = STEM_SR, band=(150.0, 8000.0)) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -167,6 +203,21 @@ def _dir(path: Path) -> Path:
 def separated(path: str | Path) -> bool:
     """Has the track been separated already (its instruments cached)? Cheap: nothing is loaded."""
     return (_dir(Path(path)) / "other.npy").exists() and load_notes(path) is not None
+
+
+def cache_complete(path: str | Path) -> bool:
+    """A complete, readable set of separated parts and synth notes; corrupt files raise an error."""
+    folder = _dir(Path(path))
+    if not all((folder / f"{name}.npy").is_file() for name in NAMES) or not (folder / "notes.npz").is_file():
+        return False
+    for name in NAMES:
+        np.load(folder / f"{name}.npy", mmap_mode="r", allow_pickle=False)
+    with np.load(folder / "notes.npz", allow_pickle=False) as data:
+        if not {"t", "s", "p"}.issubset(data.files):
+            raise ValueError("Incomplete stem notes cache")
+        for name in ("t", "s", "p"):
+            data[name]
+    return True
 
 
 def cached_part(path: str | Path, name: str) -> np.ndarray | None:
@@ -267,10 +318,10 @@ def load_instruments(path: str | Path) -> dict | None:
     return out
 
 
-def separate_and_save(path: str | Path, verbose: bool = True) -> tuple | None:
+def separate_and_save(path: str | Path, verbose: bool = True, *, offline: bool = False) -> tuple | None:
     """Separate (or load the cached parts), find the synth notes and store them next to the parts."""
     path = Path(path)
-    parts = stems(path, verbose)
+    parts = stems(path, verbose, offline=offline)
     if parts is None:
         return None
     t, s, p = notes(parts["other"])
@@ -281,6 +332,55 @@ def separate_and_save(path: str | Path, verbose: bool = True) -> tuple | None:
 def _lock(path: Path) -> Path:
     folder = _dir(path)
     return folder.with_name(folder.name + ".lock")
+
+
+@contextmanager
+def separation_guard(path: str | Path):
+    """Serialize workers for a track; the OS releases this lock even when a worker is killed."""
+    path = Path(path)
+    STEMS_DIR.mkdir(parents=True, exist_ok=True)
+    guard = _lock(path).with_suffix(".guard")
+    with guard.open("a+b") as handle:
+        if system.WINDOWS:
+            import errno
+            import msvcrt
+
+            while True:
+                try:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as error:
+                    if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                        raise
+                    time.sleep(0.1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            _lock(path).write_text(str(os.getpid()), encoding="utf-8")
+            try:
+                yield
+            finally:
+                _lock(path).unlink(missing_ok=True)
+        finally:
+            if system.WINDOWS:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def prepare(path: str | Path, *, offline: bool = False, cancel: Path | None = None) -> tuple | None:
+    """Separate once, sharing ownership with live workers and rechecking after any wait."""
+    path = Path(path)
+    with separation_guard(path):
+        if cancel is not None and cancel.exists():
+            return None
+        if cache_complete(path):
+            return load_notes(path)
+        return separate_and_save(path, verbose=False, offline=offline)
 
 
 def running(path: str | Path) -> int | None:
@@ -301,24 +401,49 @@ def start_background(path: str | Path, beside_show: bool = False):
     import sys
 
     path = Path(path)
+    STEMS_DIR.mkdir(parents=True, exist_ok=True)
+    control = STEMS_DIR / f"worker-{uuid.uuid4().hex}"
     proc = subprocess.Popen(
-        [sys.executable, "-m", "amadeus.audio.stems", str(path), *(["--beside-show"] if beside_show else [])],
+        [sys.executable, "-m", "amadeus.audio.stems", str(path), f"--control={control}",
+         *(["--beside-show"] if beside_show else [])],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         cwd=paths.ROOT,  # the package is importable from the project folder
         **system.background_flags(),
     )
-    STEMS_DIR.mkdir(parents=True, exist_ok=True)
-    _lock(path).write_text(str(proc.pid), encoding="utf-8")
+    proc.amadeus_control = control
     return proc
 
 
 def stop(proc, path: str | Path):
     """Stop a separation under way (start_background's process): it starts over when asked for again."""
-    proc.terminate()
-    proc.wait()
-    _lock(Path(path)).unlink(missing_ok=True)
+    control = proc.amadeus_control
+    pid_file = control.with_suffix(".pid")
+    cancel = control.with_suffix(".cancel")
+    cancel.touch()
+    deadline = time.monotonic() + 10
+    try:
+        while proc.poll() is None and not pid_file.exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("The instrument separation worker did not start or stop.")
+            time.sleep(0.05)
+        if proc.poll() is None:
+            try:
+                pid = int(pid_file.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                pass
+            else:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    if system.alive(pid):
+                        raise
+        proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+    finally:
+        if proc.poll() is not None:
+            pid_file.unlink(missing_ok=True)
+            cancel.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":  # python -m amadeus.audio.stems TRACK: separate it (used as a background process)
@@ -328,9 +453,17 @@ if __name__ == "__main__":  # python -m amadeus.audio.stems TRACK: separate it (
     system.lower_priority()  # be kind to a running show
     _beside_show = "--beside-show" in sys.argv
     t0 = time.time()
+    control_arg = next((arg for arg in sys.argv[2:] if arg.startswith("--control=")), None)
+    control = Path(control_arg.removeprefix("--control=")) if control_arg else None
+    pid_file = control.with_suffix(".pid") if control else None
+    cancel = control.with_suffix(".cancel") if control else None
+    if pid_file is not None:
+        system.write_text(pid_file, str(os.getpid()))
     try:
-        res = separate_and_save(sys.argv[1], verbose=False)
+        res = prepare(sys.argv[1], cancel=cancel)
     finally:
-        _lock(Path(sys.argv[1])).unlink(missing_ok=True)
+        if pid_file is not None:
+            pid_file.unlink(missing_ok=True)
+            cancel.unlink(missing_ok=True)
     on = f" on {_separator._device}" if _separator is not None else ""  # None: separated before, or no Demucs
     print(f"{'separated' if res else 'not available'}{on} in {time.time() - t0:.0f} s", flush=True)

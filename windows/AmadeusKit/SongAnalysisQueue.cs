@@ -5,8 +5,10 @@ using System.Text;
 namespace AmadeusKit;
 
 public enum SongAnalysisState { Queued, Running, Complete, Failed, Cancelled }
+public enum SongPreparationKind { Audio, Instruments, ModelDownload }
 
-public sealed record SongAnalysisItem(string Path, SongAnalysisState State, string? Error = null);
+public sealed record SongAnalysisItem(string Path, SongAnalysisState State, string? Error = null,
+    SongPreparationKind Kind = SongPreparationKind.Audio);
 
 internal interface ISongAnalysisJob : IDisposable
 {
@@ -18,13 +20,14 @@ internal interface ISongAnalysisJob : IDisposable
 public sealed class SongAnalysisQueue
 {
     readonly object _gate = new();
-    readonly Func<Workspace, string, ISongAnalysisJob> _start;
+    readonly Func<Workspace, string, SongPreparationKind, ISongAnalysisJob> _start;
     readonly List<SongAnalysisItem> _items = [];
     ISongAnalysisJob? _job;
     bool _stopRequested;
 
-    public SongAnalysisQueue() : this((ws, path) => new SongAnalysisProcess(ws, path)) { }
-    internal SongAnalysisQueue(Func<Workspace, string, ISongAnalysisJob> start) => _start = start;
+    public SongAnalysisQueue() : this((ws, path, kind) => new SongAnalysisProcess(ws, path, kind)) { }
+    internal SongAnalysisQueue(Func<Workspace, string, ISongAnalysisJob> start) : this((ws, path, _) => start(ws, path)) { }
+    internal SongAnalysisQueue(Func<Workspace, string, SongPreparationKind, ISongAnalysisJob> start) => _start = start;
 
     public event Action? Changed;
     public IReadOnlyList<SongAnalysisItem> Items => _items;
@@ -34,16 +37,27 @@ public sealed class SongAnalysisQueue
     public bool StopRequested { get { lock (_gate) return _stopRequested; } }
     public string? StopError { get; private set; }
 
-    public void Start(Workspace workspace, IEnumerable<string> paths)
+    public void Start(Workspace workspace, IEnumerable<string> paths, IEnumerable<SongPreparationKind>? kinds = null)
     {
         var files = paths.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToList();
         if (files.Count == 0) throw new ArgumentException("Select at least one song.", nameof(paths));
+        var steps = (kinds ?? [SongPreparationKind.Audio]).Distinct().ToList();
+        if (steps.Count == 0 || steps.Any(kind => kind is not SongPreparationKind.Audio and not SongPreparationKind.Instruments))
+            throw new ArgumentException("Select at least one valid preparation step.", nameof(kinds));
+        StartItems(workspace, files.SelectMany(path => steps.Select(kind => new SongAnalysisItem(path, SongAnalysisState.Queued, Kind: kind))));
+    }
+
+    public void DownloadModel(Workspace workspace) =>
+        StartItems(workspace, [new SongAnalysisItem("", SongAnalysisState.Queued, Kind: SongPreparationKind.ModelDownload)]);
+
+    void StartItems(Workspace workspace, IEnumerable<SongAnalysisItem> items)
+    {
         lock (_gate)
         {
-            if (IsRunning) throw new InvalidOperationException("Audio analysis is already running.");
+            if (IsRunning) throw new InvalidOperationException("Song preparation is already running.");
             Workspace = workspace;
             _items.Clear();
-            _items.AddRange(files.Select(path => new SongAnalysisItem(path, SongAnalysisState.Queued)));
+            _items.AddRange(items);
             _stopRequested = false;
             StopError = null;
             WasStopped = false;
@@ -64,7 +78,7 @@ public sealed class SongAnalysisQueue
                 lock (_gate)
                 {
                     if (_stopRequested) break;
-                    job = _start(workspace, _items[index].Path);
+                    job = _start(workspace, _items[index].Path, _items[index].Kind);
                     _job = job;
                 }
                 _items[index] = _items[index] with { State = SongAnalysisState.Running };
@@ -135,7 +149,7 @@ internal sealed class SongAnalysisProcess : ISongAnalysisJob
     readonly Process _process;
     public Task<string?> Completion { get; }
 
-    public SongAnalysisProcess(Workspace workspace, string path)
+    public SongAnalysisProcess(Workspace workspace, string path, SongPreparationKind kind)
     {
         var start = new ProcessStartInfo(workspace.Python)
         {
@@ -145,11 +159,17 @@ internal sealed class SongAnalysisProcess : ISongAnalysisJob
         };
         start.ArgumentList.Add("-B");
         start.ArgumentList.Add("-m");
-        start.ArgumentList.Add("amadeus.audio.prepare_analysis");
-        start.ArgumentList.Add(path);
+        start.ArgumentList.Add(kind switch
+        {
+            SongPreparationKind.Audio => "amadeus.audio.prepare_analysis",
+            SongPreparationKind.Instruments => "amadeus.audio.prepare_instruments",
+            SongPreparationKind.ModelDownload => "amadeus.audio.download_separation_model",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        });
+        if (kind != SongPreparationKind.ModelDownload) start.ArgumentList.Add(path);
         foreach (var (key, value) in workspace.Environment) start.Environment[key] = value;
         start.Environment["PYTHONIOENCODING"] = "utf-8";
-        _process = Process.Start(start) ?? throw new InvalidOperationException("The audio analysis worker did not start.");
+        _process = Process.Start(start) ?? throw new InvalidOperationException("The song preparation worker did not start.");
         Completion = ReadResult();
     }
 
@@ -171,7 +191,7 @@ internal sealed class SongAnalysisProcess : ISongAnalysisJob
         try { _process.Kill(entireProcessTree: true); }
         catch (InvalidOperationException) when (_process.HasExited) { return; }
         catch (Win32Exception) when (_process.HasExited) { return; }
-        if (!_process.WaitForExit(5000)) throw new TimeoutException("The audio analysis worker did not stop.");
+        if (!_process.WaitForExit(5000)) throw new TimeoutException("The song preparation worker did not stop.");
     }
 
     public void Dispose() => _process.Dispose();

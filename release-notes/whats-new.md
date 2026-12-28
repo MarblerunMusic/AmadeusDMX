@@ -13,7 +13,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
-- **Windows:** select songs on the **Songs** page and choose *Analyse selected audio* to prepare their audio analysis offline. It doesn't separate instruments or generate a light show yet.
+- **Windows:** prepare audio analysis and separated instruments offline for selected songs or all songs directly in a folder. Download the instrument model once while online; no light show is generated.
+- **Windows:** select songs on the **Songs** page and choose *Analyse selected audio* to prepare just their audio analysis offline, without separating instruments or generating a light show.
 - **Windows:** the **Songs** page shows icons for whether audio analysis and separated instruments are in the cache for each song. Use *Refresh* to check again.
 - **Windows:** save favourite folders on the **Songs** page for quick access. Right-click a folder or use the star to add or remove it.
 - **Windows:** the new **Songs** page lets you browse folders on this computer and see their audio files.
@@ -51,7 +52,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
-- **Windows:** selecciona canciones en la página **Canciones** y elige *Analizar el audio seleccionado* para preparar su análisis de audio sin conexión. Todavía no separa instrumentos ni genera un show de luces.
+- **Windows:** prepara sin conexión el análisis de audio y los instrumentos separados de las canciones seleccionadas o de todas las canciones directamente dentro de una carpeta. Descarga el modelo de instrumentos una vez mientras estás conectado; no se genera un show de luces.
+- **Windows:** selecciona canciones en la página **Canciones** y elige *Analizar el audio seleccionado* para preparar solo su análisis de audio sin conexión, sin separar instrumentos ni generar un show de luces.
 - **Windows:** la página **Canciones** muestra iconos que indican si el análisis de audio y los instrumentos separados de cada canción están en caché. Usa *Actualizar* para volver a verificar.
 - **Windows:** guarda carpetas favoritas en la página **Canciones** para acceder a ellas rápidamente. Haz clic derecho en una carpeta o usa la estrella para agregarla o quitarla.
 - **Windows:** la nueva página **Canciones** te permite explorar las carpetas de esta computadora y ver sus archivos de audio.
