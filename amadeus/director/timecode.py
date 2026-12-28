@@ -17,7 +17,7 @@ NAME = "timecode"
 VERSION = 2  # bump when the plan changes: cached timecode plans are made again
 PART_PALETTE = {  # a song's part: its colours (a chorus at the song's peak burns)
     "intro": "cool", "verse": "cool", "buildup": "warm", "chorus": "warm", "bridge": "ice", "groove": "warm",
-    "drop": "fire", "outro": "ice",
+    "prechorus": "warm", "instrumental": "warm", "drop": "fire", "outro": "ice",
 }  # fmt: skip
 
 

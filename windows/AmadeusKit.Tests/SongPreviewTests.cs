@@ -62,6 +62,16 @@ public sealed class SongPreviewTests
     }
 
     [Fact]
+    public void NewDirectorSectionsUseTheirEditorColors()
+    {
+        foreach (var section in new[] { "prechorus", "instrumental" })
+        {
+            Assert.Contains(section, Sections.Order);
+            Assert.Equal(Sections.SongColor(section), Sections.Color(section));
+        }
+    }
+
+    [Fact]
     public void ReadsAValidPreviewAndRejectsBrokenWaveformsAndSections()
     {
         var source = Path.GetFullPath("song.wav");
@@ -215,6 +225,45 @@ public sealed class SongPreviewTests
             await Apply(SongFormEditor.Merge(state, data.Automatic, snapshot.Duration, [1, 2]));
             await Apply(SongFormEditor.Label(state, data.Automatic, snapshot.Duration, [1], [null]));
             await Apply(SongFormEditor.Rename(state, data.Automatic, snapshot.Duration, [1], null));
+        }
+        finally { Directory.Delete(temp, recursive: true); }
+    }
+
+    [Fact]
+    public async Task GenreWorkerSavesResetsAndRejectsStaleChoices()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "pyproject.toml")))
+            directory = directory.Parent;
+        if (directory is null) return;
+        var root = directory.FullName;
+        var python = Environment.GetEnvironmentVariable("AMADEUS_TEST_PYTHON") ?? Workspace.VenvPython(root);
+        if (!File.Exists(python)) return;
+        var temp = Directory.CreateTempSubdirectory("amadeus-song-genre-test-").FullName;
+        try
+        {
+            var song = Path.Combine(temp, "song.wav");
+            var start = new ProcessStartInfo(python)
+            {
+                WorkingDirectory = root, UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true,
+            };
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add("import sys, numpy as np, soundfile as sf; sf.write(sys.argv[1], np.zeros(100), 8000)");
+            start.ArgumentList.Add(song);
+            using var process = Process.Start(start)!;
+            var stderr = await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            Assert.True(process.ExitCode == 0, stderr);
+            var workspace = new Workspace(root, temp, python);
+            var initial = await SongGenre.Read(workspace, song);
+            Assert.Null(initial.Choice);
+            var saved = await SongGenre.Change(workspace, song, "rock", initial);
+            Assert.Equal(("rock", "manual"), (saved.Choice, saved.Source));
+            Assert.Equal("rock", (await SongGenre.Read(workspace, song)).Choice);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => SongGenre.Change(workspace, song, "pop", initial));
+            var reset = await SongGenre.Change(workspace, song, null, saved);
+            Assert.Equal((null, "auto"), (reset.Choice, reset.Source));
+            Assert.True(File.Exists(Path.Combine(temp, "config", "genres.json")));
         }
         finally { Directory.Delete(temp, recursive: true); }
     }

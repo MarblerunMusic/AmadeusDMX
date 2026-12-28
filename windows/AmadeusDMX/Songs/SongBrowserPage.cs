@@ -98,11 +98,21 @@ public sealed class SongBrowserPage
         _songs.DoubleTapped += (_, e) =>
         {
             DependencyObject? target = e.OriginalSource as DependencyObject;
-            while (target is not null && target is not ListViewItem) target = VisualTreeHelper.GetParent(target);
+            while (target is not null && target is not ListViewItem)
+            {
+                if (target is ComboBox or ComboBoxItem) return;
+                target = VisualTreeHelper.GetParent(target);
+            }
             if (target is ListViewItem { Tag: string path }) _openSong?.Invoke(path);
         };
         _songs.KeyDown += (_, e) =>
         {
+            DependencyObject? target = e.OriginalSource as DependencyObject;
+            while (target is not null && target is not ListViewItem)
+            {
+                if (target is ComboBox or ComboBoxItem) return;
+                target = VisualTreeHelper.GetParent(target);
+            }
             if (e.Key == Windows.System.VirtualKey.Enter && _songs.SelectedItems.Count == 1
                 && _songs.SelectedItem is ListViewItem { Tag: string path })
             {
@@ -185,6 +195,7 @@ public sealed class SongBrowserPage
         root.Loaded += (_, _) =>
         {
             _isLoaded = true;
+            foreach (var row in _rows.Values.SelectMany(rows => rows)) row.Genre.Placeholder(L("Genre…"));
             _model.SongAnalysis.Changed += QueueChanged;
             _model.PropertyChanged += ModelChanged;
             _model.Feed.PropertyChanged += FeedChanged;
@@ -216,7 +227,11 @@ public sealed class SongBrowserPage
         if (e.PropertyName == nameof(AppModel.Workspace))
         {
             QueueChanged();
-            if (_isLoaded) _ = RefreshStatuses();
+            if (_isLoaded)
+            {
+                foreach (var row in _rows.Values.SelectMany(rows => rows)) row.Genre.Placeholder(L("Genre…"));
+                _ = RefreshStatuses();
+            }
         }
         else if (e.PropertyName is nameof(AppModel.EngineRunning) or nameof(AppModel.ShowState))
             UpdateQueue();
@@ -699,6 +714,7 @@ public sealed class SongBrowserPage
             items.Add(row.Item);
             if (track is { State: VirtualDJTrackState.Ready, Path: { } path })
             {
+                SetupGenre(row.Genre, path);
                 if (!_rows.TryGetValue(path, out var rows)) _rows[path] = rows = [];
                 rows.Add(row);
             }
@@ -706,6 +722,77 @@ public sealed class SongBrowserPage
         _songs.ItemsSource = items;
         UpdateSongCount();
         UpdatePageButtons();
+    }
+
+    void SetupGenre(SongGenrePicker picker, string path)
+    {
+        var busy = false;
+        picker.Control.DropDownOpened += (_, _) => { if (picker.Snapshot is null) _ = ReadGenre(); };
+        picker.Changed += () => _ = SaveGenre();
+
+        async Task ReadGenre()
+        {
+            if (busy) return;
+            if (_model.Workspace is not { } workspace)
+            {
+                _treeStatus.Text = L("Choose an engine workspace to edit the song's genre.");
+                return;
+            }
+            busy = true;
+            picker.Placeholder(L("Loading…"));
+            var revision = picker.Revision;
+            try
+            {
+                var result = await SongGenre.Read(workspace, path);
+                if (!_isLoaded || revision != picker.Revision) return;
+                if (_model.Workspace == workspace) picker.SetSnapshot(result);
+                else
+                {
+                    picker.Placeholder(L("Genre…"));
+                    _treeStatus.Text = L("The workspace changed. Choose the genre again.");
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                      or InvalidOperationException or JsonException)
+            {
+                if (_isLoaded && revision == picker.Revision)
+                {
+                    picker.Placeholder(L("Genre…"));
+                    _treeStatus.Text = L("Could not read the song's genre: {0}", e.Message);
+                }
+            }
+            finally { busy = false; }
+        }
+
+        async Task SaveGenre()
+        {
+            if (busy || !picker.Dirty || picker.Snapshot is not { } snapshot || _model.Workspace is not { } workspace) return;
+            var choice = picker.Selected;
+            busy = true;
+            picker.Control.IsEnabled = false;
+            try
+            {
+                var saved = await SongGenre.Change(workspace, path, choice, snapshot);
+                if (_model.Workspace != workspace)
+                {
+                    picker.Placeholder(L("Genre…"));
+                    _treeStatus.Text = L("The workspace changed after the genre was saved.");
+                    return;
+                }
+                picker.SetSnapshot(saved);
+                foreach (var other in _rows.Values.SelectMany(rows => rows))
+                    if (!ReferenceEquals(other.Genre, picker) && other.Genre.Snapshot?.Content == saved.Content)
+                        other.Genre.Placeholder(L("Genre…"));
+                _treeStatus.Text = L("Genre saved. The new genre applies when the show is restarted.");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                      or InvalidOperationException or JsonException)
+            {
+                picker.SetSnapshot(snapshot);
+                _treeStatus.Text = L("Could not save the song's genre: {0}", e.Message);
+            }
+            finally { busy = false; picker.Control.IsEnabled = true; }
+        }
     }
 
     void ChangePage(int change)
@@ -793,6 +880,7 @@ public sealed class SongBrowserPage
         IReadOnlyDictionary<SongPreparationKind, SongAnalysisItem>? _jobs;
         bool _running;
         public ListViewItem Item { get; }
+        public SongGenrePicker Genre { get; } = new();
 
         public SongRow(VirtualDJTrack track)
         {
@@ -818,9 +906,13 @@ public sealed class SongBrowserPage
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             Grid.SetColumn(_analysisIndicator, 1);
             Grid.SetColumn(_stemsIndicator, 2);
+            Grid.SetColumn(Genre.Control, 3);
+            Genre.Control.HorizontalAlignment = HorizontalAlignment.Right;
+            Genre.Control.IsEnabled = track.State == VirtualDJTrackState.Ready;
             line.Children.Add(UI.Text(_title, Font.Body).Lines(1));
             line.Children.Add(_analysisIndicator);
             line.Children.Add(_stemsIndicator);
+            line.Children.Add(Genre.Control);
             Item = new ListViewItem
             {
                 Content = line, Tag = track.State == VirtualDJTrackState.Ready ? track.Path : null,

@@ -269,6 +269,8 @@ class TimecodeMixin(LightshowMixin):
             from amadeus.audio.edits import plan_signature
 
             parts.append(plan_signature(self.a))
+        if getattr(self.a, "genre_source", "") == "you":
+            parts.append(("manual_genre", self.a.genre))
         return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:12]
 
     @property

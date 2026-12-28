@@ -6,12 +6,11 @@ import zlib
 from pathlib import Path
 
 from amadeus.audio import ramps
-from amadeus.audio.edits import director_section
 from amadeus.audio.model import DROP_THRESHOLD, Analysis
 from amadeus.director.arc import apply_arc, laser_star, song_arc
 from amadeus.director.decision import Decision, default_clock
 from amadeus.director.style import Style
-from amadeus.director.vocabulary import DEFAULT_PALETTES
+from amadeus.director.vocabulary import DEFAULT_PALETTES, section_family
 
 # Looks per section, used round-robin so consecutive phrases of a section differ:
 # (par_base, par_accent, trigger, head_light, movement, head_color, dynamics)
@@ -86,6 +85,11 @@ RULE_LOOKS = {
         ("dim", "pulse", "backbeat", "steady", "pendulum", "mirror", "stage", "accent", "steady"),
         ("dim", "none", "bars", "breathe", "knot", "fan", "stage", "base", "steady"),
     ],
+    "prechorus": [
+        ("dim", "pulse", "backbeat", "pulse", "sweep", "fan", "sky", "accent", "rise"),
+        ("fade", "chase", "kick", "steady", "nod", "wave", "stage", "base", "rise"),
+        ("dim", "pulse", "accents", "pulse", "pendulum", "mirror", "sky", "white", "rise"),
+    ],
     "chorus": [
         ("full", "color_pop", "backbeat", "steady", "swing", "fan", "crowd", "white", "steady"),
         ("sides", "pulse", "kick", "pulse", "sweep", "mirror", "crowd", "sides", "steady"),
@@ -100,16 +104,21 @@ RULE_LOOKS = {
         ("fade", "sparkle", "accents", "steady", "sweep", "wave", "sky", "white", "steady"),
         ("dim", "none", "bars", "breathe", "spiral", "focus", "sky", "base", "steady"),
     ],
+    "instrumental": [
+        ("dim", "pulse", "accents", "steady", "figure8", "mirror", "stage", "accent", "steady"),
+        ("full", "pulse", "kick", "steady", "circle", "fan", "crowd", "base", "steady"),
+        ("dim", "alternate", "backbeat", "pulse", "sweep", "wave", "stage", "sides", "steady"),
+    ],
 }
 
 # The part of a song a phrase is (amadeus/audio/form.py) → the section it is lit as.
 PART_SECTION = {
     "intro": "intro",
     "verse": "verse",
-    "prechorus": "buildup",
+    "prechorus": "prechorus",
     "chorus": "chorus",
     "bridge": "bridge",
-    "instrumental": "groove",
+    "instrumental": "instrumental",
     "drop": "drop",
     "outro": "outro",
 }
@@ -257,10 +266,10 @@ def wall_cells_for(d: Decision, n_before: int, last: Decision | None = None) -> 
             return "dark"
         if last is not None and heads_heavy(last) and last.wall_cells != "dark":
             return "dark"
-    options = RULE_WALL_CELLS.get(d.section)
+    options = RULE_WALL_CELLS.get(section_family(d.section))
     if not options:
         return "whole"
-    if d.intensity < 2 and d.section != "buildup":
+    if d.intensity < 2 and section_family(d.section) != "buildup":
         options = GENTLE_WALL_CELLS
     return options[n_before % len(options)]  # the section's phrases so far: each one the next pattern
 
@@ -268,28 +277,28 @@ def wall_cells_for(d: Decision, n_before: int, last: Decision | None = None) -> 
 def apply_open_sky(d: Decision, n_before: int):
     """Outdoors the sky is the canvas: calm and building parts always aim up, grooves and drops every other time
     (the others still come down over the crowd, for contrast)."""
-    if d.section in ("intro", "breakdown", "buildup", "outro", "bridge") or n_before % 2 == 0:
+    if section_family(d.section) in ("intro", "breakdown", "buildup", "outro", "bridge") or n_before % 2 == 0:
         d.aim = "sky"
 
 
 def apply_fog(d: Decision, fog: bool, last: Decision | None, final: bool):
     """`final`: the track's last phrase: stop firing (the haze lingers into whatever comes next)."""
     if fog:
-        d.fog = "none" if final else RULE_FOG.get(d.section, "light")
+        d.fog = "none" if final else RULE_FOG.get(section_family(d.section), "light")
         if d.section == "drop" and not (last and last.section == "drop"):
             d.fog = "burst"  # the moment it lands (the arc keeps bursts for the big drops)
 
 
 def apply_screen(d: Decision, screen: bool, n_before: int):
     if screen:
-        options = RULE_SCREEN.get(d.section, ["off"])
+        options = RULE_SCREEN.get(section_family(d.section), ["off"])
         d.screen = options[(n_before + d.phrase) % len(options)]
 
 
 def apply_lasers(d: Decision, lasers: list | None, n_before: int):
     if not lasers:
         return
-    options = RULE_LASERS.get(d.section, [("off", "still", "base")])
+    options = RULE_LASERS.get(section_family(d.section), [("off", "still", "base")])
     d.laser_look, d.laser_move, d.laser_color = options[(n_before + d.phrase) % len(options)]
 
 
@@ -307,14 +316,14 @@ def apply_groups(d: Decision, groups: list[dict] | None, n_before: int):
 
     cls = classes(groups)
     names = cls if len(cls) >= 2 else [g["name"] for g in groups]
-    options = RULE_GROUPING.get(d.section, ["per_group"])
+    options = RULE_GROUPING.get(section_family(d.section), ["per_group"])
     d.grouping = options[(n_before + d.phrase) % len(options)]
     d.featured = names[(d.phrase + n_before) % len(names)]
     if d.movement in PER_BEAT:
         d.movement2, d.formation2 = "sweep", "mirror"
     else:
         d.movement2, d.formation2 = ("step_on_beat" if d.intensity >= 2 else "circle"), "sync"
-    layers = RULE_LAYERS.get(d.section, [("none", "low")])
+    layers = RULE_LAYERS.get(section_family(d.section), [("none", "low")])
     d.layer_split, d.base_glow = layers[(n_before * 2 + d.phrase) % len(layers)]
 
 
@@ -365,7 +374,7 @@ def phrase_section(a: Analysis, i: int, last_section: str | None = None, style: 
     if style:
         section = style.section(a, i, section)
     section = ramps.section(p, section)
-    return director_section(p.manual_section) if p.manual_section else section
+    return p.manual_section if p.manual_section else section
 
 
 class RuleDirector:
@@ -409,7 +418,7 @@ class RuleDirector:
             intensity = 2
         elif section == "verse":
             intensity = min(intensity, 2)
-        fxs = RULE_BEAM_FX[section]
+        fxs = RULE_BEAM_FX[section_family(section)]
         fx, style = fxs[(n_before + track_offset(a, f"{section}:fx")) % len(fxs)]
         head_trigger = "kick" if look[2] in ("synth", "eighths") else "same"  # layer: heads hold the pulse
         d = Decision(

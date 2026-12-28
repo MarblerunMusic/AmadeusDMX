@@ -214,7 +214,7 @@ def genre_command(args):
 
     a = run(args.wav, paths.CACHE, verbose=False)
     if args.genre:
-        genre.set_override(a, None if args.genre == "auto" else args.genre)
+        genre.set_track_override(args.wav, None if args.genre == "auto" else args.genre)
         a = run(args.wav, paths.CACHE, verbose=False)
     program = genre.PROGRAMS.get(a.genre)
     sources = {

@@ -322,7 +322,7 @@ def analyze(
     _save(a, npz_path, json_path)
     if not tempo and halftime.heard(a):
         log(f"  half time: the snare on every fourth beat, the kick sparse: {a.bpm / 2:.1f} BPM")
-        return analyze(original, cache_dir, verbose, tempo="half", cache_only=cache_only)
+        return analyze(original, cache_dir, verbose, tempo="half", _refresh=_refresh, cache_only=cache_only)
     return a if cache_only else _finish(a, path, original, cache_dir, verbose, tempo)
 
 
@@ -345,6 +345,7 @@ def _finish(
     choice can change both), and, for a track with a program of its own (cinematic), its hits."""
     from amadeus.audio import edits, form, genre, hits
 
+    a.original_path = str(original.resolve())
     saved = saved_edits if use_saved_edits else edits.load_file(original) if edits.DIR.exists() else None
     if saved is not None and saved.edits.sections and (a.centroid is None or a.tempo_ramps is None):
         if offline_preview:

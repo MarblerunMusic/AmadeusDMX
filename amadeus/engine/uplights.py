@@ -181,7 +181,7 @@ class UplightsMixin:
         song, so the room sees all of it over a night."""
         if quiet:
             kind = "calm"
-        elif d.section == "buildup":
+        elif d.section in ("buildup", "prechorus"):
             kind = "buildup"
         else:
             kind = "peak" if d.intensity >= PEAK_INTENSITY else "beat"
@@ -193,7 +193,7 @@ class UplightsMixin:
 
     def _uplight_quiet(self, d, t: float) -> bool:
         """No beat to lock on: a calm section, or the kick gone for a while inside one."""
-        if d.section not in BEAT_SECTIONS and d.section != "buildup":
+        if d.section not in BEAT_SECTIONS and d.section not in ("buildup", "prechorus"):
             return True
         return any(s <= t < e for s, e, _ in self.kick_breaks)
 
@@ -207,7 +207,7 @@ class UplightsMixin:
             last = self.plan[i - 1] if i else None
             n = sum(1 for p in self.plan[: i or 0] if p.section == d.section)
             name = wall_cells_for(d, n, last)
-        if name != "dark" and d.section not in BEAT_SECTIONS and d.section != "buildup":
+        if name != "dark" and d.section not in BEAT_SECTIONS and d.section not in ("buildup", "prechorus"):
             return "whole"
         return name if name in PATTERNS else "whole"
 

@@ -25,6 +25,17 @@ SETS = sorted((Path(__file__).parent / "sets").glob("*.json"))
 SR = notelib.SR
 
 
+def test_new_section_names_keep_their_timecode_choreography():
+    edges = np.arange(9, dtype=float)
+    score = scorelib.Score({}, edges, 8.0)
+    roles = choreo.Roles([], [], [])
+    parts = choreo.parts(score, roles, [(0.0, 4.0, "prechorus"), (4.0, 8.0, "instrumental")],
+                         edges, np.full(8, 0.4))
+    assert all(p.name == "prechorus" and p.kind == "buildup" for p in parts[:4])
+    assert all(p.name == "instrumental" and p.kind == "groove" for p in parts[4:])
+    assert parts[3].rank > parts[0].rank
+
+
 def tones(seq, length):
     x = np.zeros(int(length * SR), np.float32)
     for t, d, m in seq:

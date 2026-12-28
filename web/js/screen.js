@@ -22,6 +22,7 @@ const Screen = (() => {
   const RULES = {  // for plans made before the director chose wall modes (same idea as RULE_SCREEN)
     intro: ["off", "ambient"], groove: ["off", "figure", "equalizer", "off", "figure", "words"],
     buildup: ["words", "figure"], drop: ["psychedelic", "figure", "equalizer"],
+    instrumental: ["off", "figure", "equalizer", "off", "figure", "words"], prechorus: ["words", "figure"],
     breakdown: ["ambient", "off", "figure"], outro: ["ambient", "off"],
     verse: ["off", "ambient", "words"], chorus: ["figure", "equalizer", "words"], bridge: ["ambient", "off"],
   };

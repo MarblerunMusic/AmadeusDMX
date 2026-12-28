@@ -46,7 +46,7 @@ from pathlib import Path
 
 import numpy as np
 
-from amadeus import aikey, paths
+from amadeus import aikey, paths, system
 from amadeus.audio import afro, cumbia, dubstep, hardcore, hardstyle, rhythm, sound, styles
 from amadeus.audio.dembow import dembow
 from amadeus.audio.model import Analysis
@@ -334,23 +334,71 @@ def _key(a: Analysis) -> str:
 
 def overrides() -> dict[str, str]:
     try:
-        return json.loads(OVERRIDES.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(OVERRIDES.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return {}
+    if not isinstance(data, dict) or any(not isinstance(key, str) or not isinstance(value, str)
+                                         for key, value in data.items()):
+        raise ValueError(f"Invalid genre overrides: {OVERRIDES}")
+    return data
+
+
+def track_override(path: str | Path, legacy_key: str | None = None, *,
+                   choices: dict[str, str] | None = None) -> tuple[str | None, str]:
+    """Return a content-specific choice, falling back to an existing filename-based choice."""
+    from amadeus.audio import edits
+
+    choices = overrides() if choices is None else choices
+    track = edits.identify(path)
+    value = choices.get(f"content:{track.content}")
+    if value == "auto":
+        return None, "auto"
+    if value is not None:
+        if value not in GENRES:
+            raise ValueError(f"Unknown saved genre: {value}")
+        return value, "manual"
+    value = choices.get(legacy_key if legacy_key is not None else track.path.stem)
+    if value is not None:
+        if value not in GENRES:
+            raise ValueError(f"Unknown saved genre: {value}")
+        return value, "legacy"
+    return None, "auto"
+
+
+def set_track_override(path: str | Path, choice: str | None, *, expected: dict | None = None,
+                       legacy_key: str | None = None) -> None:
+    """Set a genre for identical files, or explicitly return them to automatic detection."""
+    from amadeus.audio import edits
+
+    if choice is not None and choice not in GENRES:
+        raise ValueError(f"Unknown genre: {choice}")
+    track = edits.identify(path)
+    with system.file_guard(OVERRIDES.with_suffix(".guard")):
+        if edits.identify(path) != track:
+            raise ValueError(f"Song changed while choosing its genre: {path}")
+        choices = overrides()
+        if expected is not None:
+            current, source = track_override(track.path, legacy_key, choices=choices)
+            if expected != {"content": track.content, "choice": current, "source": source}:
+                raise ValueError("The song or its genre changed. Reopen the genre picker and try again.")
+        choices[f"content:{track.content}"] = choice or "auto"
+        OVERRIDES.parent.mkdir(parents=True, exist_ok=True)
+        system.write_text(OVERRIDES, json.dumps(choices, indent=2, sort_keys=True) + "\n")
 
 
 def set_override(a: Analysis | str, genre: str | None):
     """Your genre for a track (None: back to automatic)."""
     if genre is not None and genre not in GENRES:
         raise SystemExit(f"Unknown genre '{genre}'. One of: {', '.join(GENRES)}")
-    o = overrides()
-    key = a if isinstance(a, str) else _key(a)
-    if genre is None:
-        o.pop(key, None)
-    else:
-        o[key] = genre
-    OVERRIDES.parent.mkdir(parents=True, exist_ok=True)
-    OVERRIDES.write_text(json.dumps(o, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    with system.file_guard(OVERRIDES.with_suffix(".guard")):
+        o = overrides()
+        key = a if isinstance(a, str) else _key(a)
+        if genre is None:
+            o.pop(key, None)
+        else:
+            o[key] = genre
+        OVERRIDES.parent.mkdir(parents=True, exist_ok=True)
+        system.write_text(OVERRIDES, json.dumps(o, indent=2, sort_keys=True) + "\n")
 
 
 def tags(path: str | Path) -> dict:
@@ -419,7 +467,12 @@ def from_model(artist: str, title: str) -> tuple[str, float] | None:
 def detect(a: Analysis, ask_model: bool = True, song: dict | None = None) -> GenreCall:
     """`song`: what the audio says about the track's form (amadeus/audio/form.facts), part of the facts."""
     f = {**facts(a), **(song or {})}
-    you = overrides().get(_key(a))
+    choices = overrides()
+    original = getattr(a, "original_path", "")
+    if original and any(key.startswith("content:") for key in choices):
+        you, _ = track_override(original, _key(a), choices=choices)
+    else:
+        you = choices.get(_key(a))
     if you in GENRES:
         return GenreCall(you, "you", f)
     meta = tags(a.path)

@@ -22,10 +22,17 @@ SECTIONS = [
     ("outro", "Elements leaving and energy falling: the track ends or is being mixed out."),
     # the parts of a song (a track with verses and choruses: rock, pop, a singer-songwriter, hip-hop)
     ("verse", "A song's verse: the singer tells the story over the band, the quieter sung part between choruses."),
+    ("prechorus", "A pre-chorus: a song part that builds anticipation into the chorus without becoming a dance drop."),
     ("chorus", "A song's chorus: the hook everybody sings, the big, open part (bigger than a verse, not a drop)."),
     ("bridge", "A song's bridge: the one part unlike the others, late in the song, before the last chorus."),
+    ("instrumental", "An instrumental passage: the instruments or melody lead without singing; follow its energy."),
 ]
-SONG_SECTIONS = ("verse", "chorus", "bridge")
+SONG_SECTIONS = ("verse", "prechorus", "chorus", "bridge", "instrumental")
+
+
+def section_family(section: str) -> str:
+    """Existing lighting behaviors shared by the new song sections."""
+    return {"prechorus": "buildup", "instrumental": "groove"}.get(section, section)
 
 PALETTES = {  # value: (description, RGB colours 0..1). Colour 0 = base, colour 2 = accent.
     "warm": (

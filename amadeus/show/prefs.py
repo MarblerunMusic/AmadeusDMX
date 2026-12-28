@@ -29,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from amadeus.director.decision import clock_of
-from amadeus.director.vocabulary import VOICED  # (their own parts, no sequence)
+from amadeus.director.vocabulary import VOICED, section_family  # (their own parts, no sequence)
 
 AUTO = "auto"
 
@@ -75,7 +75,7 @@ def sequencing(plan: list, step: str, level: int | None = None) -> list:
     every = GENTLE_GROOVE_EVERY if gentle else AUTO_GROOVE_EVERY
     out, turns = [], {}
     for k, d in enumerate(plan):
-        sec = d.section
+        sec = section_family(d.section)
         if d.sequence or not _free(d) or sec not in menu or (sec == "buildup" and not _into_drop(plan, k)):
             out.append(d)
             continue

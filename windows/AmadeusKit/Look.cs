@@ -46,22 +46,21 @@ public static class Palettes
 
 public static class Sections
 {
-    public static readonly string[] Order = ["intro", "groove", "buildup", "drop", "breakdown", "outro", "verse", "chorus", "bridge"];
+    public static readonly string[] Order = ["intro", "groove", "buildup", "drop", "breakdown", "outro", "verse", "prechorus", "chorus", "bridge", "instrumental"];
 
     public static readonly IReadOnlyDictionary<string, Vector3> Colors = new Dictionary<string, Vector3>
     {
         ["intro"] = new(0.357f, 0.420f, 0.549f), ["groove"] = new(0.247f, 0.561f, 0.420f), ["buildup"] = new(0.788f, 0.510f, 0.169f),
         ["drop"] = new(0.847f, 0.271f, 0.310f), ["breakdown"] = new(0.424f, 0.333f, 0.722f), ["outro"] = new(0.290f, 0.322f, 0.376f),
         ["verse"] = new(0.310f, 0.498f, 0.659f), ["chorus"] = new(0.816f, 0.439f, 0.227f), ["bridge"] = new(0.541f, 0.373f, 0.627f),
+        ["prechorus"] = new(0.75f, 0.70f, 0.10f), ["instrumental"] = new(0.50f, 0.72f, 0.24f),
     };
 
     public static Vector3 Color(string s) => Colors.GetValueOrDefault(s, new Vector3(0.4f, 0.4f, 0.45f));
 
-    /// Section colours for the song editor, including song parts that have no distinct lighting section.
+    /// Section colours for the song editor.
     public static Vector3 SongColor(string s) => s switch
     {
-        "prechorus" => new(0.75f, 0.70f, 0.10f),
-        "instrumental" => new(0.50f, 0.72f, 0.24f),
         "outro" => new(0.15f, 0.20f, 0.30f),
         "verse" => new(0.06f, 0.30f, 0.80f),
         "chorus" => new(0.75f, 0.15f, 0.65f),

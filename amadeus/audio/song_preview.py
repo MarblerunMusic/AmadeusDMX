@@ -60,6 +60,8 @@ def prepared_form(
         if not npz.is_file() or not metadata.is_file():
             raise ValueError("The half-time analysis cache is missing. Prepare the song again.")
         a = analysis._load(npz, metadata)
+    if a.centroid is None or a.tempo_ramps is None:
+        a = analysis.analyze(original, cache_dir, verbose=False, tempo=tempo, _refresh=True, cache_only=True)
     return analysis._finish(a, source, original, cache_dir, False, tempo, offline_preview=True,
                             saved_edits=saved, use_saved_edits=use_saved)
 

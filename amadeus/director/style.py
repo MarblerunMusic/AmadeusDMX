@@ -40,7 +40,7 @@ from dataclasses import dataclass, field, replace
 
 from amadeus.audio import dubstep, hardcore, hardstyle
 from amadeus.audio.genre import CLUB
-from amadeus.director.vocabulary import DEFAULT_PALETTES, PALETTES
+from amadeus.director.vocabulary import DEFAULT_PALETTES, PALETTES, section_family
 
 SWITCH_AFTER = 2  # a different genre this many tracks in a row becomes the set's genre
 KNOWN = {"you", "ai", "tag", "sound"}  # where a genre is known, not guessed from a tempo: the track keeps its own style
@@ -81,7 +81,9 @@ class Style:
         """A named show's own layers for decision `d` (k: the phrases of its section so far), after everything else
         the director decided (the groups too). True if changed."""
         changed = False
-        for layer, values in {**self.always.get("*", {}), **self.always.get(d.section, {})}.items():
+        section = section_family(d.section)
+        for layer, values in {**self.always.get("*", {}), **self.always.get(section, {}),
+                              **self.always.get(d.section, {})}.items():
             v = values[k % len(values)] if isinstance(values, tuple) else values
             if getattr(d, layer) != v:
                 setattr(d, layer, v)
@@ -103,7 +105,7 @@ class Style:
     def own_look(self, d, history=()) -> bool:
         """The genre's own look for this section, if it has one (disco: the mirror ball in the break), for
         OWN_LOOK_RUN phrases in a row at most: a moment, not the whole track. True if changed."""
-        look = self.looks.get(d.section, {})
+        look = self.looks.get(d.section, self.looks.get(section_family(d.section), {}))
         recent = list(history)[-OWN_LOOK_RUN:]
         if len(recent) == OWN_LOOK_RUN and all(all(getattr(h, k) == v for k, v in look.items()) for h in recent):
             return False
@@ -133,7 +135,7 @@ class Style:
             d.palette, changed = self.palettes[k % len(self.palettes)], True
         changed = self.own_colours(d) or changed
         changed = self.own_look(d, history) or changed
-        if d.section not in ("groove", "verse", "chorus") and not self.calm_drops:
+        if d.section not in ("groove", "instrumental", "verse", "chorus") and not self.calm_drops:
             return changed  # intros, breakdowns, bridges, buildups and drops: their own music decides
         for layer, bad in self.avoid.items():
             if getattr(d, layer, None) in bad:
@@ -145,7 +147,7 @@ class Style:
 
 
 OWN_LOOK_RUN = 2  # a genre's own look for this many phrases in a row at most
-BEAT_SECTIONS = ("groove", "verse", "chorus", "drop")
+BEAT_SECTIONS = ("groove", "instrumental", "verse", "chorus", "drop")
 SIGNATURE_SECTIONS = BEAT_SECTIONS  # where a genre's signature palette plays (elsewhere: its other palettes)
 # the triggers that play a beat (accents, bars, lead and roll don't: they stay)
 BEAT_TRIGGERS = ("kick", "backbeat", "hats", "eighths", "sixteenths", "synth")

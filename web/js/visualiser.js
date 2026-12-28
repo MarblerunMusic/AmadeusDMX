@@ -28,7 +28,7 @@ const PALETTES = {
   prydz_blue: [[0,.06,.55],[1,0,0],[1,1,1],[0,.1,.8]],
   prydz_green: [[0,.55,.12],[1,0,0],[1,1,1],[0,.7,.2]],
 };
-const SECTIONS = ["intro","groove","buildup","drop","breakdown","outro","verse","chorus","bridge"];
+const SECTIONS = ["intro","groove","buildup","drop","breakdown","outro","verse","prechorus","chorus","bridge","instrumental"];
 const BANDS = ["sub","bass","mid","high","air"];
 const $ = id => document.getElementById(id);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();

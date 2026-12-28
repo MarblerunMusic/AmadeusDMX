@@ -148,7 +148,7 @@ public static class SongPreview
             throw new JsonException("Invalid section change response.");
     }
 
-    static async Task<string> Run(Workspace workspace, string path, string module, string? input,
+    internal static async Task<string> Run(Workspace workspace, string path, string module, string? input,
         CancellationToken cancellation)
     {
         var start = new ProcessStartInfo(workspace.Python)

@@ -93,6 +93,7 @@ class Analysis:
     # (not known), and the facts behind the call
     form: str = ""
     form_facts: dict = field(default_factory=dict)
+    original_path: str = ""  # the selected file, even when analysis uses a decoded copy
 
     def band_norm(self, name: str) -> np.ndarray:
         """Band energy scaled to 0..1 between the set's 10th and 97th percentile."""

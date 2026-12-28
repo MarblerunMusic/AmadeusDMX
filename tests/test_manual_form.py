@@ -1,6 +1,7 @@
 """Saved form edits reach directors without being written into the automatic analysis cache."""
 
 import copy
+import hashlib
 from types import SimpleNamespace
 
 import numpy as np
@@ -14,7 +15,7 @@ from amadeus.director.cinematic import CinematicDirector
 from amadeus.director.lightshow import LightshowDirector
 from amadeus.director.llm import OpenAIDirector
 from amadeus.director.prompt import build_prompt
-from amadeus.director.style import style_for
+from amadeus.director.style import Style, style_for
 from amadeus.director.timecode import TimecodeDirector
 from amadeus.engine import Engine
 from amadeus.engine.timecode import TimecodeMixin
@@ -135,10 +136,11 @@ def test_a_manual_boundary_is_not_moved_earlier_by_an_automatic_pickup():
     assert a.phrases[2].pickup_beats == 0
 
 
-def test_model_cannot_override_the_users_section(monkeypatch):
+@pytest.mark.parametrize("section", ["verse", "prechorus", "instrumental"])
+def test_model_cannot_override_the_users_section(monkeypatch, section):
     a = synthetic_analysis()
     p = a.phrases[2]
-    edits.apply(a, edits.SongEdits(a.duration, (edits.Section(p.start, p.end, "verse"),)))
+    edits.apply(a, edits.SongEdits(a.duration, (edits.Section(p.start, p.end, section),)))
     director = OpenAIDirector.__new__(OpenAIDirector)
     director.groups, director.lasers, director.screen = [], [], False
     director.style, director.theme, director.fog, director.outdoor = style_for("hardstyle"), None, False, False
@@ -146,7 +148,67 @@ def test_model_cannot_override_the_users_section(monkeypatch):
     director.questions, director.base_questions = [], []
     monkeypatch.setattr(director, "_ask", lambda prompt: {"section": {"type": "choice", "choice": "drop"}})
     plan = direct(a, director, verbose=False)
-    assert plan[2].section == "verse"
+    assert plan[2].section == section
+
+
+@pytest.mark.parametrize("section", ["prechorus", "instrumental"])
+def test_song_sections_reach_directors_and_engine_with_exact_boundaries(cached_track, section):
+    source, automatic = cached_track
+    phrase = automatic.phrases[2]
+    start, end = phrase.start + 2.0, phrase.end - 2.0
+    edits.save(edits.identify(source), edits.SongEdits(
+        automatic.duration, (edits.Section(start, end, section),)
+    ), scope="shared")
+    a = analysis.analyze(source, cache_dir=source.parent, verbose=False)
+    assert "-songparts1" in pipeline._sections_key(a)
+    for director in (RuleDirector(), RuleDirector(style=style_for("hardstyle")),
+                     TimecodeDirector(), LightshowDirector(), CinematicDirector()):
+        plan = direct(a, director, verbose=False)
+        decision = next(d for d in plan if d.start == start)
+        assert (decision.end, decision.section) == (end, section)
+    plan = direct(a, RuleDirector(), verbose=False)
+    engine = Engine(a, plan, load_rig("tests/sets/showcase.json"), real_output=False)
+    assert engine.decision_at(start)[1].section == section
+    assert engine.decision_at(end)[1].section != section
+    assert engine.render((start + end) / 2)[1]
+
+
+@pytest.mark.parametrize("section", ["prechorus", "instrumental"])
+def test_automatically_detected_song_parts_keep_their_own_sections(monkeypatch, section):
+    a = synthetic_analysis()
+    a.form = "song"
+    a.phrases[2].part = section
+    a.phrases[2].drop_score = a.phrases[3].drop_score = 0
+    ai = OpenAIDirector.__new__(OpenAIDirector)
+    ai.groups, ai.lasers, ai.screen = [], [], False
+    ai.style, ai.theme, ai.fog, ai.outdoor = None, None, False, False
+    ai.fallback = RuleDirector()
+    ai.questions, ai.base_questions = [], []
+    monkeypatch.setattr(ai, "_ask", lambda prompt: {"section": {"type": "choice", "choice": "groove"}})
+    for director in (RuleDirector(), TimecodeDirector(), ai):
+        assert direct(a, director, verbose=False)[2].section == section
+    assert "-songparts1" in pipeline._sections_key(a)
+
+
+@pytest.mark.parametrize(("section", "family"), [("prechorus", "buildup"), ("instrumental", "groove")])
+def test_new_sections_inherit_style_settings_without_losing_their_names(section, family):
+    style = Style("test", "", ("warm",), always={family: {"intensity": 2}, section: {"head_light": "pulse"}},
+                  looks={family: {"movement": "sweep"}})
+    d = SimpleNamespace(section=section, intensity=0, head_light="steady", movement="still")
+    assert style.enforce(d, 0)
+    assert style.own_look(d)
+    assert (d.section, d.intensity, d.head_light, d.movement) == (section, 2, "pulse", "sweep")
+
+
+def test_new_song_parts_invalidate_only_affected_plan_keys():
+    a = synthetic_analysis()
+    starts = ",".join(f"{p.start:.2f}" for p in a.phrases)
+    old_key = "p" + hashlib.sha1(starts.encode()).hexdigest()[:6]
+    assert pipeline._sections_key(a) == old_key
+    a.phrases[2].part = "prechorus"
+    assert pipeline._sections_key(a) == old_key + "-songparts1"
+    a.phrases[2].part = "instrumental"
+    assert pipeline._sections_key(a) == old_key + "-songparts1"
 
 
 def test_drop_at_track_start_can_be_described_to_the_model():

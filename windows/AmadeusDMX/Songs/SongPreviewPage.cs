@@ -24,8 +24,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     }
 
     readonly CancellationTokenSource _cancellation = new();
-    readonly TextBlock _status = UI.Text(L("Opening song…"), Font.Callout).Secondary().Wrap();
+    readonly TextBlock _status = UI.Text(L("Opening song… Older analyses may need a one-time refresh."), Font.Callout).Secondary().Wrap();
     readonly TextBlock _playbackError = UI.Text("", Font.Caption).Secondary().Wrap();
+    readonly SongGenrePicker _genre = new();
     readonly TextBlock _editStatus = UI.Text(L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press Ctrl+S to save."), Font.Caption).Secondary().Wrap();
     readonly List<(int Index, Button Button)> _sectionButtons = [];
     Button? _back;
@@ -49,7 +50,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     readonly HashSet<int> _selected = [];
     int _anchor = -1;
     readonly Stack<SongFormState> _undo = [], _redo = [];
-    bool _processing, _analysing, _leaving, _seeking, _saveFailed, _drawing, _drawQueued;
+    bool _processing, _analysing, _leaving, _seeking, _saveFailed, _drawing, _drawQueued, _genreLoading;
     Task<bool>? _saveTask, _leaveTask;
     int _dragIndex = -1;
     double _dragPosition;
@@ -62,7 +63,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     bool _redrawAfterMenu;
 
     public bool RequiresLeaveConfirmation => _processing || _analysing || _leaving ||
-        _state is { } state && _confirmed is { } saved && !SongFormEditor.SameEdits(state, saved);
+        _genre.Dirty || _state is { } state && _confirmed is { } saved && !SongFormEditor.SameEdits(state, saved);
 
     static readonly string[] SectionTypes =
         ["intro", "verse", "prechorus", "chorus", "bridge", "instrumental", "drop", "outro", "groove", "buildup", "breakdown"];
@@ -156,8 +157,11 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _playbackError.Text = L("Could not play this song: {0}", e.Message);
         }
         _back = UI.Button(L("Back to songs"), () => _ = Back());
+        _genre.Control.IsEnabled = false;
+        _genre.Control.DropDownOpened += (_, _) => { if (_genre.Snapshot is null) _ = LoadGenre(); };
         var header = UI.HStack(12, _back,
             UI.Text(System.IO.Path.GetFileName(path), Font.Headline).Lines(1).Grow(),
+            UI.Text(L("Genre"), Font.Caption), _genre.Control,
             UI.Text(L("Zoom"), Font.Caption), zoom);
         var editor = _editStatus;
         var future = new Border
@@ -223,6 +227,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _back.Focus(FocusState.Programmatic);
             _timer.Start();
             _ = Load();
+            _ = LoadGenre();
         };
         layout.Unloaded += (_, _) =>
         {
@@ -294,6 +299,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             if (result == ContentDialogResult.Primary) return await Save();
             if (result != ContentDialogResult.Secondary) return false;
             _state = _confirmed;
+            if (_genre.Snapshot is { } genre) _genre.SetSnapshot(genre);
             _undo.Clear(); _redo.Clear(); _selected.Clear(); _anchor = -1;
             QueueDraw();
             return true;
@@ -305,7 +311,36 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         }
     }
 
-    bool RequiresDirtyPrompt() => _state is { } state && _confirmed is { } saved && !SongFormEditor.SameEdits(state, saved);
+    bool RequiresDirtyPrompt() => _genre.Dirty
+        || _state is { } state && _confirmed is { } saved && !SongFormEditor.SameEdits(state, saved);
+
+    async Task LoadGenre()
+    {
+        if (_genreLoading || _closed || _genre.Snapshot is not null) return;
+        if (model.Workspace is not { } workspace)
+        {
+            _editStatus.Text = L("Choose an engine workspace to edit the song's genre.");
+            return;
+        }
+        _genreLoading = true;
+        _genre.Control.IsEnabled = false;
+        try
+        {
+            var snapshot = await SongGenre.Read(workspace, path, _cancellation.Token);
+            if (!_closed && workspace == model.Workspace) _genre.SetSnapshot(snapshot);
+        }
+        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                  or InvalidOperationException or JsonException)
+        {
+            if (!_closed) _editStatus.Text = L("Could not read the song's genre: {0}", e.Message);
+        }
+        finally
+        {
+            _genreLoading = false;
+            if (!_closed) _genre.Control.IsEnabled = !_processing;
+        }
+    }
 
     async Task Load()
     {
@@ -604,41 +639,59 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
 
     async Task<bool> SaveCore()
     {
-        if (_workspace is not { } workspace || _snapshot is null || _confirmed is null || _state is null) return false;
+        if (model.Workspace is not { } workspace || _data is null)
+        {
+            _editStatus.Text = L("Wait for the song to open before saving.");
+            return false;
+        }
         _processing = true;
+        _genre.Control.IsEnabled = false;
+        var sectionsSaved = false;
         try
         {
-            if (workspace != model.Workspace)
+            if (workspace != model.Workspace || _workspace != workspace)
                 throw new InvalidOperationException(L("The workspace changed. Return to songs and open this track again."));
-            var draft = _state;
-            var result = await SongPreview.Replace(workspace, path, _snapshot, _confirmed.Sections,
-                draft.Edits, draft.Labels, _cancellation.Token);
-            _snapshot = _snapshot with { Saved = result.Saved };
-            _confirmed = new SongFormState(result.Sections, draft.Edits, draft.Labels);
-            _state = _confirmed;
-            _data = _data! with { Snapshot = _snapshot };
+            if (_state is { } draft && _confirmed is { } confirmed && _snapshot is { } snapshot
+                && !SongFormEditor.SameEdits(draft, confirmed))
+            {
+                var result = await SongPreview.Replace(workspace, path, snapshot, confirmed.Sections,
+                    draft.Edits, draft.Labels, _cancellation.Token);
+                _snapshot = snapshot with { Saved = result.Saved };
+                _confirmed = new SongFormState(result.Sections, draft.Edits, draft.Labels);
+                _state = _confirmed;
+                _data = _data with { Snapshot = _snapshot };
+                sectionsSaved = true;
+                if (!draft.Sections.SequenceEqual(_confirmed.Sections))
+                {
+                    _selected.Clear();
+                    _anchor = -1;
+                    if (_openMenu is { } menu)
+                    {
+                        foreach (var item in menu.Items.OfType<MenuFlyoutItem>()) item.IsEnabled = false;
+                        _redrawAfterMenu = true;
+                    }
+                    else if (!_closed) Draw();
+                }
+            }
+            if (_genre.Dirty && _genre.Snapshot is { } genre)
+            {
+                var updated = await SongGenre.Change(workspace, path, _genre.Selected, genre, _cancellation.Token);
+                _genre.SetSnapshot(updated);
+                await RefreshAfterGenre(workspace);
+            }
             if (_saveFailed)
             {
                 _saveFailed = false;
                 _editStatus.Text = L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press Ctrl+S to save.");
-            }
-            if (!draft.Sections.SequenceEqual(_confirmed.Sections))
-            {
-                _selected.Clear();
-                _anchor = -1;
-                if (_openMenu is { } menu)
-                {
-                    foreach (var item in menu.Items.OfType<MenuFlyoutItem>()) item.IsEnabled = false;
-                    _redrawAfterMenu = true;
-                }
-                else if (!_closed) Draw();
             }
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
                                   or InvalidOperationException or JsonException or OperationCanceledException)
         {
-            var message = L("Could not save song changes: {0}", e.Message);
+            var message = sectionsSaved && _genre.Dirty
+                ? L("Sections were saved, but the genre could not be saved: {0}", e.Message)
+                : L("Could not save song changes: {0}", e.Message);
             _saveFailed = true;
             if (_closed) CrashLog.Write("Amadeus DMX", e, "saving song sections after leaving the editor");
             else _editStatus.Text = message;
@@ -647,8 +700,37 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         finally
         {
             _processing = false;
+            if (!_closed) _genre.Control.IsEnabled = !_genreLoading;
             if (_closed) { _cancellation.Cancel(); _cancellation.Dispose(); }
             else if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
+        }
+    }
+
+    async Task RefreshAfterGenre(Workspace workspace)
+    {
+        try
+        {
+            var result = await SongPreview.Read(workspace, path, _cancellation.Token);
+            if (_closed) return;
+            if (result.Form == "error") throw new InvalidOperationException(result.Error);
+            _data = result;
+            _snapshot = result.Snapshot;
+            _state = _confirmed = new SongFormState(result.Sections, result.Snapshot?.Saved?.Edits.Sections ?? [],
+                result.Snapshot?.Saved?.Edits.Labels ?? []);
+            _selected.Clear(); _anchor = -1; _undo.Clear(); _redo.Clear();
+            _status.Text = L("Genre saved. The new genre applies when the show is restarted.");
+            if (_openMenu is { } menu)
+            {
+                foreach (var item in menu.Items.OfType<MenuFlyoutItem>()) item.IsEnabled = false;
+                _redrawAfterMenu = true;
+            }
+            else Draw();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                  or InvalidOperationException or JsonException)
+        {
+            _snapshot = null; _state = null; _confirmed = null;
+            _status.Text = L("Genre saved, but the song could not be refreshed. Reopen it: {0}", e.Message);
         }
     }
 

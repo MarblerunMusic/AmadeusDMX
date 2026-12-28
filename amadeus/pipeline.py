@@ -89,9 +89,14 @@ def _sections_key(a) -> str:
     if any(p.manual_section for p in a.phrases):
         from amadeus.audio.edits import plan_signature
 
-        return "u2" + plan_signature(a)
-    starts = ",".join(f"{p.start:.2f}" for p in a.phrases)
-    return "p" + hashlib.sha1(starts.encode()).hexdigest()[:6]
+        key = "u2" + plan_signature(a)
+    else:
+        starts = ",".join(f"{p.start:.2f}" for p in a.phrases)
+        key = "p" + hashlib.sha1(starts.encode()).hexdigest()[:6]
+    if any(p.manual_section in ("prechorus", "instrumental") or p.part in ("prechorus", "instrumental")
+           for p in a.phrases):
+        key += "-songparts1"
+    return f"{key}-g{a.genre}" if getattr(a, "genre_source", "") == "you" else key
 
 
 def get_plan(

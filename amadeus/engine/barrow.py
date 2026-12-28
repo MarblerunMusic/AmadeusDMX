@@ -29,6 +29,7 @@ import math
 import numpy as np
 
 from amadeus.director.style import BEAT_SECTIONS
+from amadeus.director.vocabulary import section_family
 from amadeus.engine.motion import DEFAULT_MOTION, RIG_CLEAR_M, plan_motion
 from amadeus.engine.timing import MIN_GAP_S, STRIKE, _release
 from amadeus.rig import barrows
@@ -129,10 +130,11 @@ ON_BEAT_LINES = {"whole", "steps", "fill", "split", "halves", "checker"}
 
 def line_for(d, n_before: int) -> str:
     """The line a row of bars plays its kicks as in phrase `d`, the `n_before`-th of its section."""
-    options = RULE_LINES.get(d.section)
-    if not options or d.section not in BEAT_SECTIONS and d.section != "buildup":
+    section = section_family(d.section)
+    options = RULE_LINES.get(section)
+    if not options or section not in BEAT_SECTIONS and section != "buildup":
         return "whole"
-    if d.intensity < 2 and d.section != "buildup":
+    if d.intensity < 2 and section != "buildup":
         options = GENTLE_LINES
     return options[n_before % len(options)]
 

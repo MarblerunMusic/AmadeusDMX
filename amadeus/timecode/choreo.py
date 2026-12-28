@@ -50,6 +50,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from amadeus.director.vocabulary import section_family
 from amadeus.timecode.score import Score
 
 DB_RANGE = 18.0  # a bar this many dB under the song's loud level has no loudness energy left
@@ -259,6 +260,7 @@ def roles(score: Score, families: list[dict], x_of: dict[str, float], lead: set[
 
 
 def kind_of(name: str) -> str:
+    name = section_family(name)
     return name if name in KINDS else "groove"
 
 

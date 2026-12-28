@@ -296,7 +296,8 @@ STANDBY_STAGE = "finale"  # until the night is started: the show in full (a fest
 
 LIFT = 0.3  # intensity (calm stages) and responsiveness follow the music's heat this much (against the stage) …
 LIFT_MAX = 0.12  # … at most this far
-SECTION_HEAT = {"drop": 1.0, "buildup": 0.8, "groove": 0.65, "breakdown": 0.3, "intro": 0.3, "outro": 0.3,
+SECTION_HEAT = {"drop": 1.0, "buildup": 0.8, "prechorus": 0.8, "groove": 0.65, "instrumental": 0.65,
+                "breakdown": 0.3, "intro": 0.3, "outro": 0.3,
                 "verse": 0.5, "chorus": 0.85, "bridge": 0.45}  # fmt: skip
 SPECIALS_MOMENTS, SPECIALS_FREE = 0.25, 0.75  # specials knob: in the box below, big moments only, free above
 REVEAL_WAIT_PHRASES = 4  # a group new tonight waits for a drop to be revealed, but at most this many phrases
@@ -334,7 +335,9 @@ HARD_LIGHT = {
     "drop": ("strobe", "hammer", "flick", "strobe", "random", "hammer"),  # (strobing the most: it's level 5)
     "chorus": ("hammer", "flick", "strobe", "random", "alternate"),
     "groove": ("run", "flick", "random", "alternate"),
+    "instrumental": ("run", "flick", "random", "alternate"),
     "buildup": ("flick", "run", "random"),
+    "prechorus": ("flick", "run", "random"),
 }
 HOT_PARS = ("chase", "alternate", "run", "sparkle")
 HARD_PARS = ("run", "chase", "alternate", "sparkle")
@@ -459,7 +462,9 @@ def hold_looks(plan: list, hold: int, at_drops: bool = True) -> list:
 
 def _energetic(d) -> bool:
     """A phrase the intensity level pushes: a drop or a chorus, or a groove or build with energy."""
-    return d.section in ("drop", "chorus") or (d.section in ("groove", "buildup") and d.intensity >= 2)
+    return d.section in ("drop", "chorus") or (
+        d.section in ("groove", "instrumental", "buildup", "prechorus") and d.intensity >= 2
+    )
 
 
 def push_plan(plan: list, level: int) -> list:
@@ -497,7 +502,7 @@ def push_plan(plan: list, level: int) -> list:
             )
             continue
         nxt = plan[k + 1] if k + 1 < len(plan) else None
-        into_drop = d.section == "buildup" and nxt is not None and nxt.section == "drop"
+        into_drop = d.section in ("buildup", "prechorus") and nxt is not None and nxt.section == "drop"
         change: dict = {}
         if not _energetic(d):  # calm parts: a little livelier from level 4, never strobing
             if level >= 4 and d.section not in ("intro", "outro"):
@@ -1445,7 +1450,7 @@ def countdown_drop(a, plan: list) -> int | None:
     for i, d in enumerate(plan):
         if i == 0 or i >= len(roles) or roles[i]["role"] != "main_drop" or d.section != "drop":
             continue
-        if plan[i - 1].section in ("buildup", "breakdown"):
+        if plan[i - 1].section in ("buildup", "prechorus", "breakdown"):
             return i
     return None
 

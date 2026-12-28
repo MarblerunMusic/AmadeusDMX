@@ -24,8 +24,9 @@ capabilities.
   selection are in [`beats.py`](../amadeus/audio/beats.py). This is not yet a user-editable DJ beatgrid.
 - [`form.py`](../amadeus/audio/form.py) distinguishes song and club form. Song phrase parts currently include
   intro, verse, prechorus, chorus, bridge, instrumental, drop and outro. Separately, the director's section
-  vocabulary includes intro, groove, buildup, drop, breakdown, outro, verse, chorus and bridge. These are related
-  but not identical concepts; the editable model must account for both and how the lighting uses them.
+  vocabulary includes intro, groove, buildup, drop, breakdown, outro, verse, prechorus, chorus, bridge and
+  instrumental. Prechorus and instrumental keep their own names in shows; shared lighting behaviors start from
+  buildup and groove respectively. Song parts and lighting sections remain related but distinct concepts.
 - [`genre.py`](../amadeus/audio/genre.py) defines cinematic, classical, ambient, EDM, chill, house, techno, trance,
   psytrance, hardstyle, hardcore, drum and bass, dubstep, hip-hop, R&B, pop, rock, metal, reggaeton, cumbia,
   afrobeats, amapiano, Latin, disco, funk and jazz. Genre can also be unknown. A per-track manual choice already
@@ -150,8 +151,9 @@ capabilities.
   zoom and scroll, and view cached analysis phrases and saved section labels. Offline section labels are preliminary:
   the live genre model and director may choose differently. Club phrases use the offline rule director's section
   classification without creating a lighting plan.
-  The preview may create decoded audio and derived stem caches; it does not analyse a missing song, contact the
-  Decisions API or generate a show. Further synchronized visual verification and wider playback format testing remain.
+  The preview may create decoded audio and derived stem caches, and refreshes an older cached analysis once when it
+  lacks measurements needed for editing. It does not analyse a missing song, contact the Decisions API or generate
+  a show. Further synchronized visual verification and wider playback format testing remain.
 - [x] On Windows, double-click a song to open an editor with a zoomable/scrollable waveform, time ruler, labelled
   form sections and playback/seek controls for checking boundaries.
 - [x] On Windows, reserve the area above the waveform for a future manual lighting editor; leave it nonfunctional for now.
@@ -183,8 +185,11 @@ capabilities.
 
 ### 6. Genre controls and expansion
 
-- [ ] Offer the existing genre override and an automatic/reset choice in both the song list and individual editor;
-  show whether the result is manual, detected or unknown.
+- [x] On Windows, choose an existing genre or automatic detection from the song list or individual editor. Editor
+  choices are drafts until saved; list choices save immediately. New choices are shared by byte-identical copies,
+  while older filename-based choices remain readable. Restart a running show to apply a changed genre.
+- [ ] Show the detected or unknown genre in the list and editor when automatic is selected. Bring the genre controls
+  to Mac and review any additional genre choices with the user.
 - [ ] Verify the chosen genre is respected by live set-genre behavior and single-track/timecode generation, including
   its effect on song-vs-club form and cached shows, without overwriting manual section edits.
 - [ ] Add agreed genres in small groups with real lighting behavior, detection/mapping where appropriate,
