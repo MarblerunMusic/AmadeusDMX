@@ -13,7 +13,13 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
-- **Windows:** select a section in the song preview to change its label or return it to automatic. Your change takes effect the next time the song loads.
+- **Windows:** the song editor follows the playhead while zoomed in. Scrolling or dragging a section boundary pauses following; use *Follow playhead* to turn it back on.
+- **Windows:** Space now plays or pauses a song throughout the editor instead of activating a focused button.
+- **Windows:** fixed a crash that could occur when leaving the song editor.
+- **Windows:** save song-section edits with Ctrl+S, or choose whether to save when leaving the editor. Ctrl+scroll zooms the waveform; drag it to seek, use Space to play or pause and Shift+Space to return to the start.
+- **Windows:** coloured lines on the waveform mark song-section changes, making them easier to see alongside the beatgrid.
+- **Windows:** edit song sections from their right-click menu: change types, add custom display names, split, merge, analyse selected audio again or reset to the original analysis. Shift-click selects a range, and Ctrl+Z / Ctrl+Y undo and redo changes.
+- **Windows:** drag song-section boundaries to move them, snapped to the analysed beatgrid. Beat and bar lines appear on the waveform as you zoom; edits apply the next time the song loads.
 - **Windows:** double-click a song on **Songs** to preview its waveform, listen and seek, and zoom in on its analysed sections, shown with their names and colours. Labels are an offline preview and may differ from the live show.
 - **Windows:** browse **VirtualDJ** databases, virtual folders and saved playlists on the **Songs** page, and prepare available tracks without changing your VirtualDJ library. Missing and unsupported tracks remain visible.
 - **Windows:** prepare audio analysis and separated instruments offline for selected songs or all songs directly in a folder. Download the instrument model once while online; no light show is generated.
@@ -55,7 +61,13 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
-- **Windows:** selecciona una sección en la vista previa de la canción para cambiar su etiqueta o volver a la automática. El cambio se aplicará la próxima vez que se cargue la canción.
+- **Windows:** el editor de canciones sigue el cursor de reproducción al ampliar. Al desplazarte o arrastrar un límite de sección, deja de seguirlo; usa *Seguir reproducción* para activarlo de nuevo.
+- **Windows:** Espacio ahora reproduce o pausa una canción desde cualquier parte del editor en lugar de activar el botón seleccionado.
+- **Windows:** se corrigió un cierre inesperado que podía ocurrir al salir del editor de canciones.
+- **Windows:** guarda los cambios de las secciones con Ctrl+S o elige si quieres guardarlos al salir del editor. Ctrl+rueda amplía la forma de onda; arrástrala para cambiar de posición, usa Espacio para reproducir o pausar y Mayús+Espacio para volver al inicio.
+- **Windows:** las líneas de colores en la forma de onda marcan los cambios de sección junto a la cuadrícula de pulsos.
+- **Windows:** edita secciones de canciones desde el menú de clic derecho: cambia tipos, agrega nombres personalizados, divide, une, vuelve a analizar el audio seleccionado o restablece el análisis original. Con Mayús y clic seleccionas un rango; Ctrl+Z / Ctrl+Y deshacen y rehacen cambios.
+- **Windows:** arrastra los límites de las secciones para moverlos y ajustarlos a la cuadrícula de pulsos analizada. Las líneas de pulsos y compases aparecen en la forma de onda al ampliar; los cambios se aplican la próxima vez que se cargue la canción.
 - **Windows:** haz doble clic en una canción de **Canciones** para ver su forma de onda, escucharla, cambiar de posición y ampliar sus secciones analizadas, con sus nombres y colores. Las etiquetas son una vista previa sin conexión y pueden diferir del show en vivo.
 - **Windows:** explora bases de datos, carpetas virtuales y listas guardadas de **VirtualDJ** en la página **Canciones**, y prepara los tracks disponibles sin cambiar tu biblioteca de VirtualDJ. Los tracks faltantes o incompatibles siguen visibles.
 - **Windows:** prepara sin conexión el análisis de audio y los instrumentos separados de las canciones seleccionadas o de todas las canciones directamente dentro de una carpeta. Descarga el modelo de instrumentos una vez mientras estás conectado; no se genera un show de luces.

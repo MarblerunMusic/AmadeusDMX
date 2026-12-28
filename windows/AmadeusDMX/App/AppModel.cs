@@ -50,7 +50,24 @@ public sealed class AppModel : Observable
     public LinkBrowser Djs { get; } = new();
 
     Section _section = Section.Show;
-    public Section Section { get => _section; set => Set(ref _section, value); }
+    internal SongPreviewPage? SongEditor { get; set; }
+    internal Func<Section, bool>? DeferSectionChange { get; set; }
+    (Workspace Previous, Workspace Fresh)? _deferredWorkspace;
+
+    internal void ApplyDeferredWorkspace()
+    {
+        if (SongEditor is not null || _deferredWorkspace is not { } pending) return;
+        _deferredWorkspace = null;
+        if (ReferenceEquals(Workspace, pending.Previous)) Workspace = pending.Fresh;
+    }
+    public Section Section
+    {
+        get => _section;
+        set
+        {
+            if (_section != value && DeferSectionChange?.Invoke(value) != true) Set(ref _section, value);
+        }
+    }
 
     /// Your gear (fixtures and patch) and the venues (trusses, stage) it can hang on. A show runs with one of each.
     IReadOnlyList<SetSummary> _sets = [];
@@ -384,7 +401,7 @@ public sealed class AppModel : Observable
 
     public AppModel(IUpdater? updater = null)
     {
-        Updates = new Updates(updater) { IsBusy = () => EngineRunning };
+        Updates = new Updates(updater) { IsBusy = () => EngineRunning || SongEditor?.RequiresLeaveConfirmation == true };
         Engine.OnLine = line =>
         {
             if (line.Contains("timecode show")) TimecodeLine = line.Trim();
@@ -470,7 +487,11 @@ public sealed class AppModel : Observable
         while (PackInstall.IsRunning) await Task.Delay(250);
         // kept: an install that went wrong can be looked into after the window is gone
         CrashLog.Save("Amadeus DMX", "packs.log", PackInstall.Log.Select(l => $"{l.Date:HH:mm:ss} {l.Text}"));
-        if (ws.IsBuiltIn && Workspace.BuiltIn is { } fresh) Workspace = fresh;
+        if (ws.IsBuiltIn && Workspace.BuiltIn is { } fresh)
+        {
+            if (SongEditor is not null) _deferredWorkspace = (ws, fresh);
+            else Workspace = fresh;
+        }
         return PackInstall.State == EngineState.Stopped;
     }
 

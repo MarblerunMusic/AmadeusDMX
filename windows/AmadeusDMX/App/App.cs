@@ -54,7 +54,7 @@ public sealed partial class App : Application
         AppDomain.CurrentDomain.ProcessExit += (_, _) => _model.Shutdown();
         _model.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(AppModel.EngineRunning) && !_model.EngineRunning) _model.Updates.BecameIdle();
+            if (e.PropertyName == nameof(AppModel.EngineRunning) && !_model.Updates.IsBusy()) _model.Updates.BecameIdle();
         };
         // a second start (Program.Main): show this one
         var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
@@ -73,18 +73,14 @@ public sealed partial class App : Application
     /// engine stops. Only a person's close comes here; the updater's own Close() to install does not.
     async void AskBeforeClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs e)
     {
-        if (_model is null || _window is null || !_model.EngineRunning) return;
+        if (_model is null || _window is null
+            || !_model.EngineRunning && _model.SongEditor?.RequiresLeaveConfirmation != true) return;
         e.Cancel = true;
         if (_asking) return;  // a second Alt+F4 while the question is up
         _asking = true;
         try
         {
-            var playing = _model.PlayingFile is not null;
-            var quit = await Dialogs.Confirm(_window.Root,
-                playing ? L("Quit Amadeus DMX while a track plays?") : L("Quit Amadeus DMX during the live show?"),
-                playing ? L("The track stops and the lights go dark.") : L("The show stops and the lights go dark until you start it again."),
-                L("Quit Anyway"), destructive: true);
-            if (quit) _window.Close();
+            if (await _window.ConfirmClose()) _window.Close();
         }
         finally { _asking = false; }
     }
@@ -109,12 +105,12 @@ public static class AppCommands
 
         var file = new MenuBarItem { Title = L("File") };
         file.Items.Add(Command(L("New Set…"), window.OpenWizard, VirtualKey.N, Ctrl | Shift));
-        file.Items.Add(Command(L("New Rig…"), () => { model.Section = Section.Rig; model.ShowNewRig = true; }, VirtualKey.N, Ctrl | Alt)
+        file.Items.Add(Command(L("New Rig…"), () => window.AfterSongLeave(() => { model.Section = Section.Rig; model.ShowNewRig = true; }), VirtualKey.N, Ctrl | Alt)
             .Follow(model, [nameof(AppModel.Workspace)], i => i.IsEnabled = model.Workspace is not null));
         file.Items.Add(new MenuFlyoutSeparator());
         file.Items.Add(Command(L("Settings"), () => model.Section = Section.Settings, (VirtualKey)0xBC /* the comma key */));
         file.Items.Add(new MenuFlyoutSeparator());
-        file.Items.Add(Command(L("Exit"), window.Close));
+        file.Items.Add(Command(L("Exit"), window.RequestClose));
         bar.Items.Add(file);
 
         var show = new MenuBarItem { Title = L("Show") };
@@ -133,7 +129,7 @@ public static class AppCommands
         show.Items.Add(new MenuFlyoutSeparator());
         show.Items.Add(Command(L("DMX Output"), window.OpenDMX, VirtualKey.D, Ctrl | Shift)
             .Follow(model, [nameof(AppModel.Workspace)], i => i.IsEnabled = model.Workspace is not null));
-        show.Items.Add(Command(L("LED Wall Output…"), () => LEDWallOutputWindow.Open(model), VirtualKey.L, Ctrl | Shift));
+        show.Items.Add(Command(L("LED Wall Output…"), () => window.AfterSongLeave(() => LEDWallOutputWindow.Open(model)), VirtualKey.L, Ctrl | Shift));
         show.Items.Add(new MenuFlyoutSeparator());
         foreach (var m in ShowModes.All)
             show.Items.Add(UI.Choice(m.Title(), "mode", model.Mode == m, () => model.SetMode(m), m.Symbol())
@@ -159,8 +155,8 @@ public static class AppCommands
         help.Items.Add(Command(L("Amadeus DMX Help"), () => Dialogs.OpenURL(HelpLinks.Documentation), VirtualKey.F1, VirtualKeyModifiers.None));
         help.Items.Add(Command(L("System Requirements"), () => Dialogs.OpenURL(HelpLinks.SystemRequirements)));
         help.Items.Add(new MenuFlyoutSeparator());
-        help.Items.Add(Command(L("What's New in Amadeus DMX"), () => WhatsNewWindow.OpenAll(model)));
-        help.Items.Add(Command(L("Send Feedback…"), () => FeedbackWindow.Open(model)));
+        help.Items.Add(Command(L("What's New in Amadeus DMX"), () => window.AfterSongLeave(() => WhatsNewWindow.OpenAll(model))));
+        help.Items.Add(Command(L("Send Feedback…"), () => window.AfterSongLeave(() => FeedbackWindow.Open(model))));
         help.Items.Add(Command(L("All Release Notes"), () => Dialogs.OpenURL(HelpLinks.ReleaseNotes)));
         help.Items.Add(new MenuFlyoutSeparator());
         if (model.Updates.IsAvailable)

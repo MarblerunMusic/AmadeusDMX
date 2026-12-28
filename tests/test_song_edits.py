@@ -125,6 +125,23 @@ def test_changing_and_resetting_a_part_preserves_neighbouring_edits(songs):
     )
 
 
+def test_custom_names_are_independent_and_survive_section_changes(songs):
+    first, second, directory = songs
+    track, other = edits.identify(first), edits.identify(second)
+    original = edits.SongEdits(120, (), (edits.SectionLabel(10, 40, "My intro"),))
+    edits.save(track, original, scope="copy", directory=directory)
+    edits.change_section(track, edits.load(track, directory), 120, 10, 40, "chorus", directory=directory)
+    updated = edits.load(track, directory)
+    assert updated.scope == "copy"
+    assert updated.edits.labels == original.labels
+    assert updated.edits.sections == (edits.Section(10, 40, "chorus"),)
+    assert edits.load(other, directory) is None
+    with pytest.raises(ValueError, match="custom section name"):
+        edits.save(track, edits.SongEdits(120, (), (edits.SectionLabel(0, 10, " "),)),
+                   scope="copy", directory=directory)
+    assert edits.load(track, directory) == updated
+
+
 def test_stale_snapshot_and_invalid_result_never_overwrite_edits(songs):
     first, second, directory = songs
     track, other = edits.identify(first), edits.identify(second)

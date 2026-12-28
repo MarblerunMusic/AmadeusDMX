@@ -20,11 +20,13 @@ public sealed partial class MainWindow : Window
     };
     readonly NavigationView _nav = new();
     bool _askedOnce;
+    bool _navigationPending, _allowNavigation;
     TrayIcon? _tray;
 
     public MainWindow(AppModel model)
     {
         _model = model;
+        model.DeferSectionChange = DeferNavigation;
         _stage.Follow(model.Feed);
         _stage.StartOs2l();
         Title = "Amadeus DMX";
@@ -67,7 +69,14 @@ public sealed partial class MainWindow : Window
         _nav.IsTitleBarAutoPaddingEnabled = false;
         foreach (var item in sidebar.Items()) _nav.MenuItems.Add(item);
         _nav.PaneFooter = sidebar.Footer(_nav);
-        _nav.SelectionChanged += (_, e) => { if (e.SelectedItem is NavigationViewItem { Tag: Section s }) _model.Section = s; };
+        _nav.SelectionChanged += (_, e) =>
+        {
+            if (e.SelectedItem is not NavigationViewItem { Tag: Section s }) return;
+            _model.Section = s;
+            if (_model.Section != s)
+                _nav.SelectedItem = _nav.MenuItems.OfType<NavigationViewItem>()
+                    .FirstOrDefault(i => i.Tag is Section current && current == _model.Section);
+        };
         _nav.Bind(_model, nameof(AppModel.Section), n =>
         {
             n.SelectedItem = n.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag is Section s && s == _model.Section);
@@ -197,7 +206,7 @@ public sealed partial class MainWindow : Window
     async void MinimiseToTray()
     {
         _tray ??= new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AmadeusDMX.ico"), "Amadeus DMX",
-            RestoreFromTray, () => [new(L("Show Amadeus DMX"), RestoreFromTray), new(L("Exit"), Close)], RestoreFromTray);
+            RestoreFromTray, () => [new(L("Show Amadeus DMX"), RestoreFromTray), new(L("Exit"), RequestClose)], RestoreFromTray);
         if (!_tray.Available) _tray.Add();
         if (!_tray.Available)
         {
@@ -217,8 +226,9 @@ public sealed partial class MainWindow : Window
     }
 
     /// View › Clean Stage for Recording, and back: to the Show page first.
-    public void ToggleCleanStage()
+    public async void ToggleCleanStage()
     {
+        if (!_model.CleanStage && !await ConfirmSongLeave()) return;
         if (!_model.CleanStage) _model.Section = Section.Show;
         _model.CleanStage = !_model.CleanStage;
     }
@@ -317,8 +327,9 @@ public sealed partial class MainWindow : Window
 
     WizardWindow? _wizard;
 
-    public void OpenWizard()
+    public async void OpenWizard()
     {
+        if (!await ConfirmSongLeave()) return;
         if (_wizard is null)
         {
             _wizard = new WizardWindow(_model);
@@ -328,9 +339,10 @@ public sealed partial class MainWindow : Window
     }
 
     /// A set with no fixtures yet: its name, then Add Fixtures.
-    public void NewEmptySet()
+    public async void NewEmptySet()
     {
         if (_model.Workspace is null) return;
+        if (!await ConfirmSongLeave()) return;
         _model.Section = Section.Set;
         NewSet.Empty(_model, Root);
     }
@@ -343,6 +355,49 @@ public sealed partial class MainWindow : Window
     }
 
     public XamlRoot? Root => Content?.XamlRoot;
+
+    bool DeferNavigation(Section target)
+    {
+        if (_allowNavigation || _model.SongEditor?.RequiresLeaveConfirmation != true) return false;
+        if (!_navigationPending) _ = NavigateAfterConfirmation(target);
+        return true;
+    }
+
+    async Task NavigateAfterConfirmation(Section target)
+    {
+        _navigationPending = true;
+        try
+        {
+            if (!await ConfirmSongLeave()) return;
+            _allowNavigation = true;
+            try { _model.Section = target; }
+            finally { _allowNavigation = false; }
+        }
+        finally { _navigationPending = false; }
+    }
+
+    public Task<bool> ConfirmSongLeave() => _model.SongEditor?.ConfirmLeave() ?? Task.FromResult(true);
+
+    public async void AfterSongLeave(Action action)
+    {
+        if (await ConfirmSongLeave()) action();
+    }
+
+    public async Task<bool> ConfirmClose()
+    {
+        if (!await ConfirmSongLeave()) return false;
+        if (!_model.EngineRunning) return true;
+        var playing = _model.PlayingFile is not null;
+        return await Dialogs.Confirm(Root,
+            playing ? L("Quit Amadeus DMX while a track plays?") : L("Quit Amadeus DMX during the live show?"),
+            playing ? L("The track stops and the lights go dark.") : L("The show stops and the lights go dark until you start it again."),
+            L("Quit Anyway"), destructive: true);
+    }
+
+    public async void RequestClose()
+    {
+        if (await ConfirmClose()) Close();
+    }
 
     async void AskToSwitch(ShowMode m)
     {

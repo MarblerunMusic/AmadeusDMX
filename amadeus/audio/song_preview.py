@@ -64,17 +64,58 @@ def prepared_form(
                             saved_edits=saved, use_saved_edits=use_saved)
 
 
-def section_rows(a) -> list[dict]:
+def section_rows(a, saved: edits.LoadedEdits | None = None) -> list[dict]:
     sections = []
     previous_section = None
+    previous_edit = None
     for index, phrase in enumerate(a.phrases):
         if not math.isfinite(phrase.start) or not math.isfinite(phrase.end) or phrase.start >= phrase.end:
             raise ValueError("The cached form contains invalid times.")
         previous_section = phrase_section(a, index, previous_section)
-        sections.append({"start": phrase.start, "end": phrase.end,
-                         "name": phrase.manual_section or phrase.part or previous_section,
-                         "manual": bool(phrase.manual_section)})
-    return sections
+        row = {"start": phrase.start, "end": phrase.end,
+               "name": phrase.manual_section or phrase.part or previous_section,
+               "manual": bool(phrase.manual_section)}
+        edit_index = next((i for i, section in enumerate(saved.edits.sections)
+                           if section.start <= phrase.start and phrase.end <= section.end), None) \
+            if saved is not None and phrase.manual_section else None
+        if edit_index is not None and edit_index == previous_edit and sections[-1]["end"] == phrase.start:
+            sections[-1]["end"] = phrase.end
+        else:
+            sections.append(row)
+        previous_edit = edit_index
+    labels = saved.edits.labels if saved is not None else ()
+    result = []
+    for row in sections:
+        cuts = sorted({row["start"], row["end"],
+                       *(t for label in labels for t in (label.start, label.end) if row["start"] < t < row["end"])})
+        for start, end in zip(cuts, cuts[1:]):
+            label = next((item.text for item in labels if item.start <= start and end <= item.end), None)
+            result.append({**row, "start": start, "end": end, "label": label})
+    return result
+
+
+def beatgrid(a) -> tuple[list[float], list[int]]:
+    beats = np.asarray(a.beats, dtype=float)
+    if beats.ndim != 1 or not np.isfinite(beats).all() or np.any(np.diff(beats) <= 0):
+        raise ValueError("The cached beatgrid contains invalid beat times.")
+    downbeats = np.asarray(a.downbeats)
+    if downbeats.dtype.kind == "f":
+        if not np.isfinite(downbeats).all():
+            raise ValueError("The cached beatgrid contains invalid bar times.")
+        indices = np.searchsorted(beats, downbeats)
+        if np.any(indices >= len(beats)) or np.any(np.abs(beats[indices] - downbeats) > 1e-6):
+            raise ValueError("The cached bar times do not match its beats.")
+    else:
+        indices = downbeats
+    if indices.ndim != 1 or (indices.dtype.kind not in "iu" and len(indices)):
+        raise ValueError("The cached beatgrid contains invalid bar indices.")
+    if np.any(indices < 0) or np.any(indices >= len(beats)) or np.any(np.diff(indices) <= 0):
+        raise ValueError("The cached beatgrid contains invalid bar indices.")
+    if len(indices):
+        indices = np.arange(int(indices[0]) % 4, len(beats), 4, dtype=int)
+    visible = (beats >= 0) & (beats <= a.duration)
+    mapped = np.cumsum(visible) - 1
+    return beats[visible].tolist(), mapped[indices[visible[indices]]].astype(int).tolist()
 
 
 def preview(path: str | Path, cache_dir: Path = paths.CACHE) -> dict:
@@ -82,7 +123,7 @@ def preview(path: str | Path, cache_dir: Path = paths.CACHE) -> dict:
     before = original.stat()
     source = analysis.readable_audio(original, cache_dir)
     duration, peaks = waveform(source)
-    sections = []
+    sections, automatic, beats, bars = [], [], [], []
     state, error, snapshot = "missing", None, None
     npz, metadata = analysis.cache_paths(source, cache_dir)
     if npz.is_file() and metadata.is_file():
@@ -94,24 +135,36 @@ def preview(path: str | Path, cache_dir: Path = paths.CACHE) -> dict:
                 raise ValueError("The analysis cache disappeared. Prepare the song again.")
             if not math.isfinite(a.duration) or abs(a.duration - duration) > 0.1:
                 raise ValueError("The cached analysis duration does not match the audio.")
-            sections = section_rows(a)
+            sections = section_rows(a, saved)
+            beats, bars = beatgrid(a)
+            if saved is not None and saved.edits.sections:
+                plain = prepared_form(source, original, cache_dir, saved=None, use_saved=True)
+                if plain is None:
+                    raise ValueError("The analysis cache disappeared. Prepare the song again.")
+                automatic = section_rows(plain)
+            elif saved is not None and saved.edits.labels:
+                automatic = section_rows(a)
+            else:
+                automatic = sections
             if edits.load(track) != saved:
                 raise ValueError("Song sections changed while opening. Reopen the song and try again.")
             saved_snapshot = None if saved is None else {
                 "scope": saved.scope,
-                "edits": {"duration": saved.edits.duration, "sections": [asdict(s) for s in saved.edits.sections]},
+                "edits": {"duration": saved.edits.duration, "sections": [asdict(s) for s in saved.edits.sections],
+                          "labels": [asdict(label) for label in saved.edits.labels]},
             }
             snapshot = {"content": track.content, "location": track.location, "duration": a.duration,
                         "saved": saved_snapshot}
             state = "ready"
         except (OSError, ValueError, KeyError, TypeError, EOFError, zipfile.BadZipFile) as exc:
             state, error = "error", str(exc)
-            sections = []
+            sections, automatic, beats, bars = [], [], [], []
     after = original.stat()
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
         raise OSError("The audio file changed while opening it.")
     return {"source": str(source.resolve()), "duration": duration, "peaks": peaks,
-            "sections": sections, "form": state, "error": error, "snapshot": snapshot}
+            "sections": sections, "automatic": automatic, "beats": beats, "bars": bars,
+            "form": state, "error": error, "snapshot": snapshot}
 
 
 def main() -> None:

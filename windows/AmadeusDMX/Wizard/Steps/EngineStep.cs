@@ -37,6 +37,7 @@ public sealed class EngineStep(AppModel model)
     async void Choose()
     {
         if (await Dialogs.ChooseFolder(_checks, L("Choose")) is not { } folder) return;
+        if (model.SongEditor is { } editor && !await editor.ConfirmLeave()) return;
         _error = model.UseWorkspace(folder) ? null : L("No engine in that folder.");
         _checks.Content = Checks();
     }

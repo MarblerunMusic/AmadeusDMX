@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import socket
@@ -8,7 +9,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from amadeus.audio import analysis, edits, genre, halftime, instruments, song_preview, song_section_edit
+from amadeus.audio import analysis, edits, form, genre, halftime, instruments, song_preview, song_section_edit
 from amadeus.director import RuleDirector, direct
 from tests.synthetic import synthetic_analysis
 
@@ -64,7 +65,7 @@ def test_prepared_track_uses_offline_form_and_saved_sections(tmp_path, monkeypat
 
     monkeypatch.setattr(genre, "detect", detect)
     result = song_preview.preview(song, cache)
-    assert calls == [False]
+    assert calls == [False, False]
     assert result["form"] == "ready"
     assert any(section["name"] == "verse" and section["manual"] for section in result["sections"])
     assert edits.load_file(song).edits == saved
@@ -75,6 +76,11 @@ def test_prepared_track_uses_offline_form_and_saved_sections(tmp_path, monkeypat
     updated = song_preview.preview(song, cache)
     chosen = next(section for section in updated["sections"] if section["manual"])
     assert chosen["name"] == "chorus"
+    with monkeypatch.context() as context:
+        context.setattr(analysis, "analyze", analyze)
+        detected = song_section_edit.reanalyse(song, updated["snapshot"], [chosen], cache)
+    assert detected[0] in edits.SECTION_NAMES
+    assert edits.load_file(song).edits.sections[0].name == "chorus"
     live = analyze(song, cache_dir=cache, verbose=False)
     plan = direct(live, RuleDirector(), verbose=False)
     assert any(p.manual_section == "chorus" and d.section == "chorus" for p, d in zip(live.phrases, plan))
@@ -103,6 +109,241 @@ def test_preview_names_club_sections_and_preserves_song_and_manual_labels(tmp_pa
     assert [s["name"] for s in sections[:6]] == ["intro", "instrumental", "prechorus", "drop", "drop", "breakdown"]
     assert sections[2]["manual"]
     assert all(s["name"] for s in sections)
+
+
+@pytest.fixture
+def boundary_track(tmp_path, monkeypatch):
+    song = tmp_path / "song.wav"
+    a = synthetic_analysis()
+    sf.write(song, np.zeros(round(a.duration * 1000)), 1000)
+    a.path = str(song)
+    npz, metadata = analysis.cache_paths(song, tmp_path)
+    npz.touch()
+    metadata.touch()
+    monkeypatch.setattr(edits, "DIR", tmp_path / "saved")
+    monkeypatch.setattr(analysis, "_load", lambda *args: copy.deepcopy(a))
+    monkeypatch.setattr(analysis, "_with_notes", lambda a, path: a)
+    monkeypatch.setattr(analysis, "_with_vocal_pickups", lambda a, path: None)
+    monkeypatch.setattr(halftime, "heard", lambda a: False)
+    monkeypatch.setattr(form, "facts", lambda a, path: {"song": False})
+    monkeypatch.setattr(genre, "detect", lambda a, **kwargs: genre.GenreCall("techno", "you"))
+    return song, tmp_path
+
+
+def test_split_move_relabel_and_merge_persist_and_reach_live_plan(boundary_track):
+    song, cache = boundary_track
+    before = song_preview.preview(song, cache)
+    original = before["sections"][1]
+    middle = (original["start"] + original["end"]) / 2
+    song_section_edit.boundary(song, before["snapshot"], original, "split", middle, None, cache)
+    split = song_preview.preview(song, cache)
+    left, right = split["sections"][1:3]
+    assert (left["start"], left["end"], right["start"], right["end"]) == (
+        original["start"], middle, middle, original["end"],
+    )
+    assert left["manual"] and right["manual"]
+    moved = middle + 2
+    song_section_edit.boundary(song, split["snapshot"], left, "move", moved, right, cache)
+    after_move = song_preview.preview(song, cache)
+    left, right = after_move["sections"][1:3]
+    assert (left["end"], right["start"]) == (moved, moved)
+    song_section_edit.change(song, after_move["snapshot"], right, "chorus", cache)
+    relabelled = song_preview.preview(song, cache)
+    left, right = relabelled["sections"][1:3]
+    assert right["name"] == "chorus"
+    live = analysis.analyze(song, cache_dir=cache, verbose=False)
+    plan = direct(live, RuleDirector(), verbose=False)
+    assert any(p.start == moved and p.manual_section == "chorus" and d.section == "chorus"
+               for p, d in zip(live.phrases, plan))
+    song_section_edit.boundary(song, relabelled["snapshot"], left, "merge", None, right, cache)
+    merged = song_preview.preview(song, cache)
+    combined = merged["sections"][1]
+    assert (combined["start"], combined["end"], combined["name"]) == (
+        original["start"], original["end"], original["name"],
+    )
+    assert len(merged["sections"]) == len(before["sections"])
+
+
+def test_merge_across_automatic_phrase_boundary_is_one_visible_section(boundary_track):
+    song, cache = boundary_track
+    before = song_preview.preview(song, cache)
+    left, right = before["sections"][1:3]
+    song_section_edit.boundary(song, before["snapshot"], left, "merge", None, right, cache)
+    after = song_preview.preview(song, cache)
+    assert len(after["sections"]) == len(before["sections"]) - 1
+    assert after["sections"][1] == {
+        "start": left["start"], "end": right["end"], "name": left["name"], "manual": True, "label": None,
+    }
+
+
+def test_invalid_or_stale_boundary_operations_preserve_saved_edits(boundary_track):
+    song, cache = boundary_track
+    before = song_preview.preview(song, cache)
+    left, right = before["sections"][1:3]
+    with pytest.raises(ValueError, match="0.1 seconds"):
+        song_section_edit.boundary(song, before["snapshot"], left, "split", left["start"], None, cache)
+    with pytest.raises(ValueError, match="not adjacent"):
+        song_section_edit.boundary(song, before["snapshot"], left, "merge", None, before["sections"][3], cache)
+    assert edits.load_file(song) is None
+    song_section_edit.boundary(song, before["snapshot"], left, "split",
+                               (left["start"] + left["end"]) / 2, None, cache)
+    saved = edits.load_file(song)
+    with pytest.raises(ValueError, match="changed since"):
+        song_section_edit.boundary(song, before["snapshot"], left, "merge", None, right, cache)
+    assert edits.load_file(song) == saved
+
+
+def test_boundary_edits_keep_other_intervals_and_work_at_ends(boundary_track):
+    song, cache = boundary_track
+    before = song_preview.preview(song, cache)
+    first, last = before["sections"][0], before["sections"][-1]
+    song_section_edit.boundary(song, before["snapshot"], first, "split",
+                               (first["start"] + first["end"]) / 2, None, cache)
+    split_first = song_preview.preview(song, cache)
+    first_edits = edits.load_file(song).edits.sections
+    song_section_edit.boundary(song, split_first["snapshot"], last, "split",
+                               (last["start"] + last["end"]) / 2, None, cache)
+    assert edits.load_file(song).edits.sections[:2] == first_edits
+    split_last = song_preview.preview(song, cache)
+    left, right = split_last["sections"][-2:]
+    song_section_edit.boundary(song, split_last["snapshot"], left, "merge", None, right, cache)
+    merged = song_preview.preview(song, cache)
+    assert merged["sections"][-1] == {**last, "manual": True}
+    assert edits.load_file(song).edits.sections[:2] == first_edits
+
+
+def test_unknown_automatic_label_can_still_be_changed(boundary_track, monkeypatch):
+    song, cache = boundary_track
+    monkeypatch.setattr(song_preview, "phrase_section", lambda *args: "")
+    before = song_preview.preview(song, cache)
+    selected = next(section for section in before["sections"] if not section["name"])
+    with pytest.raises(ValueError, match="Choose a section type"):
+        song_section_edit.boundary(song, before["snapshot"], selected, "split",
+                                   (selected["start"] + selected["end"]) / 2, None, cache)
+    song_section_edit.change(song, before["snapshot"], selected, "verse", cache)
+    assert any(section["name"] == "verse" and section["manual"]
+               for section in song_preview.preview(song, cache)["sections"])
+
+
+def test_beatgrid_preserves_detected_bars_and_clips_outside_audio():
+    a = synthetic_analysis()
+    a.beats = np.array([-0.1, 0.4, 0.9, 1.4, 1.9, a.duration + 0.1])
+    a.downbeats = np.array([0, 4])
+    assert song_preview.beatgrid(a) == ([0.4, 0.9, 1.4, 1.9], [3])
+    a.downbeats = np.array([-0.1, 1.9])
+    assert song_preview.beatgrid(a) == ([0.4, 0.9, 1.4, 1.9], [3])
+    a.beats = np.arange(10, dtype=float)
+    a.downbeats = np.array([1, 6])
+    assert song_preview.beatgrid(a)[1] == [1, 5, 9]
+    a.beats = np.array([0.4, 0.4])
+    with pytest.raises(ValueError, match="invalid beat times"):
+        song_preview.beatgrid(a)
+
+
+def test_atomic_replace_rejects_stale_display_and_preserves_outside_changes(boundary_track):
+    song, cache = boundary_track
+    before = song_preview.preview(song, cache)
+    left, right = before["sections"][1:3]
+    replacement = [{"start": left["start"], "end": right["end"], "name": "verse"}]
+    result = song_section_edit.replace(song, before["snapshot"], before["sections"], replacement, cache)
+    after = song_preview.preview(song, cache)
+    assert result["sections"] == after["sections"]
+    assert result["saved"] == after["snapshot"]["saved"]
+    assert any(row["name"] == "verse" and row["manual"] for row in result["sections"])
+    with pytest.raises(ValueError, match="changed since opening"):
+        song_section_edit.replace(song, before["snapshot"], before["sections"], [], cache)
+    saved = edits.load_file(song)
+    incorrect = copy.deepcopy(after["sections"])
+    incorrect[0]["name"] = "chorus"
+    with pytest.raises(ValueError, match="analysis changed"):
+        song_section_edit.replace(song, after["snapshot"], incorrect, [], cache)
+    assert edits.load_file(song) == saved
+
+
+def test_custom_name_is_durable_and_does_not_change_live_form(boundary_track):
+    song, cache = boundary_track
+    before = song_preview.preview(song, cache)
+    original = analysis.analyze(song, cache_dir=cache, verbose=False)
+    selected = before["sections"][1]
+    labels = [{"start": selected["start"], "end": selected["end"], "text": "My special section"}]
+    result = song_section_edit.replace(song, before["snapshot"], before["sections"], [], cache, labels=labels)
+    after = song_preview.preview(song, cache)
+    assert result["sections"] == after["sections"]
+    assert after["sections"][1] == {**selected, "label": "My special section"}
+    assert edits.load_file(song).edits.labels == (edits.SectionLabel(**labels[0]),)
+    live = analysis.analyze(song, cache_dir=cache, verbose=False)
+    assert edits.plan_signature(live) == edits.plan_signature(original)
+    assert not any(phrase.manual_section for phrase in live.phrases)
+    cleared = song_section_edit.replace(song, after["snapshot"], after["sections"], [], cache, labels=[])
+    assert cleared["sections"] == before["sections"]
+
+
+def test_reanalysis_reads_only_selected_audio_and_keeps_song_cache(boundary_track, monkeypatch):
+    song, cache = boundary_track
+    before = song_preview.preview(song, cache)
+    selected = before["sections"][1]
+    finish = analysis._finish
+    calls = []
+
+    def analyse_segment(path, cache_dir, verbose, cache_only):
+        samples, rate = sf.read(path)
+        calls.append((len(samples), rate, cache_only, path.parent == cache_dir))
+        return synthetic_analysis()
+
+    def finish_segment(a, path, *args, **kwargs):
+        if path.name.startswith("section-"):
+            assert kwargs["offline_preview"]
+            a.phrases[0].part = "bridge"
+            a.phrases = a.phrases[:1]
+            return a
+        return finish(a, path, *args, **kwargs)
+
+    monkeypatch.setattr(analysis, "analyze", analyse_segment)
+    monkeypatch.setattr(analysis, "_finish", finish_segment)
+    assert song_section_edit.reanalyse(song, before["snapshot"], [selected], cache) == ["bridge"]
+    assert calls == [(round((selected["end"] - selected["start"]) * 1000), 1000, True, True)]
+    assert edits.load_file(song) is None
+    assert song_preview.preview(song, cache)["sections"] == before["sections"]
+
+
+def test_reanalysis_uses_unsaved_draft_without_persisting_it(boundary_track, monkeypatch):
+    song, cache = boundary_track
+    before = song_preview.preview(song, cache)
+    original = before["sections"][1]
+    middle = (original["start"] + original["end"]) / 2
+    sections = [{"start": original["start"], "end": middle, "name": "verse"}]
+    labels = [{"start": original["start"], "end": middle, "text": "Draft"}]
+    selected = {"start": original["start"], "end": middle, "name": "verse", "manual": True, "label": "Draft"}
+    finish = analysis._finish
+
+    def analyse_segment(path, cache_dir, verbose, cache_only):
+        samples, rate = sf.read(path)
+        assert len(samples) == round((middle - original["start"]) * rate)
+        return synthetic_analysis()
+
+    def finish_segment(a, path, *args, **kwargs):
+        if path.name.startswith("section-"):
+            a.phrases[0].part = "bridge"
+            a.phrases = a.phrases[:1]
+            return a
+        return finish(a, path, *args, **kwargs)
+
+    monkeypatch.setattr(analysis, "analyze", analyse_segment)
+    monkeypatch.setattr(analysis, "_finish", finish_segment)
+    kwargs = {"expected_rows": before["sections"], "sections": sections, "labels": labels}
+    assert song_section_edit.reanalyse(song, before["snapshot"], [selected], cache, **kwargs) == ["bridge"]
+    assert edits.load_file(song) is None
+    assert song_preview.preview(song, cache)["sections"] == before["sections"]
+    wrong_rows = copy.deepcopy(before["sections"])
+    wrong_rows[0]["name"] = "chorus"
+    with pytest.raises(ValueError, match="analysis changed"):
+        song_section_edit.reanalyse(song, before["snapshot"], [selected], cache,
+                                    **{**kwargs, "expected_rows": wrong_rows})
+    with pytest.raises(ValueError, match="selected sections changed"):
+        song_section_edit.reanalyse(song, before["snapshot"], [{**selected, "name": "chorus"}], cache, **kwargs)
+    song_section_edit.replace(song, before["snapshot"], before["sections"], sections, cache, labels=labels)
+    with pytest.raises(ValueError, match="changed since opening"):
+        song_section_edit.reanalyse(song, before["snapshot"], [selected], cache, **kwargs)
 
 
 def test_bad_cache_keeps_waveform_and_reports_the_error(tmp_path):
@@ -173,3 +414,21 @@ def test_preview_and_section_workers_exchange_a_real_saved_edit(tmp_path):
     stale = run("amadeus.audio.song_section_edit", request, check=False)
     assert stale.returncode != 0
     assert "changed since opening" in stale.stderr
+    selected = next(section for section in reopened["sections"] if section["name"] == "chorus" and section["manual"])
+    middle = (selected["start"] + selected["end"]) / 2
+    split_request = json.dumps({"snapshot": reopened["snapshot"], "selected": selected, "action": "split",
+                                "position": middle, "following": None})
+    assert json.loads(run("amadeus.audio.song_section_edit", split_request).stdout) == {"ok": True}
+    split = json.loads(run("amadeus.audio.song_preview").stdout)
+    assert any(section["end"] == middle and section["name"] == "chorus" and section["manual"]
+               for section in split["sections"])
+    assert any(section["start"] == middle and section["name"] == "chorus" and section["manual"]
+               for section in split["sections"])
+    combined = [{"start": selected["start"], "end": selected["end"], "name": "verse"}]
+    replace_request = json.dumps({"snapshot": split["snapshot"], "expected_rows": split["sections"],
+                                  "sections": combined})
+    result = json.loads(run("amadeus.audio.song_section_edit", replace_request).stdout)
+    assert result["ok"] is True
+    final = json.loads(run("amadeus.audio.song_preview").stdout)
+    assert result["sections"] == final["sections"]
+    assert result["saved"] == final["snapshot"]["saved"]

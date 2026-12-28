@@ -46,9 +46,17 @@ class Section:
 
 
 @dataclass(frozen=True)
+class SectionLabel:
+    start: float
+    end: float
+    text: str
+
+
+@dataclass(frozen=True)
 class SongEdits:
     duration: float
     sections: tuple[Section, ...]
+    labels: tuple[SectionLabel, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -82,6 +90,13 @@ def _validate(edits: SongEdits) -> None:
         if not isinstance(section.name, str) or section.name not in SECTION_NAMES:
             raise ValueError(f"Unknown song section: {section.name!r}")
         previous_end = section.end
+    previous_end = 0.0
+    for label in edits.labels:
+        if (not isinstance(label, SectionLabel) or not _number(label.start) or not _number(label.end)
+                or not previous_end <= label.start < label.end <= edits.duration
+                or not isinstance(label.text, str) or not label.text.strip() or len(label.text) > 200):
+            raise ValueError("Invalid custom section name")
+        previous_end = label.end
 
 
 def _identity(track: str | Path) -> tuple[str, str]:
@@ -127,7 +142,10 @@ def _guard(track: Track, directory: Path | None):
 
 def _read(path: Path, track: Track, scope: str) -> SongEdits:
     data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) != {"version", "content", "location", "duration", "sections"}:
+    if not isinstance(data, dict) or set(data) not in (
+        {"version", "content", "location", "duration", "sections"},
+        {"version", "content", "location", "duration", "sections", "labels"},
+    ):
         raise ValueError(f"Invalid song edits: {path}")
     if type(data["version"]) is not int or data["version"] != VERSION or data["content"] != track.content:
         raise ValueError(f"Unsupported or mismatched song edits: {path}")
@@ -144,7 +162,12 @@ def _read(path: Path, track: Track, scope: str) -> SongEdits:
         if not isinstance(section, dict) or set(section) != {"start", "end", "name"}:
             raise ValueError(f"Invalid song section: {path}")
         sections.append(Section(**section))
-    edits = SongEdits(data["duration"], tuple(sections))
+    labels = data.get("labels", [])
+    if not isinstance(labels, list) or any(
+        not isinstance(label, dict) or set(label) != {"start", "end", "text"} for label in labels
+    ):
+        raise ValueError(f"Invalid custom section names: {path}")
+    edits = SongEdits(data["duration"], tuple(sections), tuple(SectionLabel(**label) for label in labels))
     _validate(edits)
     return edits
 
@@ -190,6 +213,8 @@ def _save(track: Track, edits: SongEdits, scope: str, directory: Path | None) ->
         "duration": edits.duration,
         "sections": [{"start": s.start, "end": s.end, "name": s.name} for s in edits.sections],
     }
+    if edits.labels:
+        data["labels"] = [asdict(label) for label in edits.labels]
     path.parent.mkdir(parents=True, exist_ok=True)
     system.write_text(path, json.dumps(data, indent=2, allow_nan=False) + "\n")
 
@@ -216,7 +241,27 @@ def change_section(
     """Replace one interval, without overwriting newer edits or neighbouring intervals."""
     if name is not None and (not isinstance(name, str) or name not in SECTION_NAMES):
         raise ValueError(f"Unknown song section: {name!r}")
-    _validate(SongEdits(duration, (Section(start, end, name or "intro"),)))
+    replacement = () if name is None else (Section(start, end, name),)
+    replace_sections(track, expected, duration, start, end, replacement, directory=directory, validate=validate)
+
+
+def replace_sections(
+    track: Track,
+    expected: LoadedEdits | None,
+    duration: float,
+    start: float,
+    end: float,
+    replacement: tuple[Section, ...],
+    *,
+    directory: Path | None = None,
+    validate: Callable[[SongEdits], None] | None = None,
+    labels: tuple[SectionLabel, ...] | None = None,
+) -> None:
+    """Atomically replace edits in a span while preserving everything outside it."""
+    _validate(SongEdits(duration, (Section(start, end, "intro"),)))
+    _validate(SongEdits(duration, replacement))
+    if any(section.start < start or section.end > end for section in replacement):
+        raise ValueError("Replacement sections must stay inside the selected span")
     with _guard(track, directory):
         _check(track)
         current = _load(track, directory)
@@ -234,9 +279,9 @@ def change_section(
                 pieces.append(Section(section.start, start, section.name))
             if section.end > end:
                 pieces.append(Section(end, section.end, section.name))
-        if name is not None:
-            pieces.append(Section(start, end, name))
-        updated = SongEdits(duration, tuple(sorted(pieces, key=lambda section: section.start)))
+        pieces.extend(replacement)
+        updated = SongEdits(duration, tuple(sorted(pieces, key=lambda section: section.start)),
+                            labels if labels is not None else current.edits.labels if current else ())
         _validate(updated)
         if validate is not None:
             validate(updated)
