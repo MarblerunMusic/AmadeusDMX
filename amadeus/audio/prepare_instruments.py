@@ -7,15 +7,17 @@ import sys
 from amadeus import paths, system
 from amadeus.audio import stems
 from amadeus.audio.analysis import readable_audio
+from amadeus.audio.preparation_progress import report
 
 
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Expected one audio file")
     system.lower_priority()
+    report("instruments_loading")
     source = readable_audio(sys.argv[1], paths.CACHE)
     try:
-        prepared = stems.prepare(source, offline=True)
+        prepared = stems.prepare(source, offline=True, progress=report)
     except stems.OfflineModelUnavailable as error:
         raise SystemExit(str(error)) from None
     if prepared is None:

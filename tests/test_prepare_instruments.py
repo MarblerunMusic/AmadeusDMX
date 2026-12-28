@@ -56,13 +56,13 @@ def test_worker_uses_decoded_source_and_reports_missing_packages(tmp_path, monke
     monkeypatch.setattr(sys, "argv", ["prepare_instruments", str(song)])
     monkeypatch.setattr(prepare_instruments.system, "lower_priority", lambda: None)
     monkeypatch.setattr(prepare_instruments, "readable_audio", lambda path, cache: decoded)
-    monkeypatch.setattr(stems, "prepare", lambda path, *, offline: seen.append((path, offline)))
+    monkeypatch.setattr(stems, "prepare", lambda path, *, offline, progress: seen.append((path, offline)))
     with pytest.raises(SystemExit, match="Instrument analysis is not installed"):
         prepare_instruments.main()
     assert seen == [(decoded, True)]
 
 
-def test_offline_preparation_writes_reusable_stems_and_notes(tmp_path, monkeypatch):
+def test_offline_preparation_writes_reusable_stems_and_notes(tmp_path, monkeypatch, capsys):
     torch = pytest.importorskip("torch")
     song = _song(tmp_path, monkeypatch)
     sf.write(song, np.sin(np.arange(3 * 8000) * 0.1) * 0.1, 8000)
@@ -70,8 +70,16 @@ def test_offline_preparation_writes_reusable_stems_and_notes(tmp_path, monkeypat
     class Separator:
         samplerate = 8000
         _device = "cpu"
+        _shifts = 1
+        callback = None
+
+        def update_parameter(self, *, callback):
+            self.callback = callback
 
         def separate_tensor(self, wav, sr):
+            assert self.callback is not None
+            self.callback({"state": "end", "audio_length": 100, "segment_offset": 50,
+                           "models": 1, "model_idx_in_bag": 0, "shift_idx": 0})
             return wav, {name: wav for name in stems.NAMES}
 
     monkeypatch.setattr(stems, "available", lambda: True)
@@ -81,6 +89,8 @@ def test_offline_preparation_writes_reusable_stems_and_notes(tmp_path, monkeypat
     monkeypatch.setattr(prepare_instruments.system, "lower_priority", lambda: None)
     prepare_instruments.main()
     assert stems.cache_complete(song)
+    assert stems._separator.callback is None
+    assert "AMADEUS_PREPARATION instruments 50" in capsys.readouterr().out
     assert stems.load_notes(song) is not None
     monkeypatch.setattr(stems, "separate_and_save", lambda *args, **kwargs: pytest.fail("already cached"))
     prepare_instruments.main()

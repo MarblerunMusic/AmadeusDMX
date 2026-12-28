@@ -15,6 +15,22 @@ public sealed class AppModel : Observable
 
     public EngineProcess Engine { get; } = new("show");
     public SongAnalysisQueue SongAnalysis { get; } = new();
+    string? _songActivity;
+    int _songActivityVersion;
+    readonly SortedDictionary<int, string> _songActivities = [];
+    public string? SongActivity { get => _songActivity; private set => Set(ref _songActivity, value); }
+    internal int BeginSongActivity(string text)
+    {
+        var version = ++_songActivityVersion;
+        _songActivities.Add(version, text);
+        SongActivity = text;
+        return version;
+    }
+    internal void EndSongActivity(int version)
+    {
+        if (_songActivities.Remove(version))
+            SongActivity = _songActivities.Count == 0 ? null : _songActivities.Last().Value;
+    }
     /// What the show costs the computer: the light engine against the 3D stage.
     public PowerMeter Power { get; } = new();
     public EngineProcess Setup { get; } = new("setup");

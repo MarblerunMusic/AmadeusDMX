@@ -269,6 +269,16 @@ public sealed class SongPreviewTests
             await Apply(SongFormEditor.Merge(state, data.Automatic, snapshot.Duration, [1, 2]));
             await Apply(SongFormEditor.Label(state, data.Automatic, snapshot.Duration, [1], [null]));
             await Apply(SongFormEditor.Rename(state, data.Automatic, snapshot.Duration, [1], null));
+            var old = snapshot;
+            var independent = await SongPreview.ChangeScope(workspace, song, snapshot, state.Sections, "copy", CancellationToken.None);
+            Assert.Equal("copy", independent.Saved?.Scope);
+            Assert.Equal(state.Sections, independent.Sections);
+            snapshot = snapshot with { Saved = independent.Saved };
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                SongPreview.ChangeScope(workspace, song, old, state.Sections, "copy", CancellationToken.None));
+            var shared = await SongPreview.ChangeScope(workspace, song, snapshot, state.Sections, "shared", CancellationToken.None);
+            Assert.Equal("shared", shared.Saved?.Scope);
+            Assert.Equal(state.Sections, shared.Sections);
         }
         finally { Directory.Delete(temp, recursive: true); }
     }

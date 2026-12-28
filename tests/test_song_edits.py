@@ -48,6 +48,22 @@ def test_copy_override_is_independent_and_can_return_to_shared(songs):
     assert edits.load(second, directory) == edits.LoadedEdits(_edit("bridge"), "shared")
 
 
+def test_scope_change_rejects_stale_or_invalid_shared_data_without_losing_copy(songs):
+    first, second, directory = songs
+    track, other = edits.identify(first), edits.identify(second)
+    edits.save(track, _edit(), scope="shared", directory=directory)
+    stale = edits.load(track, directory)
+    edits.save(other, _edit("chorus"), scope="shared", directory=directory)
+    with pytest.raises(ValueError, match="changed since"):
+        edits.change_scope(track, stale, 120, "copy", directory=directory)
+    independent = edits.change_scope(track, edits.load(track, directory), 120, "copy", directory=directory)
+    shared = next((directory / "shared").iterdir())
+    shared.write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError):
+        edits.change_scope(track, independent, 120, "shared", directory=directory)
+    assert edits.load(track, directory) == independent
+
+
 def test_moved_copy_uses_shared_edits_without_deleting_its_snapshot(songs):
     first, second, directory = songs
     edits.save(edits.identify(first), _edit(), scope="shared", directory=directory)

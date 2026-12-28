@@ -113,7 +113,8 @@ def test_worker_uses_cache_only(monkeypatch, tmp_path):
     monkeypatch.setattr(prepare_analysis, "analyze", lambda *a, **k: calls.append((a, k)))
     prepare_analysis.main()
     assert calls == [
-        ((str(tmp_path / "song.wav"), prepare_analysis.paths.CACHE), {"verbose": False, "cache_only": True})
+        ((str(tmp_path / "song.wav"), prepare_analysis.paths.CACHE),
+         {"verbose": False, "cache_only": True, "progress": prepare_analysis.report})
     ]
 
 
@@ -125,8 +126,10 @@ def test_worker_prepares_a_real_file_in_its_data_folder(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
     env = {**os.environ, "AMADEUS_DATA": str(data), "USERPROFILE": str(tmp_path), "HOME": str(tmp_path)}
-    subprocess.run([sys.executable, "-B", "-m", "amadeus.audio.prepare_analysis", str(song)],
-                   env=env, capture_output=True, text=True, check=True, timeout=120)
+    result = subprocess.run([sys.executable, "-B", "-m", "amadeus.audio.prepare_analysis", str(song)],
+                            env=env, capture_output=True, text=True, check=True, timeout=120)
+    assert "AMADEUS_PREPARATION audio_scan 100" in result.stdout
+    assert "AMADEUS_PREPARATION audio_finishing -" in result.stdout
     npz, meta = analysis.cache_paths(song, data / ".cache")
     assert npz.is_file() and meta.is_file()
     assert analysis._load(npz, meta).duration == pytest.approx(20)

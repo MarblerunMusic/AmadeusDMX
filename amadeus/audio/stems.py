@@ -14,6 +14,7 @@ import os
 import signal
 import time
 import uuid
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -74,7 +75,8 @@ def _key(path: Path) -> str:
     return hashlib.sha1(f"{path.resolve()}|{st.st_size}|{st.st_mtime}|htdemucs".encode()).hexdigest()[:12]
 
 
-def stems(path: str | Path, verbose: bool = True, *, offline: bool = False) -> dict[str, np.ndarray] | None:
+def stems(path: str | Path, verbose: bool = True, *, offline: bool = False,
+          progress: Callable[[str, float | None], None] | None = None) -> dict[str, np.ndarray] | None:
     """{name: mono float32 at STEM_SR} for the track, separated and cached on first use."""
     path = Path(path)
     out = _dir(path)
@@ -104,15 +106,36 @@ def stems(path: str | Path, verbose: bool = True, *, offline: bool = False) -> d
     wav = torch.from_numpy(wav.T.copy())
     if _separator._device == "cpu":
         torch.set_num_threads(threads(_beside_show))
+    if progress is not None:
+        def segment(info):
+            if info["state"] != "end" or info["audio_length"] <= 0:
+                return
+            models = max(1, info["models"])
+            shifts = max(1, _separator._shifts)
+            within = min(1.0, info["segment_offset"] / info["audio_length"])
+            fraction = (info["model_idx_in_bag"] * shifts + info["shift_idx"] + within) / (models * shifts)
+            progress("instruments", min(0.99, max(0.0, fraction)))
+
+        _separator.update_parameter(callback=segment)
+        progress("instruments", 0.0)
     try:
-        _, parts = _separator.separate_tensor(wav, _separator.samplerate)
-    except Exception as e:  # the graphics card ran out of memory, or its driver can't run this build: the processor
-        if _separator._device == "cpu":
-            raise
-        print(f"  separating on {_separator._device} failed ({str(e).splitlines()[0]}); on the processor", flush=True)
-        _separator.update_parameter(device="cpu")
-        torch.set_num_threads(threads(_beside_show))
-        _, parts = _separator.separate_tensor(wav, _separator.samplerate)
+        try:
+            _, parts = _separator.separate_tensor(wav, _separator.samplerate)
+        except Exception as e:  # the graphics card ran out of memory, or its driver can't run this build: the processor
+            if _separator._device == "cpu":
+                raise
+            print(f"  separating on {_separator._device} failed ({str(e).splitlines()[0]}); on the processor",
+                  flush=True)
+            if progress is not None:
+                progress("instruments_restart", None)
+            _separator.update_parameter(device="cpu")
+            torch.set_num_threads(threads(_beside_show))
+            _, parts = _separator.separate_tensor(wav, _separator.samplerate)
+    finally:
+        if progress is not None:
+            _separator.update_parameter(callback=None)
+    if progress is not None:
+        progress("instruments_finishing", None)
     out.mkdir(parents=True, exist_ok=True)
     result = {}
     for name in NAMES:
@@ -324,10 +347,12 @@ def load_instruments(path: str | Path, *, cache_only: bool = False) -> dict | No
     return out
 
 
-def separate_and_save(path: str | Path, verbose: bool = True, *, offline: bool = False) -> tuple | None:
+def separate_and_save(path: str | Path, verbose: bool = True, *, offline: bool = False,
+                      progress: Callable[[str, float | None], None] | None = None) -> tuple | None:
     """Separate (or load the cached parts), find the synth notes and store them next to the parts."""
     path = Path(path)
-    parts = stems(path, verbose, offline=offline)
+    parts = (stems(path, verbose, offline=offline, progress=progress) if progress is not None
+             else stems(path, verbose, offline=offline))
     if parts is None:
         return None
     t, s, p = notes(parts["other"])
@@ -354,7 +379,8 @@ def separation_guard(path: str | Path):
             _lock(path).unlink(missing_ok=True)
 
 
-def prepare(path: str | Path, *, offline: bool = False, cancel: Path | None = None) -> tuple | None:
+def prepare(path: str | Path, *, offline: bool = False, cancel: Path | None = None,
+            progress: Callable[[str, float | None], None] | None = None) -> tuple | None:
     """Separate once, sharing ownership with live workers and rechecking after any wait."""
     path = Path(path)
     with separation_guard(path):
@@ -362,6 +388,8 @@ def prepare(path: str | Path, *, offline: bool = False, cancel: Path | None = No
             return None
         if cache_complete(path):
             return load_notes(path)
+        if progress is not None:
+            return separate_and_save(path, verbose=False, offline=offline, progress=progress)
         return separate_and_save(path, verbose=False, offline=offline)
 
 

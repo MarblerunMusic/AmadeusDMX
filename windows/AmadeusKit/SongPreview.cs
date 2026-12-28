@@ -57,6 +57,11 @@ public sealed record SongEditResult(
     [property: JsonPropertyName("sections")] SongPreviewSection[] Sections,
     [property: JsonPropertyName("saved")] SongLoadedEdits Saved);
 
+public sealed record SongScopeResult(
+    [property: JsonPropertyName("ok")] bool Ok,
+    [property: JsonPropertyName("sections")] SongPreviewSection[] Sections,
+    [property: JsonPropertyName("saved")] SongLoadedEdits? Saved);
+
 public sealed class SongTimelineFollow
 {
     public bool Enabled { get; private set; } = true;
@@ -112,6 +117,22 @@ public static class SongPreview
                 || s.Start >= s.End || s.Name is null || s.Label is { Length: > 200 })
             || !ValidSnapshot(snapshot with { Saved = result.Saved }))
             throw new JsonException("Invalid section change response.");
+        return result;
+    }
+
+    public static async Task<SongScopeResult> ChangeScope(Workspace workspace, string path, SongEditSnapshot snapshot,
+        SongPreviewSection[] expectedRows, string scope, CancellationToken cancellation)
+    {
+        if (scope is not ("copy" or "shared")) throw new ArgumentOutOfRangeException(nameof(scope));
+        var request = JsonSerializer.Serialize(new { snapshot, expected_rows = expectedRows, scope });
+        var json = await Run(workspace, path, "amadeus.audio.song_section_edit", request, cancellation);
+        var result = JsonSerializer.Deserialize<SongScopeResult>(json) ?? throw new JsonException("Empty scope response.");
+        if (!result.Ok || result.Sections is null
+            || result.Sections.Any(s => s is null || !double.IsFinite(s.Start) || !double.IsFinite(s.End)
+                || s.Start >= s.End || s.Name is null || s.Label is { Length: > 200 })
+            || !ValidSnapshot(snapshot with { Saved = result.Saved })
+            || (result.Saved?.Scope ?? "shared") != scope)
+            throw new JsonException("Invalid section scope response.");
         return result;
     }
 

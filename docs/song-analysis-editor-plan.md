@@ -60,7 +60,9 @@ capabilities.
 
 - [x] Add storage for shared and per-copy section edits, separate from disposable caches, and connect it to the
   Windows editor. Shared identity currently uses the entire file's bytes, so changing tags or audio creates a new
-  identity; recovery for changed files and choosing independent copy edits in the UI are still needed.
+  identity; recovery for changed files is still needed.
+- [x] On Windows, make a song copy's section edits independent or explicitly return it to the current shared
+  sections. Independent edits are tied to the file location; moving or renaming the file does not move them.
 - [x] Apply saved section intervals on analysis and preserve them in rule, model and timecode plans, including
   cache keys when a label changes.
 - [x] Recalculate the available energy, rhythm, vocal and instrument measurements for manually split spans,
@@ -110,6 +112,9 @@ capabilities.
   It does not generate a light show.
 - [x] Add instrument preparation to the same queue, including an explicit, separate online model download. Keep
   audio-only and instrument-only actions, and serialize separation with live workers for the same track.
+- [x] Show preparation and song-editor activity in the Windows sidebar, including audio-reading percentage and
+  approximate Demucs separation percentage. Unmeasured analysis and cache-writing stages show their names instead
+  of an invented percentage; completion and failures remain visible when leaving the Songs page.
 - [ ] Show per-song and overall progress, failures, cancellation/retry, missing models, and storage requirements.
   Keep the interface responsive; coordinate resource use with any live show and avoid duplicate jobs.
 - [ ] Test real cached and uncached files, partial failures, cancellation, repeat runs and offline/no-model cases.
@@ -136,7 +141,8 @@ capabilities.
 ### 4. Waveform and form editor
 
 - [x] On Windows, keep section edits as a draft until Ctrl+S and ask whether to save before leaving.
-  Ctrl+wheel zooms, dragging the waveform seeks, playback has keyboard shortcuts, and coloured lines mark section changes.
+  Ctrl+S shows a saving dialog, followed by a dismissible confirmation or an error. Ctrl+wheel zooms, dragging the
+  waveform seeks, playback has keyboard shortcuts, and coloured lines mark section changes.
 - [x] On Windows, follow the playhead while zoomed in, keeping it near 20% of the viewport when possible.
   Manual scrolling or boundary dragging pauses following until *Follow playhead* is enabled again. When a song ends,
   the playhead returns to the start without moving the view away from the end.
@@ -146,7 +152,7 @@ capabilities.
   resulting section.
 - [x] Change an existing section's label or return that interval to automatic in the Windows preview. The editor uses
   the existing section names, preserves other saved intervals and their shared/copy scope, and refuses stale changes.
-  Changes apply when the song next loads; choosing independent copy edits in the UI is still to come.
+  Changes apply when the song next loads.
 - [x] Add an initial Windows song preview: double-click an available song to see its waveform, seek during playback,
   zoom and scroll, and view cached analysis phrases and saved section labels. Offline section labels are preliminary:
   the live genre model and director may choose differently. Club phrases use the offline rule director's section

@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
@@ -185,22 +186,30 @@ def analyze(
     *,
     _refresh: bool = False,
     cache_only: bool = False,
+    progress: Callable[[str, float | None], None] | None = None,
 ) -> Analysis:
     """Analyse a track. `cache_only` prepares the automatic audio cache without genre, form or a light show."""
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(exist_ok=True)
     original = Path(path)
+    if progress is not None:
+        progress("audio_loading", None)
     path = readable_audio(original, cache_dir)
     npz_path, json_path = cache_paths(path, cache_dir, tempo)
     if not _refresh and npz_path.exists() and json_path.exists():
         a = _load(npz_path, json_path)
         if not tempo and halftime.heard(a):  # the separated drums play half time: the grid at half the tempo
-            return analyze(original, cache_dir, verbose, tempo="half", cache_only=cache_only)
+            return analyze(original, cache_dir, verbose, tempo="half", cache_only=cache_only, progress=progress)
         return a if cache_only else _finish(a, path, original, cache_dir, verbose, tempo)
 
     log = print if verbose else (lambda *a, **k: None)
     log(f"Analysing {path.name} …")
-    feats, sr, duration = spectral_features(path)
+    if progress is not None:
+        progress("audio_scan", 0.0)
+        feats, sr, duration = spectral_features(path, progress=lambda value: progress("audio_scan", value))
+        progress("audio_finishing", None)
+    else:
+        feats, sr, duration = spectral_features(path)
     fps = sr / HOP
 
     onsets = {
@@ -322,7 +331,8 @@ def analyze(
     _save(a, npz_path, json_path)
     if not tempo and halftime.heard(a):
         log(f"  half time: the snare on every fourth beat, the kick sparse: {a.bpm / 2:.1f} BPM")
-        return analyze(original, cache_dir, verbose, tempo="half", _refresh=_refresh, cache_only=cache_only)
+        return analyze(original, cache_dir, verbose, tempo="half", _refresh=_refresh, cache_only=cache_only,
+                       progress=progress)
     return a if cache_only else _finish(a, path, original, cache_dir, verbose, tempo)
 
 

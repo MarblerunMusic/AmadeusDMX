@@ -106,7 +106,8 @@ public sealed class EngineFooter(AppModel model, MainWindow window)
             });
         var card = UI.Card(live, padding: 12, corner: 14);
         // the power meter runs while the show does
-        return card.Bind(model, nameof(AppModel.EngineRunning), _ => Meter(model.EngineRunning));
+        card.Bind(model, nameof(AppModel.EngineRunning), _ => Meter(model.EngineRunning));
+        return UI.VStack(6, card, new SongActivityFooter(model).Build());
     }
 
     void Meter(bool running)
@@ -175,6 +176,83 @@ public sealed class EngineFooter(AppModel model, MainWindow window)
             UI.Button(fw.Allowing ? L("Allowing…") : L("Allow the Engine…"), () => _ = fw.Allow()).Disabled(fw.Allowing).Font(Font.Caption)
                 .Tooltip(L("Windows asks for an administrator.")),
             fw.Note is { } note ? UI.Text(note, Font.Caption).Secondary().Wrap() : null);
+}
+
+/// Preparation continues when the Songs page is not visible.
+public sealed class SongActivityFooter(AppModel model)
+{
+    public FrameworkElement Build()
+    {
+        var preparation = UI.Text("", Font.Caption).Secondary().Wrap();
+        var activity = UI.Text("", Font.Caption).Secondary().Wrap();
+        var card = UI.Card(UI.VStack(4, preparation, activity), padding: 10, corner: 14);
+        void Refresh()
+        {
+            var queue = model.SongAnalysis;
+            var current = queue.Items.FirstOrDefault(item => item.State == SongAnalysisState.Running);
+            var finished = queue.Items.Count(item => item.State is SongAnalysisState.Complete or SongAnalysisState.Failed);
+            var failed = queue.Items.Count(item => item.State == SongAnalysisState.Failed);
+            string? text = null;
+            if (queue.StopError is { Length: > 0 } error)
+                text = L("Could not stop song preparation: {0}. Try again; a new show cannot start until it stops.", error);
+            else if (queue.IsRunning && queue.StopRequested) text = L("Stopping song preparation…");
+            else if (queue.IsRunning && current is not null)
+            {
+                var stage = current.Progress switch
+                {
+                    { Stage: "audio_scan", Percent: { } p } => L("Reading audio for analysis: {0}%", p),
+                    { Stage: "audio_finishing" } => L("Finishing audio analysis…"),
+                    { Stage: "instruments", Percent: { } p } => L("Separating instruments: ~{0}%", p),
+                    { Stage: "instruments_finishing" } => L("Saving separated instruments…"),
+                    { Stage: "instruments_restart" } => L("Restarting separation on the processor…"),
+                    _ when current.Kind == SongPreparationKind.Audio => L("Loading audio for analysis…"),
+                    _ when current.Kind == SongPreparationKind.Instruments => L("Loading instrument separation…"),
+                    _ => L("Downloading the instrument model…"),
+                };
+                text = current.Kind == SongPreparationKind.ModelDownload ? stage
+                    : L("{0} ({1}/{2})", System.IO.Path.GetFileName(current.Path), finished + 1, queue.Items.Count)
+                      + "\n" + stage;
+            }
+            else if (queue.IsRunning) text = L("Starting song preparation…");
+            else if (queue.Items.Count > 0 && queue.WasStopped)
+                text = L("Song preparation stopped: {0} steps completed, {1} failed.",
+                    queue.Items.Count(item => item.State == SongAnalysisState.Complete), failed);
+            else if (queue.Items.Count == 1 && queue.Items[0].Kind == SongPreparationKind.ModelDownload && failed == 0)
+                text = L("Instrument model downloaded for offline use.");
+            else if (queue.Items.Count == 1 && queue.Items[0].Kind == SongPreparationKind.ModelDownload)
+                text = L("Instrument model download failed.") + "\n" + queue.Items[0].Error;
+            else if (queue.Items.Count > 0)
+            {
+                text = L("Song preparation finished: {0} steps completed, {1} failed.",
+                    queue.Items.Count(item => item.State == SongAnalysisState.Complete), failed);
+                if (queue.Items.LastOrDefault(item => item.State == SongAnalysisState.Failed) is { } last)
+                    text += "\n" + L("Last error in {0}: {1}", System.IO.Path.GetFileName(last.Path), last.Error ?? "");
+            }
+            preparation.Text = text ?? "";
+            preparation.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+            activity.Text = model.SongActivity ?? "";
+            activity.Visibility = model.SongActivity is null ? Visibility.Collapsed : Visibility.Visible;
+            card.Visibility = text is null && model.SongActivity is null ? Visibility.Collapsed : Visibility.Visible;
+        }
+        void ModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(AppModel.SongActivity)) Refresh();
+        }
+        card.Loaded += (_, _) =>
+        {
+            model.PropertyChanged += ModelChanged;
+            model.SongAnalysis.Changed += Refresh;
+            model.SongAnalysis.ProgressChanged += Refresh;
+            Refresh();
+        };
+        card.Unloaded += (_, _) =>
+        {
+            model.PropertyChanged -= ModelChanged;
+            model.SongAnalysis.Changed -= Refresh;
+            model.SongAnalysis.ProgressChanged -= Refresh;
+        };
+        return card;
+    }
 }
 
 /// This version and its updates, under the engine's card: not everybody looks in Settings. A newer one gets its
