@@ -290,6 +290,34 @@ def test_scope_switch_without_shared_edits_and_stale_requests(boundary_track):
     assert edits.load_file(song) is None
 
 
+def test_recover_copy_previews_and_restores_selected_edits_without_changing_shared(boundary_track):
+    song, cache = boundary_track
+    before = song_preview.preview(song, cache)
+    old = song.with_name("old-name.wav")
+    old.write_bytes(song.read_bytes())
+    section = before["sections"][1]
+    duration = before["snapshot"]["duration"]
+    original = edits.SongEdits(duration, (edits.Section(section["start"], section["end"], "chorus"),),
+                               (edits.SectionLabel(section["start"], section["end"], "My chorus"),))
+    edits.save(edits.identify(old), original, scope="copy")
+    old.unlink()
+    listing = song_section_edit.recovery_candidates(song, before["snapshot"], cache)
+    assert listing["unreadable"] == 0
+    assert listing["candidates"][0]["location"] == str(old)
+    altered = copy.deepcopy(before["sections"])
+    altered[0]["name"] = "chorus"
+    with pytest.raises(ValueError, match="analysis changed"):
+        song_section_edit.recover_copy(song, before["snapshot"], altered, listing["candidates"][0], cache)
+    assert edits.load_file(song) is None
+    restored = song_section_edit.recover_copy(song, before["snapshot"], before["sections"],
+                                               listing["candidates"][0], cache)
+    assert restored["saved"]["scope"] == "copy"
+    assert restored["saved"]["edits"]["labels"][0]["text"] == "My chorus"
+    assert song_preview.preview(song, cache)["sections"] == restored["sections"]
+    assert len(list((edits.DIR / "copies").iterdir())) == 2
+    assert not (edits.DIR / "shared").exists()
+
+
 def test_split_move_relabel_and_merge_persist_and_reach_live_plan(boundary_track):
     song, cache = boundary_track
     before = song_preview.preview(song, cache)

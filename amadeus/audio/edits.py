@@ -72,6 +72,12 @@ class Track:
     location: str
 
 
+@dataclass(frozen=True)
+class RecoveryCandidate:
+    location: str
+    edits: SongEdits
+
+
 def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -99,6 +105,10 @@ def _validate(edits: SongEdits) -> None:
         previous_end = label.end
 
 
+def _location(path: Path) -> str:
+    return hashlib.sha256(os.fsencode(os.path.normcase(str(path)))).hexdigest()
+
+
 def _identity(track: str | Path) -> tuple[str, str]:
     path = Path(track).resolve(strict=True)
     digest = hashlib.sha256()
@@ -111,8 +121,7 @@ def _identity(track: str | Path) -> tuple[str, str]:
     signature = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)  # noqa: E731
     if signature(before) != signature(after) or signature(after) != signature(current):
         raise OSError(f"Song changed while reading it: {path}")
-    location = os.path.normcase(str(path))
-    return digest.hexdigest(), hashlib.sha256(os.fsencode(location)).hexdigest()
+    return digest.hexdigest(), _location(path)
 
 
 def identify(track: str | Path) -> Track:
@@ -267,6 +276,88 @@ def change_scope(
         else:
             copy.unlink()
         return result
+
+
+def _recovery_track(content: str, location: str) -> Track:
+    if not isinstance(location, str) or not location or not Path(location).is_absolute():
+        raise ValueError("Invalid original song location.")
+    path = Path(location)
+    if os.path.normcase(os.path.normpath(str(path))) != os.path.normcase(str(path)):
+        raise ValueError("Invalid original song location.")
+    return Track(path, content, _location(path))
+
+
+def recovery_candidates(
+    track: Track, expected: LoadedEdits | None, *, directory: Path | None = None,
+) -> tuple[list[RecoveryCandidate], int]:
+    """Find independent edits for the same bytes; report records that could not be checked."""
+    root = DIR if directory is None else Path(directory)
+    candidates = []
+    unreadable = 0
+    with _guard(track, directory):
+        _check(track)
+        if _load(track, directory) != expected:
+            raise ValueError("Song sections changed since opening. Reopen the song and try again.")
+        folder = root / "copies"
+        try:
+            records = list(folder.iterdir())
+        except FileNotFoundError:
+            records = []
+        for path in records:
+            if path.suffix != ".json":
+                continue
+            try:
+                if path.is_symlink():
+                    raise ValueError("Song edit record is a symbolic link")
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if (not isinstance(data, dict) or not isinstance(data.get("content"), str)
+                        or len(data["content"]) != 64 or any(c not in "0123456789abcdef" for c in data["content"])):
+                    raise ValueError("Invalid song edits")
+                source = _recovery_track(data["content"], data.get("location"))
+                if path != _paths(root, source.content, source.location)[1]:
+                    raise ValueError("Mismatched song edit record")
+                saved = _read(path, source, "copy")
+                if source.content == track.content and source.location != track.location:
+                    candidates.append(RecoveryCandidate(str(source.path), saved))
+            except (OSError, ValueError, TypeError, KeyError):
+                unreadable += 1
+        _check(track)
+    return sorted(candidates, key=lambda item: os.path.normcase(item.location)), unreadable
+
+
+def recover_copy(
+    track: Track, expected: LoadedEdits | None, candidate: RecoveryCandidate, duration: float, *,
+    directory: Path | None = None, validate: Callable[[LoadedEdits], None] | None = None,
+) -> LoadedEdits:
+    """Copy a selected independent record to a new location without overwriting either record."""
+    _validate(SongEdits(duration, ()))
+    _validate(candidate.edits)
+    source = _recovery_track(track.content, candidate.location)
+    if source.location == track.location:
+        raise ValueError("Choose a different original song location.")
+    root = DIR if directory is None else Path(directory)
+    with _guard(track, directory):
+        _check(track)
+        current = _load(track, directory)
+        if current != expected:
+            raise ValueError("Song sections changed since opening. Reopen the song and try again.")
+        if current is not None and current.scope == "copy":
+            raise ValueError("This file already has independent section edits.")
+        source_path = _paths(root, source.content, source.location)[1]
+        try:
+            source_edits = _read(source_path, source, "copy")
+        except FileNotFoundError as error:
+            raise ValueError("The original section edits are no longer available. Search again.") from error
+        if source_edits != candidate.edits:
+            raise ValueError("The original section edits changed. Search again.")
+        if abs(candidate.edits.duration - duration) > 0.1:
+            raise ValueError("Song edit duration does not match the current analysis")
+        restored = LoadedEdits(candidate.edits, "copy")
+        if validate is not None:
+            validate(restored)
+        _check(track)
+        _save(track, restored.edits, "copy", directory)
+        return restored
 
 
 def change_section(

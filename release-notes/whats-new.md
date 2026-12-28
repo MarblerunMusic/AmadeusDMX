@@ -13,6 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** recover a song's independent section edits after moving or renaming an identical file, without removing the original edits.
 - **Windows:** the sidebar shows song preparation, audio-reading and instrument-separation progress, plus song loading and saving activity.
 - **Windows:** pressing Ctrl+S in the song editor shows when saving finishes, or explains if it failed.
 - **Windows:** in the song editor, make a copy's section edits independent or return to the shared sections. Independent edits stay at the file's current location.
@@ -69,6 +70,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** recupera los cambios independientes de secciones de una canción después de mover o renombrar un archivo idéntico, sin eliminar los cambios originales.
 - **Windows:** la barra lateral muestra el progreso de preparación de canciones, lectura de audio y separación de instrumentos, además de la carga y el guardado de canciones.
 - **Windows:** al presionar Ctrl+S en el editor de canciones, verás cuándo termina el guardado o por qué falló.
 - **Windows:** en el editor de canciones, haz independientes los cambios de secciones de una copia o vuelve a las secciones compartidas. Los cambios independientes permanecen en la ubicación actual del archivo.

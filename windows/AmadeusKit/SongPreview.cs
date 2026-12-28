@@ -62,6 +62,15 @@ public sealed record SongScopeResult(
     [property: JsonPropertyName("sections")] SongPreviewSection[] Sections,
     [property: JsonPropertyName("saved")] SongLoadedEdits? Saved);
 
+public sealed record SongRecoveryCandidate(
+    [property: JsonPropertyName("location")] string Location,
+    [property: JsonPropertyName("edits")] SongSavedEdits Edits);
+
+public sealed record SongRecoveryCandidates(
+    [property: JsonPropertyName("ok")] bool Ok,
+    [property: JsonPropertyName("candidates")] SongRecoveryCandidate[] Candidates,
+    [property: JsonPropertyName("unreadable")] int Unreadable);
+
 public sealed class SongTimelineFollow
 {
     public bool Enabled { get; private set; } = true;
@@ -126,6 +135,33 @@ public static class SongPreview
         if (scope is not ("copy" or "shared")) throw new ArgumentOutOfRangeException(nameof(scope));
         var request = JsonSerializer.Serialize(new { snapshot, expected_rows = expectedRows, scope });
         var json = await Run(workspace, path, "amadeus.audio.song_section_edit", request, cancellation);
+        return ParseScopeResult(json, snapshot, scope);
+    }
+
+    public static async Task<SongRecoveryCandidates> FindRecoveryCandidates(Workspace workspace, string path,
+        SongEditSnapshot snapshot, CancellationToken cancellation)
+    {
+        var request = JsonSerializer.Serialize(new { snapshot, recovery = "list" });
+        var json = await Run(workspace, path, "amadeus.audio.song_section_edit", request, cancellation);
+        var result = JsonSerializer.Deserialize<SongRecoveryCandidates>(json)
+            ?? throw new JsonException("Empty recovery response.");
+        if (!result.Ok || result.Unreadable < 0 || result.Candidates is null || result.Candidates.Any(candidate =>
+            candidate is null || string.IsNullOrWhiteSpace(candidate.Location) || !Path.IsPathFullyQualified(candidate.Location)
+            || !ValidSnapshot(snapshot with { Saved = new SongLoadedEdits(candidate.Edits, "copy") })))
+            throw new JsonException("Invalid recovery response.");
+        return result;
+    }
+
+    public static async Task<SongScopeResult> RecoverCopy(Workspace workspace, string path, SongEditSnapshot snapshot,
+        SongPreviewSection[] expectedRows, SongRecoveryCandidate candidate, CancellationToken cancellation)
+    {
+        var request = JsonSerializer.Serialize(new { snapshot, expected_rows = expectedRows, candidate });
+        var json = await Run(workspace, path, "amadeus.audio.song_section_edit", request, cancellation);
+        return ParseScopeResult(json, snapshot, "copy");
+    }
+
+    static SongScopeResult ParseScopeResult(string json, SongEditSnapshot snapshot, string scope)
+    {
         var result = JsonSerializer.Deserialize<SongScopeResult>(json) ?? throw new JsonException("Empty scope response.");
         if (!result.Ok || result.Sections is null
             || result.Sections.Any(s => s is null || !double.IsFinite(s.Start) || !double.IsFinite(s.End)

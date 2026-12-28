@@ -75,6 +75,92 @@ def test_moved_copy_uses_shared_edits_without_deleting_its_snapshot(songs):
     assert edits.load(edits.identify(second), directory) == edits.LoadedEdits(_edit("chorus"), "copy")
 
 
+def test_recover_moved_copy_selects_one_of_multiple_matching_locations(songs):
+    first, second, directory = songs
+    edits.save(edits.identify(first), _edit(), scope="shared", directory=directory)
+    edits.save(edits.identify(first), _edit("bridge"), scope="copy", directory=directory)
+    edits.save(edits.identify(second), _edit("chorus"), scope="copy", directory=directory)
+    moved = second.with_name("renamed.mp3")
+    second.rename(moved)
+    track = edits.identify(moved)
+    shared = edits.load(track, directory)
+    candidates, unreadable = edits.recovery_candidates(track, shared, directory=directory)
+    assert unreadable == 0
+    assert {candidate.location for candidate in candidates} == {str(first), str(second)}
+    choice = next(candidate for candidate in candidates if candidate.location == str(second))
+    restored = edits.recover_copy(track, shared, choice, 120, directory=directory)
+    assert restored == edits.LoadedEdits(_edit("chorus"), "copy")
+    assert edits.load(track, directory) == restored
+    assert edits.load(edits.identify(first), directory) == edits.LoadedEdits(_edit("bridge"), "copy")
+    moved.rename(second)
+    assert edits.load(edits.identify(second), directory) == restored
+    assert edits._read(next((directory / "shared").iterdir()), track, "shared") == _edit()
+
+
+def test_recovery_rejects_stale_source_target_and_existing_copy(songs):
+    first, second, directory = songs
+    source, target = edits.identify(first), edits.identify(second)
+    edits.save(source, _edit("chorus"), scope="copy", directory=directory)
+    choice = edits.recovery_candidates(target, None, directory=directory)[0][0]
+    edits.save(source, _edit("bridge"), scope="copy", directory=directory)
+    with pytest.raises(ValueError, match="original section edits changed"):
+        edits.recover_copy(target, None, choice, 120, directory=directory)
+    assert edits.load(target, directory) is None
+    choice = edits.recovery_candidates(target, None, directory=directory)[0][0]
+    edits.save(source, _edit(), scope="shared", directory=directory)
+    with pytest.raises(ValueError, match="changed since"):
+        edits.recover_copy(target, None, choice, 120, directory=directory)
+    shared = edits.load(target, directory)
+    edits.save(target, _edit("verse"), scope="copy", directory=directory)
+    with pytest.raises(ValueError, match="changed since"):
+        edits.recover_copy(target, shared, choice, 120, directory=directory)
+    with pytest.raises(ValueError, match="already has independent"):
+        edits.recover_copy(target, edits.load(target, directory), choice, 120, directory=directory)
+    assert edits.load(target, directory) == edits.LoadedEdits(_edit("verse"), "copy")
+    assert edits.load(source, directory) == edits.LoadedEdits(_edit("bridge"), "copy")
+
+
+def test_recovery_reports_bad_records_and_only_matches_identical_bytes(songs):
+    first, second, directory = songs
+    source, target = edits.identify(first), edits.identify(second)
+    edits.save(source, _edit("chorus"), scope="copy", directory=directory)
+    folder = directory / "copies"
+    (folder / "bad.json").write_text("{", encoding="utf-8")
+    record = next(path for path in folder.iterdir() if path.name != "bad.json")
+    (folder / "wrong-name.json").write_text(record.read_text(encoding="utf-8"), encoding="utf-8")
+    candidates, unreadable = edits.recovery_candidates(target, None, directory=directory)
+    assert len(candidates) == 1
+    assert unreadable == 2
+    second.write_bytes(b"the same song with changed tags")
+    changed = edits.identify(second)
+    assert edits.recovery_candidates(changed, None, directory=directory) == ([], 2)
+    with pytest.raises(ValueError):
+        edits.recover_copy(changed, None, candidates[0], 120, directory=directory)
+    assert edits.load(changed, directory) is None
+
+
+def test_recovery_checks_duration_and_preview_before_writing(songs):
+    first, second, directory = songs
+    source, target = edits.identify(first), edits.identify(second)
+    edits.save(source, _edit("chorus"), scope="copy", directory=directory)
+    choice = edits.recovery_candidates(target, None, directory=directory)[0][0]
+    with pytest.raises(ValueError, match="duration"):
+        edits.recover_copy(target, None, choice, 121, directory=directory)
+    def reject(_candidate):
+        raise ValueError("preview changed")
+    with pytest.raises(ValueError, match="preview changed"):
+        edits.recover_copy(target, None, choice, 120, directory=directory, validate=reject)
+    assert edits.load(target, directory) is None
+
+
+def test_recovery_reports_an_unreadable_record_directory(songs):
+    first, _, directory = songs
+    directory.mkdir()
+    (directory / "copies").write_text("not a directory", encoding="utf-8")
+    with pytest.raises(OSError):
+        edits.recovery_candidates(edits.identify(first), None, directory=directory)
+
+
 def test_a_replaced_song_does_not_inherit_the_previous_songs_edits(songs):
     first, second, directory = songs
     opened = edits.identify(first)
