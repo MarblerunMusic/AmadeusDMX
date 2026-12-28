@@ -33,4 +33,42 @@ public sealed class SongBrowserTests
         Assert.Throws<DirectoryNotFoundException>(() => SongBrowser.Folders(missing));
         Assert.Throws<DirectoryNotFoundException>(() => SongBrowser.Songs(missing));
     }
+
+    [Fact]
+    public void FavoriteFoldersSurviveReloadWithoutDuplicatesAndCanBeRemoved()
+    {
+        using var t = new TempWorkspace();
+        var store = new SongFolderFavorites(t.Root);
+        var folder = Path.Combine(t.Root, "music");
+        var missing = Path.Combine(t.Root, "unplugged", "music");
+        var paths = store.Add(store.Load(), folder + Path.DirectorySeparatorChar);
+        paths = store.Add(paths, folder);
+        paths = store.Add(paths, missing);
+        Assert.Equal([folder, missing], new SongFolderFavorites(t.Root).Load());
+        Assert.True(store.Contains(paths, folder));
+        if (OperatingSystem.IsWindows()) Assert.True(store.Contains(paths, folder.ToUpperInvariant()));
+        store.Remove(paths, folder);
+        Assert.Equal([missing], new SongFolderFavorites(t.Root).Load());
+    }
+
+    [Fact]
+    public void InvalidFavoriteStorageIsReportedInsteadOfOverwritten()
+    {
+        using var t = new TempWorkspace();
+        t.Write("song-folder-favorites.json", "[null]");
+        var store = new SongFolderFavorites(t.Root);
+        Assert.Throws<System.Text.Json.JsonException>(() => store.Load());
+        Assert.Equal("[null]", File.ReadAllText(Path.Combine(t.Root, "song-folder-favorites.json")));
+        Assert.Throws<ArgumentException>(() => store.Add([], "relative"));
+    }
+
+    [Fact]
+    public void FavoriteSaveFailureIsReported()
+    {
+        using var t = new TempWorkspace();
+        t.Write("not-a-directory", "");
+        var store = new SongFolderFavorites(Path.Combine(t.Root, "not-a-directory"));
+        Assert.ThrowsAny<IOException>(() => store.Add([], t.Root));
+        Assert.Equal("", File.ReadAllText(Path.Combine(t.Root, "not-a-directory")));
+    }
 }
