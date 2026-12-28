@@ -356,21 +356,16 @@ class TrackShows:
         name = Path(file).name
         t0 = time.monotonic()
         other = stemlib.running(src)
-        if other:  # already being separated (e.g. by an earlier session): wait for it
+        if other:
             print(f"  ⧗ {name}: instruments are already being separated (pid {other}), waiting …", flush=True)
-            proc = None
-            while stemlib.running(src):
-                time.sleep(1.0)
-                if self.pool.gives_way(STEMS, file):
-                    raise GiveWay
         else:
             print(f"  ⧗ {name}: separating instruments in the background (the show already runs) …", flush=True)
-            proc = stemlib.start_background(src, beside_show=True)
-            while proc.poll() is None:
-                time.sleep(1.0)
-                if proc.poll() is None and self.pool.gives_way(STEMS, file):
-                    stemlib.stop(proc, src)
-                    raise GiveWay
+        proc = stemlib.start_background(src, beside_show=True)
+        while proc.poll() is None:
+            time.sleep(1.0)
+            if proc.poll() is None and self.pool.gives_way(STEMS, file):
+                stemlib.stop(proc, src)
+                raise GiveWay
         if stemlib.load_notes(src) is None:
             err = (
                 (proc.stderr.read() or b"").decode(errors="replace").strip().splitlines()[-1:]

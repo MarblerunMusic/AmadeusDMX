@@ -104,4 +104,68 @@ public sealed class SongAnalysisQueueTests
         Assert.Equal(SongAnalysisState.Complete, queue.Items[0].State);
         Assert.False(queue.WasStopped);
     }
+
+    [Fact]
+    public async Task PreparesBothStepsPerSongAndPreservesIndividualFailures()
+    {
+        using var workspace = new TempWorkspace();
+        var jobs = new List<Job>();
+        var started = new List<(string, SongPreparationKind)>();
+        var queue = new SongAnalysisQueue((_, path, kind) =>
+        {
+            started.Add((path, kind));
+            var job = new Job();
+            jobs.Add(job);
+            return job;
+        });
+        queue.Start(workspace.Ws, ["first.wav", "second.wav"],
+            [SongPreparationKind.Audio, SongPreparationKind.Instruments]);
+        jobs[0].Finish();
+        await Until(queue, () => jobs.Count == 2);
+        jobs[1].Finish("model missing");
+        await Until(queue, () => jobs.Count == 3);
+        jobs[2].Finish();
+        await Until(queue, () => jobs.Count == 4);
+        jobs[3].Finish();
+        await Until(queue, () => !queue.IsRunning);
+        Assert.Equal([
+            ("first.wav", SongPreparationKind.Audio), ("first.wav", SongPreparationKind.Instruments),
+            ("second.wav", SongPreparationKind.Audio), ("second.wav", SongPreparationKind.Instruments),
+        ], started);
+        Assert.Equal(SongAnalysisState.Failed, queue.Items[1].State);
+        Assert.Equal("model missing", queue.Items[1].Error);
+        Assert.Equal(SongAnalysisState.Complete, queue.Items[3].State);
+    }
+
+    [Fact]
+    public async Task StoppingInstrumentPreparationDoesNotStartLaterSteps()
+    {
+        using var workspace = new TempWorkspace();
+        var jobs = new List<Job>();
+        var queue = new SongAnalysisQueue((_, _, _) => { var job = new Job(); jobs.Add(job); return job; });
+        queue.Start(workspace.Ws, ["first.wav", "second.wav"],
+            [SongPreparationKind.Audio, SongPreparationKind.Instruments]);
+        jobs[0].Finish();
+        await Until(queue, () => jobs.Count == 2);
+        Assert.True(queue.StopAndWait());
+        await Until(queue, () => !queue.IsRunning);
+        Assert.True(jobs[1].Stopped);
+        Assert.Equal([SongAnalysisState.Complete, SongAnalysisState.Cancelled,
+            SongAnalysisState.Cancelled, SongAnalysisState.Cancelled], queue.Items.Select(i => i.State));
+    }
+
+    [Fact]
+    public async Task ModelDownloadUsesTheSameCancelableQueue()
+    {
+        using var workspace = new TempWorkspace();
+        var job = new Job();
+        SongPreparationKind? started = null;
+        var queue = new SongAnalysisQueue((_, _, kind) => { started = kind; return job; });
+        queue.DownloadModel(workspace.Ws);
+        Assert.Equal(SongPreparationKind.ModelDownload, started);
+        Assert.True(queue.StopAndWait());
+        await Until(queue, () => !queue.IsRunning);
+        Assert.True(job.Stopped);
+        Assert.Equal(SongAnalysisState.Cancelled, Assert.Single(queue.Items).State);
+    }
 }

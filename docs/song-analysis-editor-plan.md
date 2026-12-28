@@ -92,19 +92,21 @@ capabilities.
   disconnected or missing folders remain listed and show an error when selected.
 - [ ] Display separate, accurate analysis and stem statuses, including missing, queued, in progress, complete,
   failed and stale where applicable; distinguish preparation from light-show generation.
-  Windows shows a snapshot of current-version audio-analysis and instrument cache files, plus queued, running and
-  failed audio-analysis states. It checks cache structure, not every byte. Stem jobs, stale reasons and full
+  Windows shows current-version cache snapshots and queued, running and failed states for both audio and instruments.
+  It checks cache structure, not every byte. Stale reasons and full
   verification still need to be added.
-- [ ] Support multi-selection including Shift-click, and a context action on selected songs or a folder. Specify
-  whether folder actions include subfolders before implementation.
-- [ ] Run a bounded background preparation queue that analyses and separates without invoking a director, writing a
+- [x] Support multi-selection including Shift-click, and a context action on selected songs or a folder. Folder
+  preparation includes files directly in that folder, not subfolders; the menu says so.
+- [x] Run a bounded background preparation queue that analyses and separates without invoking a director, writing a
   show or making network requests. Resolve the genre-detection path explicitly: existing detection may use the
   Decisions API, so offline preparation must disable that path rather than merely omit the director.
 - [x] Add an offline, cache-only audio-analysis worker that skips genre detection and show generation, and make
   interrupted ffmpeg decodes safe to retry.
 - [x] Let Windows users select songs and run that audio-only worker sequentially, with progress, per-song errors and
   cancellation. Starting a show in the app stops its queue first; an attached external show stops it when detected.
-  It does not separate instruments or generate a light show. Folder actions and instrument preparation remain.
+  It does not generate a light show.
+- [x] Add instrument preparation to the same queue, including an explicit, separate online model download. Keep
+  audio-only and instrument-only actions, and serialize separation with live workers for the same track.
 - [ ] Show per-song and overall progress, failures, cancellation/retry, missing models, and storage requirements.
   Keep the interface responsive; coordinate resource use with any live show and avoid duplicate jobs.
 - [ ] Test real cached and uncached files, partial failures, cancellation, repeat runs and offline/no-model cases.
