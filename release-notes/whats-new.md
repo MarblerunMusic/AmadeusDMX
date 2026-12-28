@@ -13,6 +13,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** the song editor follows the playhead while zoomed in. Scrolling or dragging a section boundary pauses following; use *Follow playhead* to turn it back on.
+- **Windows:** Space now plays or pauses a song throughout the editor instead of activating a focused button.
 - **Windows:** fixed a crash that could occur when leaving the song editor.
 - **Windows:** save song-section edits with Ctrl+S, or choose whether to save when leaving the editor. Ctrl+scroll zooms the waveform; drag it to seek, use Space to play or pause and Shift+Space to return to the start.
 - **Windows:** coloured lines on the waveform mark song-section changes, making them easier to see alongside the beatgrid.
@@ -59,6 +61,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** el editor de canciones sigue el cursor de reproducción al ampliar. Al desplazarte o arrastrar un límite de sección, deja de seguirlo; usa *Seguir reproducción* para activarlo de nuevo.
+- **Windows:** Espacio ahora reproduce o pausa una canción desde cualquier parte del editor en lugar de activar el botón seleccionado.
 - **Windows:** se corrigió un cierre inesperado que podía ocurrir al salir del editor de canciones.
 - **Windows:** guarda los cambios de las secciones con Ctrl+S o elige si quieres guardarlos al salir del editor. Ctrl+rueda amplía la forma de onda; arrástrala para cambiar de posición, usa Espacio para reproducir o pausar y Mayús+Espacio para volver al inicio.
 - **Windows:** las líneas de colores en la forma de onda marcan los cambios de sección junto a la cuadrícula de pulsos.

@@ -6,6 +6,38 @@ namespace AmadeusKit.Tests;
 public sealed class SongPreviewTests
 {
     [Fact]
+    public void PlayheadFollowKeepsTheTwentyPercentAnchorAndClampsToBothEnds()
+    {
+        var follow = new SongTimelineFollow();
+        Assert.Equal(0, follow.Offset(0.01, 1000, 200, true));
+        Assert.Equal(0, follow.Offset(0.04, 1000, 200, true));
+        Assert.Equal(260, follow.Offset(0.3, 1000, 200, true));
+        Assert.Equal(800, follow.Offset(0.95, 1000, 200, true));
+        Assert.Equal(0, follow.Offset(0.5, 200, 200, true));
+        Assert.Null(follow.Offset(0.3, 1000, 200, false));
+        Assert.Equal(260, follow.Offset(0.3, 1000, 200, false, requested: true));
+    }
+
+    [Fact]
+    public void ManualPanAndSongEndDoNotMoveTheViewUntilFollowingCanResume()
+    {
+        var follow = new SongTimelineFollow();
+        follow.SetEnabled(false);
+        Assert.Null(follow.Offset(0.5, 1000, 200, true));
+        follow.PlaybackEnded();
+        follow.PlaybackStarted();
+        Assert.Null(follow.Offset(0.5, 1000, 200, true));
+        follow.SetEnabled(true);
+        follow.PlaybackEnded();
+        Assert.Null(follow.Offset(0, 1000, 200, false, requested: true));
+        follow.PlaybackStarted();
+        Assert.Equal(0, follow.Offset(0, 1000, 200, true));
+        follow.PlaybackEnded();
+        follow.Seeked();
+        Assert.Equal(460, follow.Offset(0.5, 1000, 200, false, requested: true));
+    }
+
+    [Fact]
     public void DirtyStateTracksSavedSectionAndDisplayNameChanges()
     {
         SongPreviewSection[] original = [new(0, 4, "intro", false)];

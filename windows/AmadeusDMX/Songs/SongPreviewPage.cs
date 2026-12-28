@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Input;
 using Windows.Foundation;
 using Windows.Media.Core;
@@ -28,7 +29,10 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     readonly TextBlock _editStatus = UI.Text(L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press Ctrl+S to save."), Font.Caption).Secondary().Wrap();
     readonly List<(int Index, Button Button)> _sectionButtons = [];
     Button? _back;
+    ToggleButton? _followButton;
+    readonly SongTimelineFollow _follow = new();
     readonly Canvas _timeline = new() { Height = 190, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+    readonly Canvas _gridlines = new() { Height = 190, IsHitTestVisible = false };
     readonly ScrollViewer _scroll = new()
     {
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -52,6 +56,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     Rectangle? _dragMarker;
     Workspace? _workspace;
     double _zoom = 1;
+    double _gridLeft, _gridRight;
     bool _closed;
     MenuFlyout? _openMenu;
     bool _redrawAfterMenu;
@@ -80,6 +85,22 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _scroll.ChangeView(Math.Max(0, fraction * _timeline.Width - cursor), null, null, true);
             e.Handled = true;
         }), true);
+        _scroll.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!EditorKeys.ControlDown && _scroll.ScrollableWidth > 0
+                && e.GetCurrentPoint(_scroll).Properties.MouseWheelDelta != 0) SetFollow(false);
+        }), true);
+        _scroll.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            for (var element = e.OriginalSource as DependencyObject; element is not null; element = VisualTreeHelper.GetParent(element))
+                if (element is ScrollBar { Orientation: Orientation.Horizontal }) { SetFollow(false); break; }
+        }), true);
+        _scroll.DirectManipulationStarted += (_, _) => { if (_scroll.ScrollableWidth > 0) SetFollow(false); };
+        _scroll.PreviewKeyDown += (_, e) =>
+        {
+            if (_scroll.ScrollableWidth > 0 && e.Key is VirtualKey.Left or VirtualKey.Right
+                or VirtualKey.PageUp or VirtualKey.PageDown or VirtualKey.Home or VirtualKey.End) SetFollow(false);
+        };
         _timeline.PointerPressed += (_, e) =>
         {
             var point = e.GetCurrentPoint(_timeline);
@@ -110,6 +131,14 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         {
             _player = new MediaPlayer { AutoPlay = false };
             media.SetMediaPlayer(_player);
+            _player.MediaEnded += (player, _) => _playbackError.DispatcherQueue.TryEnqueue(() => PlaybackEnded(player));
+            _player.PlaybackSession.PlaybackStateChanged += (session, _) =>
+            {
+                _playbackError.DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_closed && session.PlaybackState == MediaPlaybackState.Playing) _follow.PlaybackStarted();
+                });
+            };
             _player.MediaFailed += (_, args) =>
             {
                 var message = args.ErrorMessage;
@@ -137,6 +166,10 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             Padding = new Thickness(16), BorderThickness = new Thickness(1),
             BorderBrush = ShowUI.Ink(0.18), MinHeight = 120,
         };
+        _followButton = new ToggleButton { Content = L("Follow playhead"), IsChecked = true }
+            .Tooltip(L("Follow the playhead while the song plays. Scrolling or dragging a section boundary pauses following."));
+        _followButton.Click += (_, _) => SetFollow(_followButton.IsChecked == true);
+        var playback = UI.HStack(8, media.Grow(), _followButton);
         var layout = new Grid { Padding = new Thickness(16), RowSpacing = 8 };
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -146,7 +179,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         foreach (var (element, row) in new (FrameworkElement, int)[]
-                 { (header, 0), (_status, 1), (future, 2), (editor, 3), (_scroll, 4), (media, 5), (_playbackError, 6) })
+                 { (header, 0), (_status, 1), (future, 2), (editor, 3), (_scroll, 4), (playback, 5), (_playbackError, 6) })
         {
             Grid.SetRow(element, row);
             layout.Children.Add(element);
@@ -162,18 +195,39 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         layout.KeyboardAccelerators.Add(redoAlt);
         var save = new KeyboardAccelerator { Key = VirtualKey.S, Modifiers = VirtualKeyModifiers.Control };
         save.Invoked += (sender, e) => { e.Handled = true; if (!_leaving && !_analysing) _ = Save(); };
-        var play = new KeyboardAccelerator { Key = VirtualKey.Space };
-        play.Invoked += (_, e) => { if (!EditingText()) { e.Handled = true; TogglePlayback(); } };
-        var start = new KeyboardAccelerator { Key = VirtualKey.Space, Modifiers = VirtualKeyModifiers.Shift };
-        start.Invoked += (_, e) => { if (!EditingText()) { e.Handled = true; Seek(0); } };
         layout.KeyboardAccelerators.Add(save);
+        var play = new KeyboardAccelerator { Key = VirtualKey.Space };
+        play.Invoked += (_, e) => PlaybackWithoutFocus(e, start: false);
+        var start = new KeyboardAccelerator { Key = VirtualKey.Space, Modifiers = VirtualKeyModifiers.Shift };
+        start.Invoked += (_, e) => PlaybackWithoutFocus(e, start: true);
         layout.KeyboardAccelerators.Add(play);
         layout.KeyboardAccelerators.Add(start);
-        _scroll.ViewChanged += (_, e) => { if (!e.IsIntermediate && _dragIndex < 0) Draw(); };
-        layout.Loaded += (_, _) => { model.SongEditor = this; _timer.Start(); _ = Load(); };
+        UIElement? keyboardRoot = null;
+        KeyEventHandler previewKeyDown = (_, e) =>
+        {
+            if (e.OriginalKey != VirtualKey.Space || EditorKeys.ControlDown || EditorKeys.AltDown || !PlaybackShortcutAvailable()) return;
+            e.Handled = true;
+            if (e.KeyStatus.WasKeyDown) return;
+            if (EditorKeys.ShiftDown) Seek(0);
+            else TogglePlayback();
+        };
+        _scroll.ViewChanged += (_, _) => RefreshBeatgrid();
+        layout.Loaded += (_, _) =>
+        {
+            model.SongEditor = this;
+            if (layout.XamlRoot?.Content is UIElement root)
+            {
+                keyboardRoot = root;
+                keyboardRoot.PreviewKeyDown += previewKeyDown;
+            }
+            _back.Focus(FocusState.Programmatic);
+            _timer.Start();
+            _ = Load();
+        };
         layout.Unloaded += (_, _) =>
         {
             _closed = true;
+            if (keyboardRoot is not null) keyboardRoot.PreviewKeyDown -= previewKeyDown;
             if (ReferenceEquals(model.SongEditor, this))
             {
                 model.SongEditor = null;
@@ -320,6 +374,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
 
     void DrawTimeline()
     {
+        if (_timeline.XamlRoot is { } root && FocusManager.GetFocusedElement(root) is { } focused
+            && _sectionButtons.Any(section => ReferenceEquals(section.Button, focused)))
+            _back?.Focus(FocusState.Programmatic);
         _timeline.Children.Clear();
         _sectionButtons.Clear();
         if (_data is not { } data || _scroll.ActualWidth <= 0) return;
@@ -390,6 +447,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         for (var i = bins - 1; i >= 0; i--)
             points.Add(new Point((i + 0.5) * width / bins, waveTop + waveHeight / 2 * (1 + levels[i])));
         _timeline.Children.Add(new Polygon { Points = points, Fill = Tint.Brush(Tint.Blue, 0.8), IsHitTestVisible = false });
+        _gridlines.Width = width;
+        _timeline.Children.Add(_gridlines);
         DrawBeatgrid(data, width, waveTop, waveHeight);
         for (var i = 0; i + 1 < displayed.Length; i++)
         {
@@ -478,6 +537,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         var current = selected.Length == 1 ? state.Sections[selected[0]].Label ?? "" : "";
         var name = await Dialogs.AskText(root, L("Rename section"), L("Custom name (empty uses the section type)"),
             current, L("Rename"));
+        if (!_closed && !_leaving) _back?.Focus(FocusState.Programmatic);
         if (name is null || _closed || _processing || _leaving) return;
         if (!ReferenceEquals(_state, state) || !selected.SequenceEqual(_selected.Order()))
         {
@@ -624,11 +684,12 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
 
     void DrawBeatgrid(SongPreviewData data, double width, double top, double height)
     {
+        _gridlines.Children.Clear();
         var spacing = data.Beats.Length > 1
             ? (data.Beats[^1] - data.Beats[0]) / (data.Beats.Length - 1) / data.Duration * width : 0;
         var bars = data.Bars.Select((beat, bar) => (beat, bar)).ToDictionary(pair => pair.beat, pair => pair.bar);
-        var left = _scroll.HorizontalOffset - 2;
-        var right = left + _scroll.ViewportWidth + 4;
+        var left = _gridLeft = _scroll.HorizontalOffset - _scroll.ViewportWidth - 2;
+        var right = _gridRight = _scroll.HorizontalOffset + _scroll.ViewportWidth * 2 + 2;
         for (var i = 0; i < data.Beats.Length; i++)
         {
             var x = data.Beats[i] / data.Duration * width;
@@ -641,13 +702,13 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 Stroke = Tint.Brush(Tint.White, isBar ? 0.45 : 0.2),
                 StrokeThickness = isBar ? 1.2 : 0.5,
             };
-            _timeline.Children.Add(line);
+            _gridlines.Children.Add(line);
         }
         foreach (var section in (_state?.Sections ?? data.Sections).Skip(1))
         {
             var x = section.Start / data.Duration * width;
             if (x < left || x > right) continue;
-            _timeline.Children.Add(new Line
+            _gridlines.Children.Add(new Line
             {
                 X1 = x, X2 = x, Y1 = top, Y2 = top + height, IsHitTestVisible = false,
                 Stroke = SectionBrush(section.Name), StrokeThickness = 2.5,
@@ -655,10 +716,18 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         }
     }
 
+    void RefreshBeatgrid()
+    {
+        if (_closed || _drawing || _data is not { } data || !double.IsFinite(_timeline.Width) || _timeline.Width <= 0) return;
+        if (_scroll.HorizontalOffset >= _gridLeft && _scroll.HorizontalOffset + _scroll.ViewportWidth <= _gridRight) return;
+        DrawBeatgrid(data, _timeline.Width, 70, 112);
+    }
+
     void BeginDrag(int index, BoundaryHandle handle, PointerRoutedEventArgs e)
     {
         if (_analysing || _processing || _leaving || _snapshot is null || _state is null || _data is null
             || !e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed) return;
+        SetFollow(false);
         if (_data.Beats.Length == 0)
         {
             _editStatus.Text = L("This song has no analysed beats to snap to.");
@@ -720,11 +789,38 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         e.Handled = true;
     }
 
-    void MovePlayhead()
+    void SetFollow(bool enabled)
+    {
+        _follow.SetEnabled(enabled);
+        if (_followButton is not null) _followButton.IsChecked = enabled;
+        if (enabled) MovePlayhead(requested: true);
+    }
+
+    void PlaybackEnded(MediaPlayer player)
+    {
+        if (_closed || !ReferenceEquals(_player, player)) return;
+        _follow.PlaybackEnded();
+        try
+        {
+            if (player.PlaybackSession.CanPause) player.Pause();
+            player.PlaybackSession.Position = TimeSpan.Zero;
+            _playbackError.Text = "";
+            Canvas.SetLeft(_playhead, 0);
+        }
+        catch (COMException ex) { _playbackError.Text = L("Could not seek in this song: {0}", ex.Message); }
+    }
+
+    void MovePlayhead(bool requested = false)
     {
         if (_data is not { } data || _player is not { } player || _closed) return;
-        var position = Math.Clamp(player.PlaybackSession.Position.TotalSeconds / data.Duration, 0, 1);
+        var session = player.PlaybackSession;
+        var position = Math.Clamp(session.Position.TotalSeconds / data.Duration, 0, 1);
         Canvas.SetLeft(_playhead, position * _timeline.Width);
+        var playing = session.PlaybackState == MediaPlaybackState.Playing;
+        if (_seeking || _dragIndex >= 0 || !double.IsFinite(_timeline.Width) || _scroll.ViewportWidth <= 0) return;
+        var target = _follow.Offset(position, _timeline.Width, _scroll.ViewportWidth, playing, requested);
+        if (target is { } offset && Math.Abs(offset - _scroll.HorizontalOffset) > 0.25)
+            _scroll.ChangeView(offset, null, null, true);
     }
 
     void Seek(double fraction)
@@ -736,8 +832,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         }
         try { player.PlaybackSession.Position = TimeSpan.FromSeconds(Math.Clamp(fraction, 0, 1) * data.Duration); }
         catch (COMException ex) { _playbackError.Text = L("Could not seek in this song: {0}", ex.Message); return; }
+        _follow.Seeked();
         _playbackError.Text = "";
-        MovePlayhead();
+        MovePlayhead(requested: true);
     }
 
     void TogglePlayback()
@@ -757,8 +854,24 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         catch (COMException ex) { _playbackError.Text = L("Could not play this song: {0}", ex.Message); }
     }
 
-    bool EditingText() => _timeline.XamlRoot is { } root
-        && FocusManager.GetFocusedElement(root) is TextBox or RichEditBox or PasswordBox or ComboBox;
+    bool PlaybackShortcutAvailable()
+    {
+        if (_closed || _leaving || _openMenu is not null || _timeline.XamlRoot is not { } root) return false;
+        for (var focused = FocusManager.GetFocusedElement(root) as DependencyObject;
+             focused is not null; focused = VisualTreeHelper.GetParent(focused))
+            if (focused is TextBox or RichEditBox or PasswordBox or NumberBox or AutoSuggestBox or ContentDialog
+                or MenuFlyoutPresenter or FlyoutPresenter or ComboBoxItem or ComboBox { IsDropDownOpen: true }) return false;
+        return true;
+    }
+
+    void PlaybackWithoutFocus(KeyboardAcceleratorInvokedEventArgs e, bool start)
+    {
+        if (!PlaybackShortcutAvailable() || _timeline.XamlRoot is not { } root
+            || FocusManager.GetFocusedElement(root) is not null || VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0) return;
+        e.Handled = true;
+        if (start) Seek(0);
+        else TogglePlayback();
+    }
 
     static Brush SectionBrush(string name) => name switch
     {

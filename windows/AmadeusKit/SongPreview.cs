@@ -57,6 +57,23 @@ public sealed record SongEditResult(
     [property: JsonPropertyName("sections")] SongPreviewSection[] Sections,
     [property: JsonPropertyName("saved")] SongLoadedEdits Saved);
 
+public sealed class SongTimelineFollow
+{
+    public bool Enabled { get; private set; } = true;
+    public bool AtEnd { get; private set; }
+
+    public void SetEnabled(bool enabled) => Enabled = enabled;
+    public void PlaybackEnded() => AtEnd = true;
+    public void PlaybackStarted() => AtEnd = false;
+    public void Seeked() => AtEnd = false;
+
+    public double? Offset(double position, double contentWidth, double viewportWidth, bool playing, bool requested = false)
+    {
+        if (!Enabled || AtEnd || !playing && !requested) return null;
+        return Math.Clamp(position * contentWidth - viewportWidth * 0.2, 0, Math.Max(0, contentWidth - viewportWidth));
+    }
+}
+
 public static class SongPreview
 {
     public static async Task<SongPreviewData> Read(Workspace workspace, string path, CancellationToken cancellation)

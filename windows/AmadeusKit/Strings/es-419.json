@@ -1170,6 +1170,8 @@
   "Setup Service": "Servicio de configuración",
   "Filter": "Filtrar",
   "Follow": "Seguir",
+  "Follow playhead": "Seguir reproducción",
+  "Follow the playhead while the song plays. Scrolling or dragging a section boundary pauses following.": "Sigue el cursor de reproducción mientras suena la canción. Al desplazarte o arrastrar un límite de sección, deja de seguirlo.",
   "Keep scrolling to the newest line": "Seguir desplazando hasta la línea más nueva",
   "DMX Trace": "Traza DMX",
   "Trace DMX": "Trazar DMX",
