@@ -330,6 +330,44 @@ def track_offset(a: Analysis, key: str) -> int:
     return zlib.crc32(f"{Path(str(a.path)).stem}:{key}".encode())
 
 
+def phrase_section(a: Analysis, i: int, last_section: str | None = None, style: Style | None = None) -> str:
+    """Classify a phrase without making a lighting decision."""
+    p = a.phrases[i]
+    prev = a.phrases[i - 1] if i > 0 else None
+    nxt = a.phrases[i + 1] if i + 1 < len(a.phrases) else None
+    pos = p.start / a.duration
+    low_jump = p.low_pct - prev.low_pct if prev else 0
+    if p.part:
+        section = PART_SECTION.get(p.part, "groove")
+        if nxt and nxt.drop_score >= DROP_THRESHOLD and section != "drop":
+            section = "buildup"
+    elif p.drop_score >= DROP_THRESHOLD:
+        section = "drop"
+    elif nxt and nxt.drop_score >= DROP_THRESHOLD:
+        section = "buildup"
+    elif pos < 0.04 and p.loudness_pct < 40:
+        section = "intro"
+    elif pos > 0.95 and p.loudness_slope_db < 0:
+        section = "outro"
+    elif p.kick_ratio < (style.break_kick if style else 0.5) or (p.low_pct < 25 and p.loudness_pct < 30):
+        section = "breakdown"
+    elif p.drop_score >= DROP_THRESHOLD or (
+        p.low_pct > 70 and p.loudness_pct > 65 and (low_jump > 20 or last_section == "drop")
+    ):
+        section = "drop"
+    elif nxt and (
+        nxt.drop_score >= DROP_THRESHOLD
+        or (nxt.low_pct - p.low_pct > 25 and (p.snare_trend > 0.3 or p.loudness_slope_db > 1.5))
+    ):
+        section = "buildup"
+    else:
+        section = "groove"
+    if style:
+        section = style.section(a, i, section)
+    section = ramps.section(p, section)
+    return director_section(p.manual_section) if p.manual_section else section
+
+
 class RuleDirector:
     """Hand-written thresholds. Predictable, offline, and a baseline to compare the AI against."""
 
@@ -355,42 +393,8 @@ class RuleDirector:
 
     def decide(self, a: Analysis, i: int, history: list[Decision]) -> Decision:
         p = a.phrases[i]
-        prev = a.phrases[i - 1] if i > 0 else None
-        nxt = a.phrases[i + 1] if i + 1 < len(a.phrases) else None
         last = history[-1] if history else None
-        pos = p.start / a.duration
-
-        low_jump = p.low_pct - prev.low_pct if prev else 0
-        if p.part:  # a song: its form says which part this is (a real drop inside a song is still a drop)
-            section = PART_SECTION.get(p.part, "groove")
-            if nxt and nxt.drop_score >= DROP_THRESHOLD and section != "drop":
-                section = "buildup"
-        elif p.drop_score >= DROP_THRESHOLD:
-            section = "drop"
-        elif nxt and nxt.drop_score >= DROP_THRESHOLD:
-            section = "buildup"
-        elif pos < 0.04 and p.loudness_pct < 40:
-            section = "intro"
-        elif pos > 0.95 and p.loudness_slope_db < 0:
-            section = "outro"
-        elif p.kick_ratio < (self.style.break_kick if self.style else 0.5) or (p.low_pct < 25 and p.loudness_pct < 30):
-            section = "breakdown"
-        elif p.drop_score >= DROP_THRESHOLD or (
-            p.low_pct > 70 and p.loudness_pct > 65 and (low_jump > 20 or (last and last.section == "drop"))
-        ):
-            section = "drop"
-        elif nxt and (
-            nxt.drop_score >= DROP_THRESHOLD
-            or (nxt.low_pct - p.low_pct > 25 and (p.snare_trend > 0.3 or p.loudness_slope_db > 1.5))
-        ):
-            section = "buildup"
-        else:
-            section = "groove"
-        if self.style:
-            section = self.style.section(a, i, section)
-        section = ramps.section(p, section)  # a tempo ramp builds (or winds down), however loud it is
-        if p.manual_section:
-            section = director_section(p.manual_section)
+        section = phrase_section(a, i, last.section if last else None, self.style)
 
         palettes = list(self.style.palettes) if self.style else DEFAULT_PALETTES
         palette = last.palette if last and last.palette in palettes else palettes[0 if self.style else 1]

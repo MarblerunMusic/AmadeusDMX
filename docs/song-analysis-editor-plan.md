@@ -134,6 +134,13 @@ capabilities.
 
 ### 4. Waveform and form editor
 
+- [x] Add an initial Windows song preview: double-click an available song to see its waveform, seek during playback,
+  zoom and scroll, and view cached analysis phrases and saved section labels. Offline section labels are preliminary:
+  the live genre model and director may choose differently. Club phrases use the offline rule director's section
+  classification without creating a lighting plan.
+  The preview may create decoded audio and derived stem caches; it does not analyse a missing song, contact the
+  Decisions API or generate a show. Section editing, synchronized visual verification and wider playback format
+  testing remain.
 - [ ] Double-click a song to open an editor with an aligned, zoomable/scrollable waveform, time ruler and labelled
   form sections. Provide navigation and playback/seek controls appropriate for checking boundaries.
 - [ ] Reserve the area above the waveform for a future manual lighting editor; leave it nonfunctional for now.

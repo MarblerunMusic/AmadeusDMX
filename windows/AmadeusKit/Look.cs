@@ -56,6 +56,18 @@ public static class Sections
     };
 
     public static Vector3 Color(string s) => Colors.GetValueOrDefault(s, new Vector3(0.4f, 0.4f, 0.45f));
+
+    /// Section colours for the song editor, including song parts that have no distinct lighting section.
+    public static Vector3 SongColor(string s) => s switch
+    {
+        "prechorus" => new(0.75f, 0.70f, 0.10f),
+        "instrumental" => new(0.50f, 0.72f, 0.24f),
+        "outro" => new(0.15f, 0.20f, 0.30f),
+        "verse" => new(0.06f, 0.30f, 0.80f),
+        "chorus" => new(0.75f, 0.15f, 0.65f),
+        "bridge" => new(0.05f, 0.65f, 0.82f),
+        _ => Color(s),
+    };
 }
 
 /// Where the camera may be while it stays inside the room.

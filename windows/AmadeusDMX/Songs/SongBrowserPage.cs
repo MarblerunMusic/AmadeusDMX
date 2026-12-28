@@ -44,6 +44,7 @@ public sealed class SongBrowserPage
     readonly TextBlock _status = UI.Text(L("Select a folder to see its songs."), Font.Callout).Secondary().Wrap();
     readonly TextBlock _queueStatus = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly Dictionary<string, List<SongRow>> _rows = new(StringComparer.OrdinalIgnoreCase);
+    Action<string>? _openSong;
     DropDownButton? _prepareButton;
     Button? _cancelButton, _previousPage, _nextPage;
     IReadOnlyList<VirtualDJTrack> _tracks = [];
@@ -94,6 +95,21 @@ public sealed class SongBrowserPage
         _tree.ContextRequested += FolderMenu;
         _favoriteTree.ContextRequested += FolderMenu;
         _songs.ContextRequested += SongsMenu;
+        _songs.DoubleTapped += (_, e) =>
+        {
+            DependencyObject? target = e.OriginalSource as DependencyObject;
+            while (target is not null && target is not ListViewItem) target = VisualTreeHelper.GetParent(target);
+            if (target is ListViewItem { Tag: string path }) _openSong?.Invoke(path);
+        };
+        _songs.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter && _songs.SelectedItems.Count == 1
+                && _songs.SelectedItem is ListViewItem { Tag: string path })
+            {
+                _openSong?.Invoke(path);
+                e.Handled = true;
+            }
+        };
         _songs.SelectionChanged += (_, _) => UpdateQueue();
         _favoriteTree.Expanding += (sender, e) =>
         {
@@ -185,7 +201,14 @@ public sealed class SongBrowserPage
             _model.Feed.PropertyChanged -= FeedChanged;
             _statusCancellation?.Cancel();
         };
-        return root;
+        var host = new ContentControl
+        {
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch,
+            Content = root,
+        };
+        _openSong = path => host.Content = new SongPreviewPage(_model, path, () => host.Content = root).Build();
+        host.Unloaded += (_, _) => { if (!ReferenceEquals(host.Content, root)) host.Content = root; };
+        return host;
     }
 
     void ModelChanged(object? sender, PropertyChangedEventArgs e)
@@ -290,6 +313,13 @@ public sealed class SongBrowserPage
             _songs.SelectedItems.Add(item);
         }
         var menu = PreparationMenu(includeDownload: false);
+        var open = UI.Item(L("Open song preview"), () =>
+        {
+            if (_songs.SelectedItem is ListViewItem { Tag: string path }) _openSong?.Invoke(path);
+        });
+        open.IsEnabled = _songs.SelectedItems.Count == 1 && item.Tag is string;
+        menu.Items.Insert(0, open);
+        menu.Items.Insert(1, UI.Separator());
         if (e.TryGetPosition(item, out var point)) menu.ShowAt(item, point);
         else menu.ShowAt(item);
         e.Handled = true;
