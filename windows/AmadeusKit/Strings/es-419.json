@@ -2144,6 +2144,8 @@
   "Magenta": "Magenta",
   "Pink": "Rosa",
   "Ambience": "Ambiente",
+  "Show Blackout": "Apagón del show",
+  "Darkens show lights, not Room lights or DJ spots. Haze and the LED wall continue. Room lights still follow the show until manual Room controls are added. This is not an emergency control.": "Apaga las luces del show, pero no las luces de Sala ni las luces del DJ. La neblina y la pantalla LED continúan. Las luces de Sala siguen el show hasta que se agreguen controles manuales. Esto no es un control de emergencia.",
   "AMBIENCE": "AMBIENTE",
   "SEQUENCING BOOST": "SECUENCIAS BOOST",
   "You set Sequencing to Boost: in every energetic part neighbouring lights take turns, alternating in colour or switching on and off, faster and in smaller groups than the show’s own way.": "Pusiste Secuencias en Boost: en cada parte con energía las luces vecinas se turnan, alternando el color o encendiéndose y apagándose, más rápido y en grupos más chicos que a la manera propia del show.",

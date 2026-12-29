@@ -514,6 +514,7 @@ async def run(
                     arc.joe(states)  # Uncle Joe: the uplighting stays lit, whatever plays (or nothing)
                     if engine is not None:
                         engine._caps(states)  # (again: nothing the night adds may lift a group past its ceiling)
+                    arc.blackout(states)
                     dj_spots.light(states, wall)  # the DJ lit, whatever played or the night added (engine/djspot.py)
 
                 if sender:

@@ -233,6 +233,8 @@ the selected deck. This cache is not a user-made show and must never be treated 
   part of an automatically generated or pre-programmed show; manual operation and safety controls still work.
 - [ ] Add a live Show Blackout that leaves manual Room settings and existing DJ spot behavior unchanged; restore the
   show when released and preserve the existing all-universe shutdown blackout.
+  - [x] Add a live Show Blackout control for show fixtures, preserving DJ spots and haze. Room fixtures are exempt
+    from darkening but still follow the show until manual Room controls are implemented; the LED wall is unaffected.
 - [ ] Connect roles to rule and AI decisions, actual rendering/DMX, fixture capabilities and physical grouping.
   Verify that priority, complementary movement, offsets, colour and aims affect real output rather than labels only.
 - [ ] Preserve laser audience-exclusion/aiming, blackout, strobe, fog and other existing safety constraints in every

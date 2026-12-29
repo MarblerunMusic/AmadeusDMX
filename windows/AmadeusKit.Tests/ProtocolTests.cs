@@ -49,6 +49,19 @@ public class ProtocolTests
         Assert.True(started.Running == true && !started.StandingBy && started.Remaining == 14340);
     }
 
+    [Fact]
+    public void ShowBlackoutDecodesAndReportsChanges()
+    {
+        const string head = """{"on": true, "length": 14400, "stage": "peak", "stages": [], "event": "club", "events": [], "locked": false, "heat": 0.5, "trend": 0, "values": {}, "manual": [], "groups": 2, "playing": 2""";
+        static ArcStatus Arc(string json) => ArcStatus.From(System.Text.Json.JsonDocument.Parse(json).RootElement);
+        Assert.Null(Arc(head + "}").ShowBlackout);
+        var off = Arc(head + """, "show_blackout": false}""");
+        var on = Arc(head + """, "show_blackout": true}""");
+        Assert.False(off.ShowBlackout);
+        Assert.True(on.ShowBlackout);
+        Assert.NotEqual(off, on);
+    }
+
     // ported from mac/Tests/AmadeusKitTests/ArcStatusTests.swift
     [Fact]
     public void TheShowPreferencesDecode()
