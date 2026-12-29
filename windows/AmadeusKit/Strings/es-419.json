@@ -7,7 +7,7 @@
   "Roles": "Roles",
   "The inspector, physical groups, or fixture roles": "El inspector, los grupos físicos o los roles de las luces",
   "Change Fixture Role": "Cambiar rol de la luz",
-  "Mover roles affect some movements in ordinary shows; other role behavior is not ready yet. Room fixtures still respond to the show and blackout.": "Los roles de cabezas móviles afectan algunos movimientos en los shows normales; los demás comportamientos aún no están listos. Las luces de sala todavía responden al show y al apagón.",
+  "Mover and wash roles affect some ordinary shows; other role behavior is not ready yet. Room fixtures still respond to the show and blackout.": "Los roles de cabezas móviles y washes afectan algunos shows normales; los demás comportamientos aún no están listos. Las luces de sala todavía responden al show y al apagón.",
   "Change Mover Role Settings": "Cambiar configuración del rol de cabeza móvil",
   "Reset Mover Role Settings": "Restablecer configuración del rol de cabeza móvil",
   "Mover role": "Rol de cabeza móvil",

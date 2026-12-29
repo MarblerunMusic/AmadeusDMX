@@ -30,6 +30,7 @@ import numpy as np
 
 from amadeus.director.style import BEAT_SECTIONS
 from amadeus.director.vocabulary import section_family
+from amadeus.engine import mover_roles
 from amadeus.engine.motion import DEFAULT_MOTION, RIG_CLEAR_M, plan_motion
 from amadeus.engine.timing import MIN_GAP_S, STRIKE, _release
 from amadeus.rig import barrows
@@ -212,51 +213,62 @@ class BarRowMixin:
     def _init_barrows(self, rig: dict, fixtures: dict):
         self.bar_rows: list[list[str]] = []  # per row: its bars (fixture ids), stage left to stage right
         self.row_cell: dict[int, dict] = {}  # head → where it is in its row
+        self.mover_row_cell: dict[int, dict] = {}
         cells: dict[str, list[int]] = {}
         for j, e in enumerate(self.heads):
             cells.setdefault(e["fixture"], []).append(j)
         for row in barrows.across_rows(rig):
             groups: dict[int, list[dict]] = {}  # (a bar given a group of its own by hand plays with that group)
+            roles: dict[str, list[dict]] = {}
             for f in row:
                 if f["id"] in cells:
                     groups.setdefault(self.hgroup[cells[f["id"]][0]]["g"], []).append(f)
+                    role = f.get("lighting_role")
+                    if isinstance(role, str) and role in mover_roles.ROLES:
+                        roles.setdefault(role, []).append(f)
             for bars in groups.values():
                 if len(bars) < 2:
                     continue
-                js = [j for f in bars for j in cells[f["id"]]]
-                xs = [float(self.head_pos[j][0]) for j in js]
-                x0, width = min(xs), max(max(xs) - min(xs), 1e-6)
-                aim = row_aim(bars, float(np.mean([self.head_pos[j][1] for j in js])), self.stage, self.dj_head)
-                for i, f in enumerate(bars):
-                    r = math.radians(f.get("rot_deg", 0.0))
-                    front = np.array([-math.sin(r), math.cos(r), 0.0])  # the way the bar tilts, seen from above
-                    if front[1] < 0:
-                        front = -front  # towards the audience
-                    own = sorted(cells[f["id"]], key=lambda j: float(self.head_pos[j][0]))
-                    speed = float(plan_motion(f, self.head_fx[own[0]][1]).get("tilt_speed_dps", 0) or 0)
-                    for k, j in enumerate(own):
-                        self.row_cell[j] = {
-                            "row": len(self.bar_rows),
-                            "bar": i,
-                            "bars": len(bars),
-                            "x": (float(self.head_pos[j][0]) - x0) / width,
-                            "r": k / max(len(own) - 1, 1),
-                            "k": k,
-                            "aim": aim,
-                            "front": front,
-                            "speed": speed or float(DEFAULT_MOTION["tilt_speed_dps"]),
-                        }
-                hung = bars[0].get("mount") == "hang"
-                lo, hi = (LOWEST_DOWN_DEG, HIGHEST_DOWN_DEG) if hung else ROW_AIMS[aim]["range"]
-                if not hung and self.stage.get("eye_safety"):  # the eye rule for low heads: the whole swing above
-                    lo = max(lo, float(self.stage["audience_min_up_deg"]) + EYE_MARGIN_DEG)  # it, not bent up to it
-                    hi = max(hi, lo + 2 * SWING_DEG[0])
-                span = self._row_clear(js, lo, hi)
-                for j in js:
-                    self.row_cell[j].update(hung=hung, range=span)
+                self._init_bar_row(bars, cells, self.row_cell, len(self.bar_rows))
                 self.bar_rows.append([f["id"] for f in bars])
+            # Movement follows the assigned role; physical rows still own the kick's line of light.
+            for bars in roles.values():
+                self._init_bar_row(bars, cells, self.mover_row_cell, -1)
 
-    def _row_clear(self, js: list[int], lo: float, hi: float) -> tuple[float, float]:
+    def _init_bar_row(self, bars: list[dict], cells: dict[str, list[int]], target: dict[int, dict], row: int):
+        js = [j for f in bars for j in cells[f["id"]]]
+        xs = [float(self.head_pos[j][0]) for j in js]
+        x0, width = min(xs), max(max(xs) - min(xs), 1e-6)
+        aim = row_aim(bars, float(np.mean([self.head_pos[j][1] for j in js])), self.stage, self.dj_head)
+        for i, f in enumerate(bars):
+            r = math.radians(f.get("rot_deg", 0.0))
+            front = np.array([-math.sin(r), math.cos(r), 0.0])
+            if front[1] < 0:
+                front = -front
+            own = sorted(cells[f["id"]], key=lambda j: float(self.head_pos[j][0]))
+            speed = float(plan_motion(f, self.head_fx[own[0]][1]).get("tilt_speed_dps", 0) or 0)
+            for k, j in enumerate(own):
+                target[j] = {
+                    "row": row,
+                    "bar": i,
+                    "bars": len(bars),
+                    "x": (float(self.head_pos[j][0]) - x0) / width,
+                    "r": k / max(len(own) - 1, 1),
+                    "k": k,
+                    "aim": aim,
+                    "front": front,
+                    "speed": speed or float(DEFAULT_MOTION["tilt_speed_dps"]),
+                }
+        hung = bars[0].get("mount") == "hang"
+        lo, hi = (LOWEST_DOWN_DEG, HIGHEST_DOWN_DEG) if hung else ROW_AIMS[aim]["range"]
+        if not hung and self.stage.get("eye_safety"):
+            lo = max(lo, float(self.stage["audience_min_up_deg"]) + EYE_MARGIN_DEG)
+            hi = max(hi, lo + 2 * SWING_DEG[0])
+        span = self._row_clear(js, lo, hi, target)
+        for j in js:
+            target[j].update(hung=hung, range=span)
+
+    def _row_clear(self, js: list[int], lo: float, hi: float, cells: dict[int, dict]) -> tuple[float, float]:
         """The part of a row's swing (elevations lo..hi) in which none of its beams shines into another fixture of
         the rig (a truss of heads over a row on the floor) nor into a zone the rig keeps beams out of: the widest
         stretch clear of them all. With hardly any room left (CLEAR_LEAST_DEG) the zones alone decide (the user's
@@ -270,7 +282,7 @@ class BarRowMixin:
         into_rig = np.zeros(len(els), dtype=bool)
         into_zone = np.zeros(len(els), dtype=bool)
         for j in js:
-            front = self.row_cell[j]["front"]
+            front = cells[j]["front"]
             d = np.cos(e)[:, None] * front[None, :] + np.sin(e)[:, None] * np.array([0.0, 0.0, 1.0])[None, :]
             if len(others):
                 v = others - np.asarray(self.head_pos[j], dtype=float)  # (O, 3)
@@ -290,17 +302,39 @@ class BarRowMixin:
     def _row_dir_v(self, d, pos: np.ndarray, j: int, role: dict, aim: dict, aim_name: str) -> np.ndarray | None:
         """Where head j's bar points at `pos` (beats) in its row's figure; None for a head of no row, and for a
         movement that plays its own light (the pour)."""
-        c = self.row_cell.get(j)
         movement = role["movement"]
+        c = self.row_cell.get(j)
+        lighting_role = self.head_fx[j][0].get("lighting_role")
+        if (
+            isinstance(lighting_role, str)
+            and lighting_role in mover_roles.ROLES
+            and (movement != "interleave" or c is not None)
+        ):
+            c = self.mover_row_cell.get(j, c)
         if c is None or movement == "pour":
             return None
         level = max(0, min(3, d.intensity))
         pace = max(d.pace, 1.0)
         var = self._path_var(d, movement)
         name = figure_for(movement, role["formation"], var)
-        gain, behind = figure(name, c["bar"], c["bars"], var)
+        config = self.mover_settings.get(lighting_role) if isinstance(lighting_role, str) else None
+        relation = (
+            mover_roles.style(config, d.phrase) if config is not None and lighting_role != "primary_mover" else "follow"
+        )
+        index = c["bars"] - 1 - c["bar"] if relation == "mirror" else c["bar"]
+        gain, behind = figure(name, index, c["bars"], var) if c["bars"] > 1 else (1.0, 0.0)
+        if relation == "opposite":
+            gain = -gain
+        speed = config.speed if config is not None else 1.0
+        if movement == "bed":
+            speed = min(speed, 1.0)
+        offset = (config.phase if config is not None else 0.0) + (2.0 if relation == "complement" else 0.0)
+        # A chase has a steeper peak than a sine; use it when limiting motor speed.
+        slope = 1.5 * math.sqrt(3) * math.pi if name == "chase" else 2 * math.pi
         beat_s = self._beat_s()
         amp = SWING_DEG[level] * (CHASE_SWING if name == "chase" else 1.0)
+        if config is not None:
+            amp *= config.range
         lo, hi = c["range"]
         if c["hung"]:  # down over the crowd, as the phrase's aim says (an aim up: out over the crowd)
             centre = float(aim["el"]) if aim["el"] < 0 else HIGHEST_DOWN_DEG
@@ -310,14 +344,25 @@ class BarRowMixin:
         amp = min(amp, (hi - lo) / 2)
         centre = min(max(centre, lo + amp), hi - amp)
         if movement == "still":  # the figure as a pose, drifting slowly
+            drift = DRIFT_DEG * (config.range if config is not None else 1.0)
+            if config is not None:
+                drift = min(drift, c["speed"] * DRIFT_BEATS * beat_s / (2 * math.pi * speed) * 0.9)
+            if relation == "opposite":
+                drift = -drift
             p = (0.0 if name == "nod" else 0.8 * gain * float(swing(name, 0.25 - behind))) + (
-                DRIFT_DEG / max(amp, 1e-6)
-            ) * np.sin(2 * math.pi * (pos / DRIFT_BEATS - behind))
+                drift / max(amp, 1e-6)
+            ) * np.sin(2 * math.pi * ((pos * speed + offset) / DRIFT_BEATS - behind))
         elif movement in STEPPED:  # four steps a cycle, each landing on its beat
-            nb = max(1, round(STEP_BEATS[level] / pace))
-            amp = min(amp, c["speed"] * nb * beat_s * 0.85)  # a step it lands before the beat after
-            share = min(max(amp / max(c["speed"], 1.0) / (nb * beat_s) * 1.2, 0.25), 1.0)  # of a step: on its way
-            k, frac = np.floor(pos / nb), np.mod(pos / nb, 1.0)
+            nb = max(1, round(STEP_BEATS[level] / pace / speed))
+            if config is None:
+                amp = min(amp, c["speed"] * nb * beat_s * 0.85)
+                share = min(max(amp / max(c["speed"], 1.0) / (nb * beat_s) * 1.2, 0.25), 1.0)
+            else:
+                # The easing traverses one quarter of a figure cycle per step.
+                step_slope = slope * math.pi / 8
+                amp = min(amp, c["speed"] * nb * beat_s * 0.9 / step_slope)
+                share = min(max(amp * step_slope / (c["speed"] * nb * beat_s * 0.9), 0.25), 1.0)
+            k, frac = np.floor((pos + offset) / nb), np.mod((pos + offset) / nb, 1.0)
             x = np.clip((frac - (1 - share)) / share, 0.0, 1.0)
             q = (k + 0.5 - 0.5 * np.cos(math.pi * x)) / 4
             p = gain * swing(name, q - behind)
@@ -325,8 +370,9 @@ class BarRowMixin:
             cycle = CYCLE_BEATS[level] / pace
             if movement == "bed":  # the bed: the row waves along with the heads' sheet, as slowly and as little
                 cycle, amp = max(cycle, BED_CYCLE_BEATS / pace), min(amp, BED_SWING_DEG)
-            amp = min(amp, c["speed"] * cycle * beat_s / (2 * math.pi) * 0.9)
-            p = gain * swing(name, pos / cycle - behind)
+            motor_slope = slope if config is not None else 2 * math.pi
+            amp = min(amp, c["speed"] * cycle * beat_s / (motor_slope * speed) * 0.9)
+            p = gain * swing(name, (pos * speed + offset) / cycle - behind)
         el = np.radians(np.clip(centre + amp * p, lo, hi))
         return np.cos(el)[:, None] * c["front"][None, :] + np.sin(el)[:, None] * np.array([0.0, 0.0, 1.0])[None, :]
 

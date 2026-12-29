@@ -23,7 +23,7 @@ public sealed class RoleTable(RigEditorModel editor)
             apply?.Select("");
         });
         var panel = UI.VStack(8,
-            UI.Text(L("Mover roles affect some movements in ordinary shows; other role behavior is not ready yet. Room fixtures still respond to the show and blackout."),
+            UI.Text(L("Mover and wash roles affect some ordinary shows; other role behavior is not ready yet. Room fixtures still respond to the show and blackout."),
                 Font.Callout).Foreground(Tint.Orange).Wrap(),
             UI.Text(L("Unmounting a fixture removes its role when the rig is saved."), Font.Caption).Secondary().Wrap(),
             UI.Row(L("Apply to selected"), apply),

@@ -18,6 +18,7 @@ import math
 import numpy as np
 
 from amadeus.director.decision import Decision
+from amadeus.engine import mover_roles
 from amadeus.engine.motion import plan_motion
 
 INTERLEAVE_CYCLE_BEATS = 8  # a figure per two bars: …
@@ -56,17 +57,29 @@ class InterleaveMixin:
         """0: the odd heads of the row (1, 3, 5…, counted from stage left), 1: the even ones."""
         return int(role["idx"]) % 2
 
+    def _interleave_clock(self, d: Decision, pos, j: int):
+        lighting_role = self.head_fx[j][0].get("lighting_role")
+        config = self.mover_settings.get(lighting_role) if isinstance(lighting_role, str) else None
+        relation = (
+            mover_roles.style(config, d.phrase) if config is not None and lighting_role != "primary_mover" else "follow"
+        )
+        speed = config.speed if config is not None else 1.0
+        # Keep whole-beat cycles and a full dark travel gap; flash slots retain their independent safety limit.
+        cycle = max(2 * INTERLEAVE_GAP_BEATS, 2 * round(INTERLEAVE_CYCLE_BEATS / speed / 2))
+        offset = (config.phase if config is not None else 0.0) + (2.0 if relation == "complement" else 0.0)
+        return pos - self._interleave_start(d) + offset, cycle, config, relation
+
     def interleave_light(self, d: Decision, t: float, j: int, role: dict) -> float:
         """Head j's level at t: lit in its half's slots (hit, held, let go), dark in the other half's, and dark
         through the gap in which its half travels."""
         beat, phase, _ = self.beat_info(t)
-        pos = beat + phase - self._interleave_start(d)
+        pos, cycle_beats, _, _ = self._interleave_clock(d, beat + phase, j)
         if pos < 0:
             return 0.0
         half = self._interleave_half(role)
-        q = pos % INTERLEAVE_CYCLE_BEATS
-        cycle = int(pos // INTERLEAVE_CYCLE_BEATS)
-        if cycle % 2 == half and q >= INTERLEAVE_CYCLE_BEATS - INTERLEAVE_GAP_BEATS:
+        q = pos % cycle_beats
+        cycle = int(pos // cycle_beats)
+        if cycle % 2 == half and q >= cycle_beats - INTERLEAVE_GAP_BEATS:
             return 0.0  # its half is moving to the next place
         slot = self.interleave_slot(d)
         k = int(pos // slot)
@@ -96,17 +109,22 @@ class InterleaveMixin:
     def _interleave_dir_v(self, d: Decision, pos: np.ndarray, j: int, role: dict, aim_name: str) -> np.ndarray:
         """Head j's direction at musical positions `pos` (beats): its half's current place, which changes at the
         start of each gap its half sits out (the target jumps; the motor travels in the dark)."""
-        rel = np.asarray(pos, dtype=float) - self._interleave_start(d)
+        rel, cycle_beats, config, relation = self._interleave_clock(d, np.asarray(pos, dtype=float), j)
         half = self._interleave_half(role)
         # the gaps so far: one at beat 6 of every cycle, the first cycle's for half 0, the next for half 1, …
-        gaps = np.maximum(np.floor((rel + INTERLEAVE_GAP_BEATS) / INTERLEAVE_CYCLE_BEATS), 0).astype(np.int64)
+        gaps = np.maximum(np.floor((rel + INTERLEAVE_GAP_BEATS) / cycle_beats), 0).astype(np.int64)
         moves = (gaps + 1 - half) // 2  # how many times this half has moved
         sign = np.where(moves % 2 == 0, 1.0, -1.0) * (1.0 if half == 0 else -1.0)
         aim = self._fit_aim(aim_name, self.head_pos[j])
-        turn = self._interleave_turn_deg(j)
-        slide = INTERLEAVE_SLIDE_DEG * np.sin(2 * math.pi * rel / INTERLEAVE_SLIDE_BEATS)
+        extent = min(config.range, 1.0) if config is not None else 1.0
+        turn = self._interleave_turn_deg(j) * extent
+        slide = INTERLEAVE_SLIDE_DEG * extent * np.sin(2 * math.pi * rel / INTERLEAVE_SLIDE_BEATS)
         levels = np.asarray(INTERLEAVE_LEVELS)
         v = levels[np.mod(moves + half, len(levels))]
+        if relation in ("mirror", "opposite"):
+            sign = -sign
+        if relation == "opposite":
+            v = -v
         az = aim["az"] + sign * turn + slide
-        el = aim["el"] + v * aim["el_amp"]
+        el = aim["el"] + v * aim["el_amp"] * extent
         return self._direction_v(az, el)

@@ -6,10 +6,16 @@ import numpy as np
 import pytest
 
 from amadeus.director import RuleDirector, direct
+from amadeus.director.cinematic import CinematicDirector
+from amadeus.director.lightshow import LightshowDirector
+from amadeus.director.timecode import TimecodeDirector
 from amadeus.engine import Engine, motion, mover_roles
 from amadeus.library import fixtures as fxlib
 from amadeus.rig.loader import load_rig_dict
+from amadeus.show import prefs
+from amadeus.timecode import tape
 from tests.synthetic import synthetic_analysis
+from tests.test_cinematic import cinematic_analysis
 
 
 @pytest.fixture(scope="module")
@@ -104,14 +110,218 @@ def test_beat_paths_also_follow_mover_settings(engines):
         assert not np.allclose(original, engines[role]._head_dir_v(decision, ts, 0))
 
 
-@pytest.mark.parametrize("movement", ("pour", "interleave"))
-def test_paths_with_their_own_blackout_keep_their_clock(engines, movement):
-    ts = np.arange(2.0, 10.0, 0.1)
+@pytest.mark.parametrize(("field", "value"), (("range", 0.4), ("speed", 0.5), ("phase", 2.0)))
+@pytest.mark.parametrize("clock", ("beat", "flow"))
+def test_tilt_wave_uses_each_mover_setting(engines, monkeypatch, field, value, clock):
+    e = engines["secondary_mover"]
+    decision = replace(e.plan[0], movement="tilt_wave", formation="sync", move_clock=clock)
+    ts = np.arange(2.0, 10.0, 0.05)
+    initial = mover_roles.Settings(0.75, 1, 0, "follow")
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", initial)
+    before = e._head_dir_v(decision, ts, 0)
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", replace(initial, **{field: value}))
+    assert not np.allclose(before, e._head_dir_v(decision, ts, 0))
+
+
+def test_tilt_wave_preserves_default_and_respects_supporting_styles_and_safety(engines, monkeypatch):
+    ts = np.arange(2.0, 10.0, 0.05)
     base = engines[None]
-    decision = replace(base.plan[0], movement=movement, move_clock="beat")
+    decision = replace(base.plan[0], movement="tilt_wave", formation="mirror", move_clock="beat")
     original = base._head_dir_v(decision, ts, 0)
-    for role in ("secondary_mover", "tertiary_mover"):
-        assert np.allclose(original, engines[role]._head_dir_v(decision, ts, 0))
+    assert np.array_equal(original, engines["default"]._head_dir_v(decision, ts, 0))
+    assert np.array_equal(original, engines["primary_mover"]._head_dir_v(decision, ts, 0))
+
+    e = engines["secondary_mover"]
+    follow = mover_roles.Settings(0.75, 1, 0, "follow")
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", follow)
+    before = e._head_dir_v(decision, ts, 0)
+    for style in ("opposite", "complement"):
+        monkeypatch.setitem(e.mover_settings, "secondary_mover", replace(follow, style=style))
+        assert not np.allclose(before, e._head_dir_v(decision, ts, 0))
+    monkeypatch.setitem(e.stage, "eye_safety", True)
+    guarded = e._head_dir_v(decision, ts, 0)
+    assert np.allclose(guarded, e._eye_safe_v(guarded, e.head_pos[0][2]))
+
+
+def test_tilt_wave_mirror_reflects_a_role_group(engines, tmp_path, monkeypatch):
+    base = engines["secondary_mover"]
+    monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path)
+    fixtures = [
+        {
+            "id": f"h{k}",
+            "fixture": "claypaky/sharpy",
+            "universe": 1,
+            "address": 1 + k * 20,
+            "x": x,
+            "z_m": 3.0,
+            "mount": "hang",
+            "lighting_role": "secondary_mover",
+        }
+        for k, x in enumerate((0.2, 0.8))
+    ]
+    e = Engine(base.a, list(base.plan), load_rig_dict({"fixtures": fixtures}), real_output=True)
+    decision = replace(e.plan[0], movement="tilt_wave", formation="fan", move_clock="beat")
+    ts = np.arange(2.0, 10.0, 0.05)
+    follow = mover_roles.Settings(0.75, 1, 0, "follow")
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", follow)
+    before = e._head_dir_v(decision, ts, 0)
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", replace(follow, style="mirror"))
+    assert not np.allclose(before, e._head_dir_v(decision, ts, 0))
+
+
+def test_tilt_wave_role_settings_change_rendered_dmx(engines, tmp_path, monkeypatch):
+    base = engines["secondary_mover"]
+    monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path)
+    plan = [replace(d, movement="tilt_wave", formation="sync", move_clock="beat") for d in base.plan]
+    rig = {
+        "fixtures": [
+            {
+                "id": "head",
+                "fixture": "claypaky/sharpy",
+                "universe": 1,
+                "address": 1,
+                "x": 0.5,
+                "z_m": 3.0,
+                "mount": "hang",
+                "lighting_role": "secondary_mover",
+            }
+        ],
+        "stage": {"width_m": 6.0, "ceiling_m": 5.0},
+    }
+    original = Engine(base.a, list(plan), load_rig_dict(rig), real_output=True)
+    rig["mover_roles"] = {"secondary_mover": {"range": 0.4, "speed": 0.5, "phase": 2, "style": "follow"}}
+    edited = Engine(base.a, list(plan), load_rig_dict(rig), real_output=True)
+    assert any(not np.array_equal(a, b) for a, b in zip(original.goals["head"], edited.goals["head"], strict=True))
+    outputs = []
+    for e in (original, edited):
+        frames = []
+        for t in (2.0, 4.0, 6.0, 8.0):
+            frame = bytearray(512)
+            fxlib.patch(frame, e.rig["fixtures"][0], e.render(t)[1])
+            frames.append(frame)
+        outputs.append(frames)
+    assert outputs[0] != outputs[1]
+
+
+@pytest.mark.parametrize(("field", "value"), (("range", 0.4), ("speed", 0.5), ("phase", 2.0)))
+def test_pour_uses_mover_settings_without_shortening_its_safe_cycle(engines, monkeypatch, field, value):
+    e = engines["secondary_mover"]
+    d = replace(e.plan[0], movement="pour", formation="sync", grouping="unison", move_clock="beat")
+    role = e._role(d, 0)
+    aim = e._aim_name(d.aim, 0)
+    pos = np.arange(2.0, 30.0, 0.05)
+    initial = mover_roles.Settings(1, 1, 0, "follow")
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", initial)
+    before = e._pour_dir_v(d, pos, 0, role, aim)
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", replace(initial, **{field: value}))
+    assert not np.allclose(before, e._pour_dir_v(d, pos, 0, role, aim))
+    _, period = e._pour_cycle(d, pos, 0, role)
+    assert period >= e._pour_period(d)
+
+
+def test_pour_role_light_stays_dark_when_the_head_returns(engines, monkeypatch):
+    e = engines["secondary_mover"]
+    d = replace(e.plan[0], movement="pour", formation="sync", grouping="unison", move_clock="beat")
+    role = e._role(d, 0)
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", mover_roles.Settings(0.5, 0.5, 1.5, "follow"))
+    ts = np.arange(d.start + 0.1, d.start + 30.0, 0.01)
+    beat, phase, _ = e._beat_info_v(ts)
+    dirs = e._pour_dir_v(d, beat + phase, 0, role, e._aim_name(d.aim, 0))
+    jumps = np.flatnonzero(np.diff(dirs[:, 2]) > 0.2) + 1
+    assert len(jumps) > 0
+    assert all(e.pour_light(d, float(ts[k]), 0, role) == 0 for k in jumps)
+
+
+@pytest.mark.parametrize("speed", (0.25, 2.0))
+def test_interleave_role_clock_keeps_figure_changes_dark_and_limits_flashes(engines, monkeypatch, speed):
+    e = engines["secondary_mover"]
+    d = replace(e.plan[0], movement="interleave", formation="sync", grouping="unison", move_clock="beat")
+    role = e._role(d, 0)
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", mover_roles.Settings(0.5, speed, 0.5, "follow"))
+    ts = np.arange(d.start + 0.1, d.start + 25.0, 0.01)
+    beat, phase, _ = e._beat_info_v(ts)
+    dirs = e._interleave_dir_v(d, beat + phase, 0, role, e._aim_name(d.aim, 0))
+    jumps = np.flatnonzero(np.linalg.norm(np.diff(dirs, axis=0), axis=1) > 0.1) + 1
+    assert len(jumps) > 0
+    assert all(e.interleave_light(d, float(ts[k]), 0, role) == 0 for k in jumps)
+    assert e.interleave_slot(d) == engines[None].interleave_slot(d)
+
+
+@pytest.mark.parametrize("movement", ("bed", "twister"))
+@pytest.mark.parametrize(("field", "value"), (("range", 0.4), ("speed", 0.5), ("phase", 2.0)))
+def test_synchronized_movement_uses_mover_settings(engines, monkeypatch, movement, field, value):
+    e = engines["secondary_mover"]
+    d = replace(e.plan[0], movement=movement, formation="sync", grouping="unison", move_clock="beat")
+    ts = np.arange(2.0, 30.0, 0.05)
+    initial = mover_roles.Settings(1, 1, 0, "follow")
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", initial)
+    before = e._head_dir_v(d, ts, 0)
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", replace(initial, **{field: value}))
+    after = e._head_dir_v(d, ts, 0)
+    assert not np.allclose(before, after)
+    assert np.isfinite(after).all()
+    assert np.allclose(np.linalg.norm(after, axis=1), 1.0, atol=1e-6)
+
+
+@pytest.mark.parametrize("program", ("cinematic", "lightshow", "timecode", "ambience"))
+def test_special_program_mover_settings_reach_dmx_without_retiming_cues(tmp_path, monkeypatch, program):
+    monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path / "trajectories")
+    monkeypatch.setattr(tape, "DIR", tmp_path / "shows")
+    a = synthetic_analysis() if program == "ambience" else cinematic_analysis()
+    if program in ("lightshow", "timecode"):
+        a.genre = "rock"
+    director = {
+        "cinematic": CinematicDirector,
+        "lightshow": LightshowDirector,
+        "timecode": TimecodeDirector,
+        "ambience": RuleDirector,
+    }[program]()
+    plan = direct(a, director, verbose=False)
+    if program == "ambience":
+        plan = prefs.ambience(plan, "on")
+    fixtures = [
+        {
+            "id": f"h{k}", "fixture": "claypaky/sharpy", "address": 1 + k * 20,
+            "universe": 1, "mount": "hang", "x": 0.2 + k * 0.3,
+            **({"lighting_role": "secondary_mover"} if k < 2 else {}),
+        }
+        for k in range(3)
+    ]  # fmt: skip
+    settings = {"range": 1, "speed": 1, "phase": 0, "style": "follow"}
+    rig = {
+        "stage": {"width_m": 6.0, "ceiling_m": 5.0},
+        "fixtures": fixtures,
+        "mover_roles": {"secondary_mover": settings},
+    }
+    original = Engine(a, list(plan), load_rig_dict(rig), real_output=True)
+    ts = np.arange(2.0, 30.0, 0.1)
+    initial = original.mover_settings["secondary_mover"]
+    baseline = original._head_dirs_v(ts, 0)
+    for field, value in (("range", 0.4), ("speed", 0.5), ("phase", 2.0), ("style", "opposite")):
+        monkeypatch.setitem(original.mover_settings, "secondary_mover", replace(initial, **{field: value}))
+        assert not np.allclose(baseline, original._head_dirs_v(ts, 0)), field
+    monkeypatch.setitem(original.mover_settings, "secondary_mover", initial)
+    if program == "timecode":
+        show_path = tape.save(tape.path_for(a.path, original.rig), original.tc_tape)
+        saved_show = tape.load(show_path)
+        assert saved_show["cues"]
+        saved_show["cues"] = saved_show["cues"][1:]
+        tape.save(show_path, saved_show)
+    edited_settings = {"range": 0.4, "speed": 0.5, "phase": 2, "style": "opposite"}
+    edited = Engine(
+        a, list(plan), load_rig_dict({**rig, "mover_roles": {"secondary_mover": edited_settings}}), real_output=True
+    )
+    assert original.program == edited.program == program
+    assert any(not np.array_equal(a, b) for a, b in zip(original.goals["h0"], edited.goals["h0"], strict=True))
+    assert all(np.array_equal(a, b) for a, b in zip(original.goals["h2"], edited.goals["h2"], strict=True))
+    if program != "ambience":
+        assert np.array_equal(original.cine_moves, edited.cine_moves)
+    if program == "timecode":
+        assert edited.tc_tape == saved_show == tape.load(show_path)
+    before, after = bytearray(512), bytearray(512)
+    fxlib.patch(before, original.rig["fixtures"][0], original.render(5.0)[1])
+    fxlib.patch(after, edited.rig["fixtures"][0], edited.render(5.0)[1])
+    assert before != after
 
 
 def test_role_settings_change_output_and_mirror_the_path(engines, monkeypatch):

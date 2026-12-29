@@ -34,7 +34,7 @@ from amadeus.engine.growl import GrowlMixin
 from amadeus.engine.interleave import InterleaveMixin
 from amadeus.engine.lasers import LasersMixin
 from amadeus.engine.lead import LeadMixin
-from amadeus.engine.looks import DROP_DARK_FROM, XFADE, LooksMixin
+from amadeus.engine.looks import DROP_DARK_FROM, TERTIARY_WASH_LEVEL, XFADE, LooksMixin
 from amadeus.engine.motion import DMX_LEAD_S, MOTION_FPS, MotionMixin, camera_heads
 from amadeus.engine.party_lasers import PartyLasersMixin
 from amadeus.engine.rings import RingsMixin
@@ -129,6 +129,19 @@ class Engine(
         self.heads = sorted(
             [e for e in rig["elements"] if e["kind"] == "head" and not e.get("uplight")], key=lambda e: e["x"]
         )
+        fixture_roles = {f["id"]: f.get("lighting_role") for f in rig["fixtures"]}
+        wash_roles = ("primary_wash", "secondary_wash", "tertiary_wash")
+        wash_elements = [e for e in rig["elements"] if e["kind"] in ("par", "head")]
+        self.wash_roles = {
+            e["id"]: fixture_roles.get(e["fixture"])
+            for e in wash_elements
+            if fixture_roles.get(e["fixture"]) in wash_roles
+        }
+        tertiary = sorted(
+            (e for e in wash_elements if self.wash_roles.get(e["id"]) == "tertiary_wash"),
+            key=lambda e: e["x"],
+        )
+        self.wash_gradient = {e["id"]: k / max(len(tertiary) - 1, 1) for k, e in enumerate(tertiary)}
         defs = {f["id"]: fxlib.get(f["fixture"]) for f in rig["fixtures"]}
         self.wheels = {e["id"]: defs[e["fixture"]] for e in rig["elements"] if fxlib.has_wheel(defs[e["fixture"]])}
         # a stand-in (`plays_as`) shows the colour the model it replaces would: that wheel's slot, then its own nearest
@@ -370,12 +383,14 @@ class Engine(
         i, d = self.decision_at(t)
         if self.program == AMBIENCE:
             states = self._ambience_scene(t)
+            self._special_wash_roles(states, t)
             self._caps(states)
             return i, self._finish(states, t, peek)
         if self.program:
             states = self._cinematic_scene(t)
             self._blinders(t, states)
             self._uplight_states(d, t, states)
+            self._special_wash_roles(states, t)
             for eid in (*self.blinder_ids, *self.uplight_ids):
                 states[eid].dimmer *= self.rig["safety"]["master"]
             self._party_lasers(i, d, states)
@@ -413,6 +428,7 @@ class Engine(
                     m.white = max(states[fid].white, (1 - k) * was_white)
             states = self._wheel_colours(mixed, states)
         up = {eid: dataclasses.replace(states[eid]) for eid in self.uplight_ids}
+        tertiary = {eid: dataclasses.replace(states[eid]) for eid in self.wash_gradient}
         dark = self._dark_heads(d)  # heads the look keeps dark wait for their moment through rolls and returns
         moving = {e["id"] for e in self.heads} if ahead is not None else dark
         self._shimmer(d, t, states, skip=dark | set(self.uplight_ids))
@@ -422,6 +438,17 @@ class Engine(
         self._drop_moment(t, states)
         states.update(up)  # the wall uplighters keep to their run: no roll, kick return or drop flash lights them
         self._tubes(d, t, states)  # LED tubes: the look's light spread along their cells (engine/tubes.py)
+        safe = self.rig["safety"]["master"]
+        for eid, before in tertiary.items():
+            st = states[eid]
+            if safe <= 0:
+                st.dimmer = st.white = 0.0
+                continue
+            for name in ("dimmer", "white"):
+                old, new = getattr(before, name), getattr(st, name)
+                if new > old:
+                    new = old + (new - old) * TERTIARY_WASH_LEVEL * safe
+                setattr(st, name, min(new, safe))
         self._party_lasers(i, d, states)
         self._caps(states)  # each group under the ceiling set for it on the rig
         return i, self._finish(states, t, peek)

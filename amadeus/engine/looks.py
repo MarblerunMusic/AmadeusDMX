@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import bisect
+import colorsys
 import math
 
 import numpy as np
@@ -33,6 +34,8 @@ from amadeus.library import gobos, strobe
 from amadeus.rig import geometry, sections
 
 XFADE = 0.6  # seconds of crossfade between scenes at phrase boundaries
+WASH_COLOUR_WINDOW = 8.0
+TERTIARY_WASH_LEVEL = 0.5
 
 
 DROP_DARK_FROM = 0.35  # drop size (the show arc's knob) from which the breath of darkness comes in, full at 1
@@ -1073,6 +1076,51 @@ class LooksMixin:
             cache[key] = {eid: r for r, eid in enumerate(sorted(xs, key=lambda e: xs[e]))}
         return cache[key]
 
+    def _wash_background_colours(self, t: float):
+        """Average recent phrase colours over a rolling window, including across short phrases."""
+        left, right = t - WASH_COLOUR_WINDOW, t
+        k = max(0, bisect.bisect_right(self.starts, left) - 1)
+        total = np.zeros((2, 3))
+        while left < right:
+            end = min(right, self.starts[k + 1]) if k + 1 < len(self.starts) else right
+            cols = self._colours(self.plan[k])
+            total += np.asarray((cols[0], cols[2 % len(cols)])) * max(0.0, end - left)
+            left = end
+            if k + 1 < len(self.starts):
+                k += 1
+        return total / WASH_COLOUR_WINDOW
+
+    def _special_wash_roles(self, states: dict[str, State], t: float) -> None:
+        """Shape special-program washes without changing their cue or blackout timing."""
+        background = contrast = None
+        for eid, role in self.wash_roles.items():
+            st = states[eid]
+            rgb = (st.r, st.g, st.b)
+            if role == "secondary_wash":
+                h, s, v = colorsys.rgb_to_hsv(*rgb)
+                st.r, st.g, st.b = colorsys.hsv_to_rgb((h + 0.5) % 1.0, s, v)
+            elif role == "tertiary_wash":
+                mechanical = eid in self.wheels or eid in self.wheel_as
+                mixer = self.program == "ambience" and eid in self.amb_mixers
+                colour_share = min((max(rgb) - min(rgb)) / 0.1, 1.0)
+                if colour_share and (not mechanical or mixer):
+                    position = self.wash_gradient[eid]
+                    if self.program == "ambience":
+                        target = self._amb_colour(t, 0.33 * position)
+                    else:
+                        if background is None:
+                            background, contrast = self._wash_background_colours(t)
+                        target = _lerp(background, contrast, position * 0.5)
+                    st.r, st.g, st.b = _lerp(rgb, target, colour_share)
+                if self.program != "ambience" and self.uncle_joe and eid in self.uplight_ids:
+                    st.dimmer = self._joe_dimmer(st.dimmer, TERTIARY_WASH_LEVEL, 1.0)
+                else:
+                    st.dimmer *= TERTIARY_WASH_LEVEL
+                st.white *= TERTIARY_WASH_LEVEL
+            if self.program != "ambience" and eid not in self.uplight_ids:
+                st.dimmer *= self.rig["safety"]["master"]
+                st.white *= self.rig["safety"]["master"]
+
     def _scene(self, d: Decision, t: float) -> dict[str, State]:
         """Render one look from its layers: par base, par accent, trigger, head light/colour, dynamics."""
         cols = self._colours(d)
@@ -1108,15 +1156,18 @@ class LooksMixin:
         pairs = next(iter(self.par_pair.values()))[1] if self.par_pair else 1
         sparkle = (hits * 7 + 3) % max(pairs, 1)
         for f in self.pars:
+            secondary = self.wash_roles.get(f["id"]) == "secondary_wash"
+            par_base, par_accent = (accent, base) if secondary else (base, accent)
+            par_cols = cols[2:] + cols[:2] if secondary else cols
             k = self.order[f["id"]]
             pair = self.par_pair.get(f["id"], (k, n))[0]  # mirrored pars play as one
             slot = self.turn.get(f["id"], (k, n))[0]
-            col = _mix(cols, ((beat + phase) / 32 + pair / pairs) % 1.0) if d.par_base == "fade" else base
-            acc = accent
-            if d.par_base == "sides" and not self.outer.get(
-                f["id"], True
+            col = _mix(par_cols, ((beat + phase) / 32 + pair / pairs) % 1.0) if d.par_base == "fade" else par_base
+            acc = par_accent
+            if (
+                d.par_base == "sides" and f["id"] not in self.wash_roles and not self.outer.get(f["id"], True)
             ):  # inner pairs in the accent, hits in the base
-                col, acc = accent, base
+                col, acc = par_accent, par_base
             dim = base_level
             a = d.par_accent
             tac_voice = False
@@ -1127,15 +1178,15 @@ class LooksMixin:
                 if voice == "growl" and growl is None:  # the growl rests: the drums, with the others
                     voice = "both"
                 if growl is not None:  # dubstep's main group: the growl, pulse by pulse, dark between
-                    dim, col = growl[0], cols[growl[1] % len(cols)]
+                    dim, col = growl[0], par_cols[growl[1] % len(par_cols)]
                     tac_voice = True  # (no kick flash on top: it plays the growl, not the kick)
                 elif run is not None and f["id"] in run[0]:  # a kick run: the waterfall, then the landing
                     v = run[0][f["id"]]
-                    col = (base if voice == "boom" else acc) if run[1] else acc
+                    col = (par_base if voice == "boom" else acc) if run[1] else acc
                     dim = low + (1 - low) * v
                 elif dance:  # cumbia: its section's colour of the fiesta (one light: the boom's, the cha's)
                     one = voice if voice != "both" else ("tac" if tac > boom else "boom")
-                    col = self._dance_colour(cols, one, slot, t, d.trigger)
+                    col = self._dance_colour(par_cols, one, slot, t, d.trigger)
                     dim = low + (1 - low) * {"boom": boom, "tac": tac}.get(voice, max(boom, tac))
                     tac_voice = voice == "tac"
                 elif voice == "both":  # one light plays both: the boom, and the tac in the accent colour
@@ -1175,7 +1226,7 @@ class LooksMixin:
                     glow = float(self.lead_s[j]) * math.exp(-(t - self.lead_t[j]) / MELODY_TAU)
                     if glow > dim:
                         pc = int(self.lead_pc[fr])
-                        col, dim = (cols[pc % len(cols)] if pc >= 0 else acc), max(base_level, glow)
+                        col, dim = (par_cols[pc % len(par_cols)] if pc >= 0 else acc), max(base_level, glow)
             if rise:  # brighter and whiter towards the drop
                 col = _lerp(col, (1.0, 1.0, 1.0), 0.6 * progress**2)
                 dim = dim * (0.45 + 0.55 * progress) + 0.15 * progress
@@ -1196,28 +1247,34 @@ class LooksMixin:
             env, hit = self._note(head_trig, t)
         rank, nh = self._x_rank(self.heads), len(self.heads)
         for j, f in enumerate(self.heads):
+            secondary = self.wash_roles.get(f["id"]) == "secondary_wash"
+            head_base, head_accent = (accent, base) if secondary else (base, accent)
+            head_cols = cols[2:] + cols[:2] if secondary else cols
             fixture_d = self._mover_decision(d, j)
             fixture_grouping = self._fixture_grouping(fixture_d, j)
             head_pattern = pattern if fixture_grouping == "unison" else "all"
             role = self._role(d, j)
             hc = d.head_color
-            if fixture_grouping == "split" and not self._featured(fixture_d, j):
+            if fixture_grouping == "split" and f["id"] not in self.wash_roles and not self._featured(fixture_d, j):
                 hc = {"base": "accent", "white": "accent", "accent": "base"}.get(hc, hc)
             cv = self.colour_variety
             step = bar // 4 if cv is not None and cv < 0.5 else bar  # little colour variety: a slower cycle
             slot = self.turn.get(f["id"], (j, nh))[0]  # a section plays as one, left and right alike
-            cycle = cols[(slot + step) % len(cols)]
-            side = base if self.outer.get(f["id"], True) else accent  # outer pairs | inner pairs, mirrored
+            cycle = head_cols[(slot + step) % len(head_cols)]
+            side = head_base if f["id"] in self.wash_roles or self.outer.get(f["id"], True) else head_accent
             wave = None  # a colour wave's crest at this head (0..1)
             if hc in ("wave", "wave_accent"):  # the base colour, the wave's colour passing through
                 wave = self._colour_wave(t, rank[f["id"]], nh)
-                crest = accent if hc == "wave_accent" or min(base) >= WAVE_WHITE_BASE else (1.0, 1.0, 1.0)
+                crest = head_accent if hc == "wave_accent" or min(head_base) >= WAVE_WHITE_BASE else (1.0, 1.0, 1.0)
                 if f["id"] in getattr(self, "wheel_heads", {}):
-                    col = self._wheel_wave(d, t, f["id"], rank[f["id"]], nh, base, crest)
+                    col = self._wheel_wave(d, t, f["id"], rank[f["id"]], nh, head_base, crest)
                 else:
-                    col = _lerp(base, crest, wave)
+                    col = _lerp(head_base, crest, wave)
             else:
-                col = {"base": base, "accent": accent, "white": (1.0, 1.0, 1.0), "cycle": cycle, "sides": side}[hc]
+                col = {
+                    "base": head_base, "accent": head_accent, "white": (1.0, 1.0, 1.0),
+                    "cycle": cycle, "sides": side,
+                }[hc]
             hl = d.head_light
             bed = role["movement"] == "bed"
             if bed and hl != "breathe":  # the bed is a sheet of steady beams (or one breathing with the music)
@@ -1279,9 +1336,9 @@ class LooksMixin:
             if layer == "base":  # a soft carpet of light in the base colour, under the accents
                 glow = getattr(d, "base_glow", "low")
                 dim = {"low": 0.18, "medium": 0.35}.get(glow, 0.1 + 0.35 * float(self.breath[self._frame(t)]))
-                col = base
-            elif layer == "accent" and hc == "base":
-                col = accent  # accents stand out from the carpet
+                col = head_base
+            elif layer == "accent" and hc == "base" and f["id"] not in self.wash_roles:
+                col = head_accent
             if fixture_grouping == "solo" and not self._featured(fixture_d, j):
                 dim = 0.0  # the others wait dark: one beam in the room
             elif fixture_grouping == "chase":  # one group lit per beat, in turn
@@ -1291,20 +1348,20 @@ class LooksMixin:
             if voice == "growl" and growl is None:  # the growl rests: the drums, with the others
                 voice = "both"
             if growl is not None:  # dubstep's main group: the growl, pulse by pulse, dark between
-                dim, col = growl[0], cols[growl[1] % len(cols)]
+                dim, col = growl[0], head_cols[growl[1] % len(head_cols)]
             elif voice:  # boom-tac: the head's group plays its voice (the tac in the accent colour)
                 low = BOOM_TAC_HEAD_BASE * (1 - (1 - BREATHER_GLOW) * pause)
                 dim = low + (1 - low) * {"boom": boom, "tac": tac}.get(voice, max(boom, tac))
                 if dance:  # cumbia: its section's colour of the fiesta
                     one = voice if voice != "both" else ("tac" if tac > boom else "boom")
-                    col = self._dance_colour(cols, one, slot, t, d.trigger)
+                    col = self._dance_colour(head_cols, one, slot, t, d.trigger)
                 elif voice == "tac":
-                    col = accent
-                elif voice == "boom" and col == accent:
-                    col = base
+                    col = head_accent
+                elif voice == "boom" and col == head_accent:
+                    col = head_base
                 if run is not None and f["id"] in run[0]:  # a kick run: the waterfall (accent), then the landing
                     dim = low + (1 - low) * run[0][f["id"]]
-                    col = accent if not run[1] or voice == "tac" else base
+                    col = head_accent if not run[1] or voice == "tac" else head_base
             if rise:
                 dim *= 0.4 + 0.6 * progress
             strobing = gate is not None and layer != "base" and not voice
@@ -1356,6 +1413,13 @@ class LooksMixin:
             self._stars(d, t, out)
         self._accents(d, t, out, accent)
         self._uplight_states(d, t, out)  # (engine/uplights.py: their level is the phrase's, set just below)
+        if self.wash_gradient:
+            background, contrast = self._wash_background_colours(t)
+            for fid, position in self.wash_gradient.items():
+                st = out[fid]
+                st.r, st.g, st.b = _lerp(background, contrast, position * 0.5)
+                st.dimmer *= TERTIARY_WASH_LEVEL
+                st.white *= TERTIARY_WASH_LEVEL
         level = d.intensity if getattr(d, "brightness", -1) < 0 else d.brightness
         safe = self.rig["safety"]["master"]
         master = INTENSITY_MASTER[max(0, min(3, level))]
