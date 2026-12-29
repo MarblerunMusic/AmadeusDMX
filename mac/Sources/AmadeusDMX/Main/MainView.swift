@@ -25,6 +25,7 @@ struct MainView: View {
                     } else {
                         switch model.section {
                         case .show: ShowView(stage: stage, os2l: os2l)
+                        case .songs: SongsView()
                         case .dmx: DMXPage()
                         case .bench: BenchPage()
                         case .rig: RigView()
@@ -104,7 +105,7 @@ struct MainView: View {
             return "set “\(model.dmxSetName)”"
         case .bench:
             return "set “\(model.benchSetName)”"
-        case .engine, .settings:
+        case .songs, .engine, .settings:
             return ""
         case .show:
             break

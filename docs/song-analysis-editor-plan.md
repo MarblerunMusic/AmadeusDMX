@@ -93,13 +93,15 @@ capabilities.
 ### Planned song identity and recovery
 
 The user chose automatic embedded IDs during preparation, and chose not to compare audio to validate an ID. On
-Windows, offline preparation now writes an ID into supported music files before analysing them. Shared section
+Windows and macOS, offline preparation now writes an ID into supported music files before analysing them. Shared section
 edits, genre choices and analysis, instrument and show caches follow this ID across moves and metadata changes.
 Making a copy independent gives it a new ID that keeps using the original's analysis and instruments. Linked,
 read-only or unsupported files are prepared untouched and keep byte- and location-based behavior. The user accepted
-that existing test edits and caches may no longer be recognized after tagging.
-Windows ID lookups require the bundled tag helper; a source checkout can build it with
-`dotnet build windows\AmadeusTags\AmadeusTags.csproj`, or set `AMADEUS_TAGGER` to a built helper. A missing helper
+that existing test edits and caches may no longer be recognized after tagging. macOS tags songs the same way, but
+cannot lock a file while doing it: the previous file's bytes are checked after the tagged copy takes its place,
+and kept beside the song if they changed meanwhile.
+ID lookups require the bundled tag helper; a source checkout can build it with
+`dotnet build windows/AmadeusTags/AmadeusTags.csproj`, or set `AMADEUS_TAGGER` to a built helper. A missing helper
 is reported rather than silently ignoring IDs. Files the helper cannot read use byte-based choices and log a warning.
 
 - A versioned Amadeus ID identifies a set of edits, not the audio itself. Store it in a dedicated custom metadata
@@ -280,6 +282,8 @@ is reported rather than silently ignoring IDs. Files the helper cannot read use 
   The attached reference shows a large upper grid with a thin section strip and waveform along the bottom; use it as
   a layout reference, not a requirement to copy another product.
 - [ ] Bring the waveform and form editor, including the reserved lighting-editor area, to Mac.
+  Written (with the Songs page, preparation, VirtualDJ lists and beatgrid setting), but not yet compiled or tried
+  on a Mac.
 - [x] Complete section editing beyond the Windows features above: create sections outside the analysed form,
   settle full-song coverage and review the section vocabulary and lighting meanings with the user.
   Windows extends the first and last displayed sections to the track edges, so the whole song is covered and new
@@ -333,6 +337,7 @@ is reported rather than silently ignoring IDs. Files the helper cannot read use 
   Refresh estimates after preparation, keep visible identical copies in sync, and pause background loading while
   a show or preparation is running.
 - [ ] Bring the genre controls to Mac. The user considers the current genre selection sufficient for now.
+  Written, but not yet compiled or tried on a Mac.
 - [x] Verify the chosen genre is respected by live set-genre behavior and single-track/timecode generation, including
   its effect on song-vs-club form and cached shows, without overwriting manual section edits.
   A deliberately selected named show still takes precedence for lighting style, without changing the saved genre or

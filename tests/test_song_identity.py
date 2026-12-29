@@ -6,6 +6,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import types
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -25,7 +26,11 @@ def _change_wave_title(path):
     path.write_bytes(data[:4] + struct.pack("<I", len(data) - 8) + data[8:])
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+TAGS = pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="Songs are tagged on Windows and macOS")
+WINDOWS_LOCKS = pytest.mark.skipif(sys.platform != "win32", reason="Windows file locks")
+
+
+@TAGS
 def test_saved_sections_and_genre_follow_id_after_metadata_change_and_move(tmp_path, monkeypatch):
     song = tmp_path / "song.wav"
     sf.write(song, np.zeros(8000), 8000)
@@ -67,7 +72,7 @@ def test_saved_sections_and_genre_follow_id_after_metadata_change_and_move(tmp_p
     assert genre.track_override(moved) == (None, "auto")
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 def test_shared_and_independent_sections_use_id_without_merging_different_ids(tmp_path, monkeypatch):
     song, copy = tmp_path / "song.wav", tmp_path / "copy.wav"
     sf.write(song, np.zeros(8000), 8000)
@@ -99,7 +104,7 @@ def test_shared_and_independent_sections_use_id_without_merging_different_ids(tm
     assert genre.track_override(moved) == (None, "auto")
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 def test_byte_keyed_choices_remain_accessible_until_replaced(tmp_path, monkeypatch):
     song = tmp_path / "song.wav"
     sf.write(song, np.zeros(8000), 8000)
@@ -127,7 +132,7 @@ def test_byte_keyed_choices_remain_accessible_until_replaced(tmp_path, monkeypat
     assert genre.track_override(song) == (None, "auto")
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 def test_invalid_or_unavailable_embedded_id_is_not_silently_ignored(tmp_path, monkeypatch):
     song = tmp_path / "song.wav"
     sf.write(song, np.zeros(8000), 8000)
@@ -145,7 +150,7 @@ def test_invalid_or_unavailable_embedded_id_is_not_silently_ignored(tmp_path, mo
         edits.identify(song)
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 def test_tag_reader_is_reused_and_restarts_after_stopping(tmp_path):
     song_identity._close_reader()
     first, second = tmp_path / "first.wav", tmp_path / "second.wav"
@@ -163,7 +168,7 @@ def test_tag_reader_is_reused_and_restarts_after_stopping(tmp_path):
     assert song_identity._reader is not reader
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 @pytest.mark.parametrize(("extension", "format"), [(".wav", "WAV"), (".flac", "FLAC"), (".mp3", "MP3"),
                                                     (".ogg", "OGG"), (".aiff", "AIFF")])
 def test_preparation_embeds_id_once_without_changing_samples(tmp_path, monkeypatch, extension, format):
@@ -186,7 +191,7 @@ def test_preparation_embeds_id_once_without_changing_samples(tmp_path, monkeypat
     np.testing.assert_array_equal(before, after)
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 def test_identical_untagged_copies_receive_the_same_id(tmp_path, monkeypatch):
     song, copy = tmp_path / "one.wav", tmp_path / "two.wav"
     sf.write(song, np.zeros(8000), 8000)
@@ -198,7 +203,7 @@ def test_identical_untagged_copies_receive_the_same_id(tmp_path, monkeypatch):
     assert song_identity._run_tagger("read", str(copy)) == identity
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 def test_failed_tag_write_leaves_the_original_untouched(tmp_path, monkeypatch):
     song = tmp_path / "song.wav"
     sf.write(song, np.zeros(8000), 8000)
@@ -218,7 +223,7 @@ def test_failed_tag_write_leaves_the_original_untouched(tmp_path, monkeypatch):
     assert not list(tmp_path.glob(".amadeus-*"))
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 def test_independent_copy_gets_its_own_id_and_keeps_generated_data(tmp_path, monkeypatch):
     song, copy = tmp_path / "song.wav", tmp_path / "copy.wav"
     sf.write(song, np.zeros(8000), 8000)
@@ -271,7 +276,7 @@ def test_independent_copy_gets_its_own_id_and_keeps_generated_data(tmp_path, mon
     assert edits.load(edits.identify(moved)) == edits.LoadedEdits(shared, "shared")
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 def test_parallel_preparations_do_not_rewrite_or_fail(tmp_path, monkeypatch):
     song = tmp_path / "song.wav"
     sf.write(song, np.zeros(8000), 8000)
@@ -282,7 +287,7 @@ def test_parallel_preparations_do_not_rewrite_or_fail(tmp_path, monkeypatch):
     assert identities[0] == identities[1] == song_identity._run_tagger("read", str(song))
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 def test_id_is_kept_when_other_wave_metadata_changes(tmp_path, monkeypatch):
     song = tmp_path / "song.wav"
     sf.write(song, np.zeros(8000), 8000)
@@ -293,7 +298,7 @@ def test_id_is_kept_when_other_wave_metadata_changes(tmp_path, monkeypatch):
     assert song_identity.tag_for_preparation(song) == identity
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@WINDOWS_LOCKS
 def test_external_replacement_is_blocked_during_tagging(tmp_path, monkeypatch):
     song, replacement = tmp_path / "song.wav", tmp_path / "replacement.wav"
     sf.write(song, np.zeros(8000), 8000)
@@ -316,7 +321,7 @@ def test_external_replacement_is_blocked_during_tagging(tmp_path, monkeypatch):
     assert replacement.read_bytes() == replacement_bytes
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 def test_invalid_existing_id_is_not_overwritten(tmp_path, monkeypatch):
     song = tmp_path / "song.wav"
     sf.write(song, np.zeros(8000), 8000)
@@ -328,7 +333,7 @@ def test_invalid_existing_id_is_not_overwritten(tmp_path, monkeypatch):
     assert song.read_bytes() == before
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@WINDOWS_LOCKS
 def test_a_song_cannot_be_modified_in_place_while_tagging(tmp_path):
     song = tmp_path / "song.wav"
     sf.write(song, np.zeros(8000), 8000)
@@ -336,7 +341,7 @@ def test_a_song_cannot_be_modified_in_place_while_tagging(tmp_path):
         song.open("r+b")
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 def test_existing_mp3_custom_metadata_is_kept(tmp_path, monkeypatch):
     song = tmp_path / "song.mp3"
     sf.write(song, np.zeros(8000), 8000, format="MP3")
@@ -355,7 +360,7 @@ def test_existing_mp3_custom_metadata_is_kept(tmp_path, monkeypatch):
     np.testing.assert_array_equal(before, after)
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+@TAGS
 @pytest.mark.parametrize(("extension", "codec"), [(".m4a", "aac"), (".aac", "aac"), (".opus", "libopus")])
 def test_preparation_embeds_id_in_encoded_formats(tmp_path, monkeypatch, extension, codec):
     ffmpeg = pytest.importorskip("imageio_ffmpeg").get_ffmpeg_exe()
@@ -376,7 +381,21 @@ def test_preparation_embeds_id_in_encoded_formats(tmp_path, monkeypatch, extensi
     assert decode() == before
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+def test_mac_replacement_keeps_the_original_when_the_tagged_copy_cannot_take_its_place(tmp_path, monkeypatch):
+    source, backup = tmp_path / "song.wav", tmp_path / "backup"
+    source.write_bytes(b"original")
+    monkeypatch.setattr(song_identity, "sys", types.SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(song_identity, "_copy_mac_metadata", lambda *_: None)
+    with pytest.raises(song_identity.TaggingUnavailable):
+        song_identity._replace(source, tmp_path / "missing", backup)
+    assert source.read_bytes() == b"original" and not backup.exists()
+    staged = tmp_path / "staged"
+    staged.write_bytes(b"tagged")
+    song_identity._replace(source, staged, backup)
+    assert source.read_bytes() == b"tagged" and backup.read_bytes() == b"original"
+
+
+@TAGS
 def test_unsupported_old_id3_tag_leaves_mp3_untouched(tmp_path, monkeypatch):
     song = tmp_path / "song.mp3"
     sf.write(song, np.zeros(8000), 8000, format="MP3")

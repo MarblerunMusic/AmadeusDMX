@@ -37,8 +37,10 @@ mac/
 ./build-app.sh --release --dmg   # the app people download: the engine and its own Python inside
 ```
 
-Needs Xcode 26 (Swift 6.2+) and macOS 26; `--release` also needs uv (`brew install uv`). You can also open
-`Package.swift` in Xcode and run the `AmadeusDMX` scheme.
+Needs Xcode 26 (Swift 6.2+), macOS 26 and the .NET 10 SDK (`brew install --cask dotnet-sdk`), which builds the
+helper that writes song IDs into music files (`windows/AmadeusTags`, shared with Windows); `--release` also needs uv
+(`brew install uv`). You can also open `Package.swift` in Xcode and run the `AmadeusDMX` scheme; build the helper
+once first, from the repository's folder: `dotnet build windows/AmadeusTags/AmadeusTags.csproj`.
 
 ## Releases
 

@@ -9,6 +9,8 @@ import Security
 @Observable
 final class AppModel {
     var workspace: Workspace?
+    /// The Songs page.
+    let songs = SongsModel()
     let engine = EngineProcess(name: "show")
     /// What the show costs the computer: the light engine against the 3D stage.
     let power = PowerMeter()
@@ -511,6 +513,7 @@ final class AppModel {
     /// Start live mode: the lights follow the DJ software on this Mac (VirtualDJ, Mixxx, …) or on a DJ laptop.
     func startLive(dj: String? = nil, code: String? = nil, source: String? = nil) {
         guard let ws = workspace, !selectedSet.isEmpty else { return }
+        songs.stopForShow()
         section = .show  // starting a show: watch it
         playingFile = nil
         remoteDJ = dj
@@ -534,6 +537,7 @@ final class AppModel {
     /// and rig yet (the engine says "Visualiser" once it is).
     func play(_ file: URL, from start: Double = 0, as program: PlayProgram? = nil) {
         guard let ws = workspace, !selectedSet.isEmpty else { return }
+        songs.stopForShow()
         section = .show  // starting a show: watch it
         playingFile = file
         if let program { playingAs = program }
@@ -628,6 +632,7 @@ final class AppModel {
     }
 
     func shutdown() {
+        songs.stopForShow()
         engine.stopAndWait()
         setup.stopAndWait(timeout: 2)
     }

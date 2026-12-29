@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-from amadeus import aikey, paths, system
+from amadeus import aikey, paths
 from amadeus.audio import edits, genre, vdj_grid
 from amadeus.director.cinematic import NAME as CINEMATIC
 from amadeus.director.style import SetGenre
@@ -40,7 +40,7 @@ def _saved_choices(file: str) -> tuple | None:
 def _grid_changed(file: str, a) -> bool:
     """Is VirtualDJ's beatgrid for this song no longer the one its show was built with?"""
     grid = None
-    if system.WINDOWS and vdj_grid.lighting_enabled():
+    if vdj_grid.lighting_enabled():
         grid = vdj_grid.find(Path(file), a.duration).grid
     used = getattr(a, "lighting_grid_signature", "")
     return used != (vdj_grid.signature(*grid.times(a.duration)) if grid else "")

@@ -38,6 +38,9 @@ jobs:
         with:
           fetch-depth: 0  # the build number is the commit count
       - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-dotnet@v4  # the song tag helper (mac/bundle-engine.sh)
+        with:
+          dotnet-version: "10.0.x"
       - name: Version
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-dev.$(git rev-list --count HEAD)"; fi

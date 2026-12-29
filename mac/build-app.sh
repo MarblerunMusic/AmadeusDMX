@@ -139,7 +139,8 @@ sign_app() {
     find "$res" -type f -not -path "*.bundle/*" \( -name "*.so" -o -name "*.dylib" -o -perm -u+x \) -print0 |
       while IFS= read -r -d "" f; do
         file -b "$f" | grep -q "Mach-O" || continue
-        if [ "$(dirname "$f")" = "$res/runtime/bin" ]; then sign --entitlements python.entitlements "$f"
+        if [ "$(dirname "$f")" = "$res/runtime/bin" ] || [ "$f" = "$res/engine/bin/AmadeusTags" ]; then
+          sign --entitlements python.entitlements "$f"  # (the tag helper is .NET: it needs the JIT)
         else sign "$f"; fi
       done
   fi
@@ -154,6 +155,12 @@ sign_app() {
 
 swift build -c release --arch arm64
 BIN="$(swift build -c release --arch arm64 --show-bin-path)/AmadeusDMX"
+
+# a development build's engine gives songs their IDs with the helper built in its checkout
+if [ "$RELEASE" != 1 ]; then
+  command -v dotnet >/dev/null || { echo "The .NET 10 SDK is needed: brew install --cask dotnet-sdk" >&2; exit 1; }
+  dotnet build "${ENGINE:-$ROOT}/windows/AmadeusTags/AmadeusTags.csproj" --nologo -v quiet
+fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

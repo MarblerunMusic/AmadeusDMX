@@ -132,7 +132,7 @@ def get_plan(
     from amadeus.audio import vdj_grid
 
     a = vdj_grid.detected(a)
-    if system.WINDOWS and vdj_grid.lighting_enabled():
+    if vdj_grid.lighting_enabled():
         imported = vdj_grid.find(Path(wav), a.duration)
         if imported.grid is not None:
             try:

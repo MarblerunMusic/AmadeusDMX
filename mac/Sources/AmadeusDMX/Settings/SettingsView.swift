@@ -267,6 +267,7 @@ struct IntegrationSettings: View {
     var body: some View {
         Form {
             VirtualDJSection()
+            BeatgridSection()
             StreamedSection()
             AssistantSection()
         }
@@ -370,6 +371,50 @@ struct AssistantSection: View {
                 on = busy ? on : model.claudeDesktop?.on ?? false
                 try? await Task.sleep(for: .seconds(5))
             }
+        }
+    }
+}
+
+struct BeatgridSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var enabled = true
+    @State private var error: String?
+
+    var body: some View {
+        SwiftUI.Section {
+            Toggle("Use VirtualDJ beatgrids for lighting", isOn: Binding(get: { enabled }, set: save))
+                .disabled(model.workspace == nil)
+            if let error {
+                Label("Could not read or save the beatgrid setting: \(error)", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+        } header: {
+            Text("Beatgrid")
+        } footer: {
+            Text("Applies to all songs on the next track load. Uses Amadeus analysis when no supported VirtualDJ grid is available.")
+        }
+        .onAppear(perform: load)
+        .onChange(of: model.workspace) { load() }
+    }
+
+    private func load() {
+        do {
+            enabled = try model.workspace?.useVirtualDJBeatgrid() ?? true
+            error = nil
+        } catch {
+            enabled = false
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func save(_ value: Bool) {
+        guard let workspace = model.workspace else { return }
+        do {
+            try workspace.setVirtualDJBeatgrid(value)
+            enabled = value
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 }

@@ -30,8 +30,14 @@ _reader_lock = threading.Lock()
 
 def _tagger() -> Path:
     given = os.environ.get("AMADEUS_TAGGER")
-    exe = (Path(given) if given else
-           paths.ROOT / "windows" / "AmadeusTags" / "bin" / "Debug" / "net10.0" / "AmadeusTags.exe")
+    if given:
+        exe = Path(given)
+    else:
+        name = "AmadeusTags.exe" if sys.platform == "win32" else "AmadeusTags"
+        # A release Mac app has it beside the engine; a checkout builds it with `dotnet build`.
+        exe = paths.ROOT / "bin" / name
+        if not exe.is_file():
+            exe = paths.ROOT / "windows" / "AmadeusTags" / "bin" / "Debug" / "net10.0" / name
     if not exe.is_file():
         raise FileNotFoundError("Song tagging is unavailable: the Amadeus tag helper is missing.")
     return exe
@@ -109,7 +115,7 @@ def _probe(path: Path) -> dict:
                 text=True,
                 encoding="utf-8",
                 bufsize=1,
-                creationflags=0x08000000,
+                creationflags=0x08000000 if sys.platform == "win32" else 0,
             )
         assert _reader.stdin is not None and _reader.stdout is not None
         _reader.stdin.write(json.dumps(str(path), ensure_ascii=True) + "\n")
@@ -134,10 +140,14 @@ def _probe(path: Path) -> dict:
 
 
 def embedded_id(path: Path, content: str) -> str | None:
-    """Read the embedded ID on Windows, keeping file bytes as the revision token."""
-    if sys.platform != "win32":
+    """Read the embedded ID on Windows and macOS, keeping file bytes as the revision token."""
+    if not _tags_songs():
         return None
     return _read_embedded(path, content)
+
+
+def _tags_songs() -> bool:
+    return sys.platform in ("win32", "darwin")  # the systems with an app that prepares songs
 
 
 class TaggingUnavailable(ValueError):
@@ -149,7 +159,7 @@ def tag_for_preparation(path: str | Path) -> str | None:
 
     Returns None, leaving the file untouched, when it cannot carry an ID: its choices and caches then follow
     the file's bytes and location."""
-    if sys.platform != "win32":  # Windows is the first supported app
+    if not _tags_songs():
         return register(path)
     source = Path(path).absolute()
     if source.is_symlink() or source.stat().st_nlink != 1:
@@ -210,20 +220,47 @@ def _rewrite_id(source: Path, track: edits.Track, song_id: str) -> None:
             raise TaggingUnavailable(str(error)) from error
         if edits._identity(source)[0] != track.content:
             raise ValueError("Song changed while the ID was being added.")
-        replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
-        replace.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
-                            ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
-        replace.restype = ctypes.c_int
-        if not replace(str(source), str(staged), str(backup), 0, None, None):
-            error = ctypes.WinError(ctypes.get_last_error())
-            if not source.exists() and backup.exists():
-                backup.rename(source)
-            raise TaggingUnavailable(f"The song is in use or cannot be replaced: {error.strerror}")
+        _replace(source, staged, backup)
         if edits._identity(backup)[0] != track.content:
             raise ValueError(f"Song changed during tagging; the previous file is preserved at {backup}")
         backup.unlink()
     finally:
         staged.unlink(missing_ok=True)
+
+
+def _replace(source: Path, staged: Path, backup: Path) -> None:
+    """Put the tagged copy in the song's place, keeping the previous file at `backup`."""
+    if sys.platform != "win32":
+        try:
+            _copy_mac_metadata(source, staged)
+            source.rename(backup)
+            try:
+                staged.rename(source)
+            except OSError:
+                backup.rename(source)
+                raise
+        except OSError as error:
+            raise TaggingUnavailable(f"The song is in use or cannot be replaced: {error.strerror}") from error
+        return
+    replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
+    replace.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
+                        ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
+    replace.restype = ctypes.c_int
+    if not replace(str(source), str(staged), str(backup), 0, None, None):
+        error = ctypes.WinError(ctypes.get_last_error())
+        if not source.exists() and backup.exists():
+            backup.rename(source)
+        raise TaggingUnavailable(f"The song is in use or cannot be replaced: {error.strerror}")
+
+
+def _copy_mac_metadata(source: Path, staged: Path) -> None:
+    """Finder tags and comments, permissions lists and the mode stay with the song."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.copyfile.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint32]
+    if libc.copyfile(os.fsencode(source), os.fsencode(staged), None, 0x1 | 0x4):  # COPYFILE_ACL | COPYFILE_XATTR
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+    shutil.copymode(source, staged)
 
 
 def paths_guard(location: str):
@@ -234,7 +271,11 @@ def paths_guard(location: str):
 
 @contextmanager
 def _protect_source(source: Path):
-    """Block in-place writes while allowing an atomic replacement."""
+    """Block in-place writes while allowing an atomic replacement. macOS has no such lock: there, the
+    previous file's bytes are checked after the replacement."""
+    if sys.platform != "win32":
+        yield
+        return
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     open_file = kernel.CreateFileW
     open_file.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
@@ -340,7 +381,7 @@ def _tag_at(path: str, size: int, mtime_ns: int) -> str | None:
 def cache_token(path: str | Path) -> str | None:
     """What generated data of a tagged file is keyed by (the original's ID, also for independent copies), so
     it follows moves, renames and tag edits. None: key it by the file's path, size and time as before."""
-    if sys.platform != "win32":
+    if not _tags_songs():
         return None
     try:
         source = Path(path)

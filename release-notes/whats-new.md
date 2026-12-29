@@ -13,6 +13,12 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Mac:** a new **Songs** page browses your folders, favourite folders and **VirtualDJ** lists, and shows what is already prepared and each song's genre.
+- **Mac:** prepare songs before the gig: analyse the audio and separate the instruments of selected songs, a folder or a VirtualDJ list, without making a light show.
+- **Mac:** double-click a song to fix its sections on a waveform: change their types (with new **Verse 2**, **Instrumental 2** and **Middle**), drag boundaries, split, merge and rename, with undo. Right-click a section for the menu, press **S** to split while listening and ⌘S to save.
+- **Mac:** choose a song's genre, or leave it on automatic, on **Songs** or in the song editor.
+- **Mac:** a supported **VirtualDJ** beatgrid shows in the song editor and times the lights. Switch lighting back to Amadeus analysis in *Settings*.
+- **Mac:** preparing a supported song adds an Amadeus ID to the music file, so your edits, genre and analysis follow it when you move or rename it.
 - **Windows:** in the song editor, right-click a section and choose *Split here*, or press **S** while listening to split at the playhead. That makes it quick to add new sections.
 - **Windows:** **Songs** now shows your **VirtualDJ** *History*, keeps your lists in VirtualDJ's order, names subfolders properly and opens older playlists with accented names.
 - **Windows:** **Songs** now says on each row why a song is unavailable, including a drive that isn't connected, and flags files it can't open and preparation that's out of date.
@@ -85,6 +91,12 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Mac:** la nueva página **Canciones** explora tus carpetas, carpetas favoritas y listas de **VirtualDJ**, y muestra lo que ya está preparado y el género de cada canción.
+- **Mac:** prepara canciones antes del evento: analiza el audio y separa los instrumentos de las canciones seleccionadas, de una carpeta o de una lista de VirtualDJ, sin crear un show de luces.
+- **Mac:** haz doble clic en una canción para corregir sus secciones sobre la forma de onda: cambia sus tipos (con **Verso 2**, **Instrumental 2** y **Parte central**), arrastra límites, divide, une y renombra, con deshacer. Haz clic derecho en una sección para ver el menú, presiona **S** para dividir mientras escuchas y ⌘S para guardar.
+- **Mac:** elige el género de una canción, o déjalo en automático, en **Canciones** o en el editor.
+- **Mac:** una cuadrícula de pulsos compatible de **VirtualDJ** aparece en el editor y marca el ritmo de las luces. Vuelve al análisis de Amadeus en *Configuración*.
+- **Mac:** preparar una canción compatible agrega un ID de Amadeus al archivo de música, así tus cambios, el género y el análisis la siguen si la mueves o renombras.
 - **Windows:** en el editor de canciones, haz clic derecho en una sección y elige *Dividir aquí*, o presiona **S** mientras escuchas para dividir en el cabezal de reproducción. Así agregas secciones nuevas rápidamente.
 - **Windows:** **Canciones** ahora muestra tu *Historial* de **VirtualDJ**, mantiene tus listas en el orden de VirtualDJ, nombra bien las subcarpetas y abre listas antiguas con nombres acentuados.
 - **Windows:** **Canciones** ahora indica en cada fila por qué una canción no está disponible, incluso si la unidad no está conectada, y marca los archivos que no puede abrir y las preparaciones desactualizadas.

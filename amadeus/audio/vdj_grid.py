@@ -9,6 +9,8 @@ import json
 import math
 import os
 import re
+import sys
+import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from functools import lru_cache
@@ -101,15 +103,20 @@ def _fluid(text: str, phase: str | None) -> FluidGrid:
 
 
 def _key(path: Path) -> str:
-    return os.path.normcase(os.path.abspath(path))
+    key = os.path.normcase(os.path.abspath(path))
+    # A Mac file name can reach us with its accents decomposed, while the database has them composed.
+    return unicodedata.normalize("NFC", key) if sys.platform == "darwin" else key
 
 
 def database_paths(source: Path) -> list[Path]:
     from amadeus.show.sources.streamed import vdj_homes
 
     candidates = [home / "database.xml" for home in vdj_homes()]
-    if source.anchor:
-        candidates.append(Path(source.anchor) / "VirtualDJ" / "database.xml")
+    if source.anchor:  # VirtualDJ keeps a database at the top of each other drive
+        drive = Path(source.anchor)
+        if sys.platform == "darwin" and source.parts[1:2] == ("Volumes",) and len(source.parts) > 3:
+            drive = Path(*source.parts[:3])
+        candidates.append(drive / "VirtualDJ" / "database.xml")
     return list(dict.fromkeys(candidates))
 
 

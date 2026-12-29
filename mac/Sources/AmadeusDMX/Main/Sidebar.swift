@@ -25,6 +25,15 @@ struct Sidebar: View {
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 6) {
+                if model.section != .songs, let activity = model.songs.activity {
+                    Button { model.section = .songs } label: {
+                        Label(activity, systemImage: "music.note.list")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .help(activity)
+                }
                 EngineFooter()
                 VersionFooter()
             }

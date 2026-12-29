@@ -25,6 +25,13 @@ jobs:
         run: |
           pip install -r requirements.txt
           pip install -e ".[dev]"
+      - uses: actions/setup-dotnet@v4  # the Mac app's engine tags songs
+        if: runner.os == 'macOS'
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build song tag helper
+        if: runner.os == 'macOS'
+        run: dotnet build windows/AmadeusTags/AmadeusTags.csproj
       - name: Lint
         run: |
           ruff check amadeus tests

@@ -4,7 +4,8 @@
 # Contents/Resources/runtime   a relocatable CPython (python-build-standalone, via uv) with requirements-app.txt
 # Contents/Resources/engine    the package, the web UI, fixtures, examples, the Mixxx mapping, the VirtualDJ plugin
 # Your data is not in the app: the app gives the engine ~/Library/Application Support/Amadeus DMX (amadeus/paths.py).
-# Needs uv (brew install uv). PYTHON_VERSION picks the Python (default 3.14, as in CI).
+# Needs uv (brew install uv) and the .NET 10 SDK (brew install --cask dotnet-sdk), for the song tag helper.
+# PYTHON_VERSION picks the Python (default 3.14, as in CI).
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
@@ -14,6 +15,7 @@ PY="${PYTHON_VERSION:-3.14}"
 CACHE="build/python"
 
 command -v uv >/dev/null || { echo "uv is needed: brew install uv" >&2; exit 1; }
+command -v dotnet >/dev/null || { echo "The .NET 10 SDK is needed: brew install --cask dotnet-sdk" >&2; exit 1; }
 
 # the runtime: a standalone CPython, without what the engine never uses
 uv python install "$PY" --install-dir "$CACHE" --no-bin >/dev/null
@@ -38,6 +40,11 @@ rsync -a --exclude "__pycache__" --exclude ".DS_Store" \
 if [ ! -d "$ROOT/vdj/build/AmadeusLink.bundle" ]; then "$ROOT/vdj/build.sh" >/dev/null; fi
 mkdir -p "$RES/engine/vdj/build"
 cp -R "$ROOT/vdj/build/AmadeusLink.bundle" "$RES/engine/vdj/build/"
+
+# the song tag helper (amadeus/audio/song_identity.py looks for it in engine/bin), with .NET inside
+dotnet publish "$ROOT/windows/AmadeusTags/AmadeusTags.csproj" -c Release -r osx-arm64 --self-contained \
+  -p:PublishSingleFile=true -p:DebugType=none -o "$RES/engine/bin" --nologo -v quiet
+codesign --force --sign - --timestamp=none "$RES/engine/bin/AmadeusTags"
 
 # compiled once here: the signed app is never written to (the engine runs with PYTHONDONTWRITEBYTECODE), and
 # "unchecked-hash" keeps the .pyc files valid whatever the files' dates become after copying (-f: the runtime's own

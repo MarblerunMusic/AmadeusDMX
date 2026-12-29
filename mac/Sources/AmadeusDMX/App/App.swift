@@ -88,7 +88,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// dark the moment the engine stops.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
-            guard let model, model.engineRunning, !model.updates.quitsToInstall else { return .terminateNow }
+            guard let model, !model.updates.quitsToInstall else { return .terminateNow }
+            if model.songs.editor?.isDirty == true {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "Quit without saving your song changes?"
+                alert.informativeText = "The changes to the open song are lost."
+                let quit = alert.addButton(withTitle: "Quit Anyway")
+                quit.hasDestructiveAction = true
+                quit.keyEquivalent = ""
+                alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
+                NSApp.activate()
+                if alert.runModal() != .alertFirstButtonReturn {
+                    model.section = .songs
+                    if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { model.reopenMain?() }
+                    return .terminateCancel
+                }
+            }
+            guard model.engineRunning else { return .terminateNow }
             let alert = NSAlert()
             alert.alertStyle = .warning
             if model.playingFile != nil {
