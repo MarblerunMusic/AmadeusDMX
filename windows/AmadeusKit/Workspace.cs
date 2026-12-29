@@ -164,6 +164,8 @@ public sealed partial record Workspace
         get
         {
             var env = new Dictionary<string, string> { ["AMADEUS_ROOT"] = Root };
+            var tagger = Path.Combine(AppContext.BaseDirectory, "tags", "AmadeusTags.exe");
+            if (File.Exists(tagger)) env["AMADEUS_TAGGER"] = tagger;
             if (IsBuiltIn)
             {
                 env["AMADEUS_DATA"] = Data;

@@ -92,35 +92,38 @@ capabilities.
 
 ### Planned song identity and recovery
 
-The user chose automatic embedded IDs during preparation, with a separate fallback when a file cannot be tagged.
-This is a design for future implementation; the current app does not write these tags.
+The user chose automatic embedded IDs during preparation, and chose not to compare audio to validate an ID. On
+Windows, offline preparation now writes an ID into supported music files before analysing them. Tagging failures
+are reported as preparation errors; automatic fallback for untaggable files is not implemented. IDs are not yet
+used to find edits, analyses, instruments or shows. The user accepted that existing test edits and caches may no
+longer be recognized after tagging.
 
 - A versioned Amadeus ID identifies a set of edits, not the audio itself. Store it in a dedicated custom metadata
   field without changing other tags or the sound. Copies inherit the ID; making a copy independent assigns that
   file a new ID and copies its selected edits and show without changing the others. Future manual lighting edits
   must remain independent too. Existing byte-identical copies without IDs should be associated with the same
   identity when safely recognizable.
-- Keep a durable, versioned local catalog of IDs, known locations, audio fingerprints, edit scopes and references
-  to generated data. A location is a hint, never proof that the file is the same song. Renames, moves, unavailable
-  removable or network drives, and deletion must not delete edits or generated shows. When a file returns, check
-  its identity again. A copy whose embedded ID was stripped can be suggested for recovery, not silently matched.
-- Check the audio separately from the tag and pathname, using a versioned, deterministic audio-content fingerprint
-  that ignores metadata. An ID with mismatched or unverifiable audio must not automatically inherit edits or
-  cached audio; show a conflict and require an explicit user choice. Re-encoded or materially changed audio may
-  need reanalysis and user review of timed edits. A same-path replacement must never inherit the previous song.
-- Before tagging an existing song, migrate or retain its current shared and copy-specific sections, genre choices
-  and references to existing caches and shows. The act of adding a tag must not make its own existing edits
-  disappear. Cache reuse must also validate the audio, analysis/model versions and all relevant settings; an ID
-  alone is insufficient. Preserve manually edited future shows rather than overwriting them on regeneration.
+- Keep a durable, versioned local catalogue of IDs, known locations, edit scopes and references to generated data.
+  A location is a hint, never proof that the file is the same song. Renames, moves, unavailable removable or
+  network drives, and deletion must not delete edits or generated shows. A copy whose embedded ID was stripped
+  can be suggested for recovery, not silently matched.
+- As requested, do not compare audio to validate embedded IDs. A replaced or changed recording that retains an ID
+  could consequently be treated as the original; changed audio may require reanalysis and review of timed edits.
+  The current catalogue uses the existing whole-file identity to associate byte-identical files until tag support
+  is implemented; changes to tags or audio currently give the file a new identity.
+- Adding a tag changes the current byte-based identity, so older sections, genre choices and caches may no longer
+  be recognized; the user accepted this for the current test data. Cache reuse must still account for
+  analysis/model versions and relevant settings. Preserve manually edited future shows rather than overwriting
+  them on regeneration.
 - Write only when the file is writable and its format supports a verified, non-destructive custom tag. Coordinate
   concurrent preparation and editing, detect changes made during the operation, preserve unrelated metadata and
-  file attributes, and verify both the new tag and unchanged audio before considering the operation successful.
-  Do not overwrite another process's changes. If safe writing or verification is unavailable, leave the original
-  untouched, retain the separate catalog identity, and clearly report that the file could not be tagged.
-- Unknown versions, duplicate IDs with different audio, corrupt records and ambiguous matches must be reported,
-  not silently resolved. Recovering a candidate must preserve its original record and avoid overwriting existing
-  independent edits. Test format and DJ-software interoperability, cancellation, read-only media, interrupted
-  writes, copies, hard links, changed tags/audio, migrations and concurrent updates before enabling tag writes.
+  file attributes, and verify the new tag before considering the operation successful.
+  If another process replaces the file during tagging, the displaced file is preserved as a backup and the error
+  identifies its location. If tagging or verification fails before replacement, the original is untouched.
+- Unknown versions, corrupt records and ambiguous matches must be reported, not silently resolved. Recovering a
+  candidate must preserve its original record and avoid overwriting existing independent edits. Test format and
+  DJ-software interoperability, cancellation, read-only media, interrupted writes, copies, hard links, migrations
+  and concurrent updates before enabling tag writes.
 
 ## Phased checklist
 
@@ -155,9 +158,14 @@ This is a design for future implementation; the current app does not write these
 - [x] Trace the existing analysis, genre override, stems and plan/timecode cache paths end to end, including decoded
   audio and existing tracks. The current flow and unresolved identity risks are recorded above.
 - [x] Design versioned, durable per-track manual edits separately from disposable analysis caches. The planned ID,
-  catalog, audio verification and recovery policy above covers moved, renamed, replaced, duplicated, deleted and
-  unavailable files; implementing and verifying that design is still needed.
-- [ ] Implement and verify the planned embedded IDs, catalog, audio checks, existing-data migration and recovery.
+  catalogue and recovery policy above covers moved, renamed, duplicated, deleted and unavailable files, subject to
+  the user's decision not to compare audio.
+- [x] Start the identity catalogue: offline audio and instrument preparation now assign durable local IDs to
+  byte-identical files, without writing to music files or changing existing edit and cache identities.
+- [x] On Windows, write an ID to supported audio files before offline preparation, keeping existing IDs and giving
+  byte-identical untagged copies the same ID. Existing byte-keyed test edits and caches are not migrated.
+- [ ] Use embedded IDs for independent copies, cache/show lookup and recovery. Provide a clear fallback when files
+  cannot be tagged, and test remaining formats and DJ-software interoperability.
 - [x] Define how detected data and individual manual corrections combine, how to reset to automatic, and how
   reanalysis, stem completion, model upgrades and genre changes preserve user work.
 - [ ] Apply overrides consistently before every relevant live, single-track and timecode planning path. Recompute
