@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from amadeus import paths
+from amadeus.audio import song_identity
 
 
 @dataclass(frozen=True)
@@ -87,17 +88,20 @@ def _read_database(path: Path, data: bytes) -> dict[str, list[ET.Element]]:
 def _parse(song: ET.Element, source: Path, duration: float) -> Result:
     try:
         size = song.get("FileSize")
+        resized = False
         if size is not None:
             if int(size) < 0:
                 return Result("invalid")
-            if int(size) > 0 and int(size) != source.stat().st_size:
-                return Result("stale")
+            resized = int(size) > 0 and int(size) != source.stat().st_size
         info = song.find("Infos")
         length = info.get("SongLength") if info is not None else None
         if length is not None:
             length = float(length)
             if not math.isfinite(length) or length <= 0 or abs(length - duration) > 2:
                 return Result("stale")
+        # Writing our song ID changes the size; the audio is the same if the length still matches.
+        if resized and (length is None or not song_identity.cache_token(source)):
+            return Result("stale")
         scan = song.find("Scan")
         if scan is not None and scan.get("BeatGrid"):
             return Result("fluid")

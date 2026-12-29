@@ -140,45 +140,90 @@ def embedded_id(path: Path, content: str) -> str | None:
     return _read_embedded(path, content)
 
 
+class TaggingUnavailable(ValueError):
+    """The file cannot safely carry an ID; it was left untouched."""
+
+
 def tag_for_preparation(path: str | Path) -> str | None:
-    """Embed a song ID before creating caches. The original is replaced only after staging succeeds."""
+    """Embed a song ID before creating caches. The original is replaced only after staging succeeds.
+
+    Returns None, leaving the file untouched, when it cannot carry an ID: its choices and caches then follow
+    the file's bytes and location."""
     if sys.platform != "win32":  # Windows is the first supported app
         return register(path)
     source = Path(path).absolute()
     if source.is_symlink() or source.stat().st_nlink != 1:
-        raise ValueError("Song tagging cannot safely modify a linked file.")
+        return _untagged(source, "it is a linked file")
     location = edits._location(source.resolve(strict=True))
     with paths_guard(location), _protect_source(source):
         if source.is_symlink() or source.stat().st_nlink != 1:
-            raise ValueError("Song tagging cannot safely modify a linked file.")
+            return _untagged(source, "it is a linked file")
         track = edits.identify(source)
-        existing = _run_tagger("read", str(source))
-        if existing:
-            return _validate_id(existing)
+        if track.song_id:
+            return track.song_id
+        if not os.access(source, os.W_OK):
+            return _untagged(source, "it is read-only")
+        result = _probe(source)
+        if result["status"] != "ok":
+            return _untagged(source, result["error"])
         song_id = register(source)
-        handle, temporary = tempfile.mkstemp(prefix=".amadeus-", suffix=source.suffix, dir=source.parent)
-        os.close(handle)
-        staged = Path(temporary)
-        backup = source.with_name(f".amadeus-{uuid.uuid4().hex}.backup")
+        try:
+            _rewrite_id(source, track, song_id)
+        except TaggingUnavailable as error:
+            return _untagged(source, str(error))
+        return song_id
+
+
+def _untagged(source: Path, reason: str) -> None:
+    log.warning("Preparing %s without a song ID: %s", source, reason)
+    return None
+
+
+def set_id(track: edits.Track, song_id: str) -> None:
+    """Replace a prepared file's ID, leaving it untouched if that cannot be done safely."""
+    _validate_id(song_id)
+    source = track.path
+    if source.is_symlink() or source.stat().st_nlink != 1:
+        raise TaggingUnavailable("Song tagging cannot safely modify a linked file.")
+    if not os.access(source, os.W_OK):
+        raise TaggingUnavailable("The song file is read-only.")
+    with paths_guard(track.location), _protect_source(source):
+        current = edits.identify(source)
+        if (current.content, current.location) != (track.content, track.location):
+            raise ValueError(f"Song changed since it was opened: {source}")
+        _rewrite_id(source, current, song_id)
+    _remember(edits.identify(source), song_id)
+
+
+def _rewrite_id(source: Path, track: edits.Track, song_id: str) -> None:
+    handle, temporary = tempfile.mkstemp(prefix=".amadeus-", suffix=source.suffix, dir=source.parent)
+    os.close(handle)
+    staged = Path(temporary)
+    backup = source.with_name(f".amadeus-{uuid.uuid4().hex}.backup")
+    try:
         try:
             shutil.copy2(source, staged)
             _run_tagger("write", str(staged), song_id)
             if _run_tagger("read", str(staged)) != song_id:
                 raise ValueError("The song ID could not be verified.")
-            if edits.identify(source) != track:
-                raise ValueError("Song changed while the ID was being added.")
-            replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
-            replace.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
-                                ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
-            replace.restype = ctypes.c_int
-            if not replace(str(source), str(staged), str(backup), 0, None, None):
-                raise ctypes.WinError(ctypes.get_last_error())
-            if edits.identify(backup).content != track.content:
-                raise ValueError(f"Song changed during tagging; the previous file is preserved at {backup}")
-            backup.unlink()
-        finally:
-            staged.unlink(missing_ok=True)
-        return song_id
+        except (OSError, ValueError) as error:
+            raise TaggingUnavailable(str(error)) from error
+        if edits._identity(source)[0] != track.content:
+            raise ValueError("Song changed while the ID was being added.")
+        replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
+        replace.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
+                            ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
+        replace.restype = ctypes.c_int
+        if not replace(str(source), str(staged), str(backup), 0, None, None):
+            error = ctypes.WinError(ctypes.get_last_error())
+            if not source.exists() and backup.exists():
+                backup.rename(source)
+            raise TaggingUnavailable(f"The song is in use or cannot be replaced: {error.strerror}")
+        if edits._identity(backup)[0] != track.content:
+            raise ValueError(f"Song changed during tagging; the previous file is preserved at {backup}")
+        backup.unlink()
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def paths_guard(location: str):
@@ -209,23 +254,7 @@ def register(path: str | Path, *, catalog: Path | None = None) -> str:
     """Remember this file's current bytes and location, returning its persistent ID."""
     track = edits.identify(path)
     target = CATALOG if catalog is None else Path(catalog)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(target, timeout=30)) as db, db:
-        db.execute("PRAGMA foreign_keys = ON")
-        db.execute("BEGIN IMMEDIATE")
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version == 0:
-            if db.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
-                raise ValueError(f"Unrecognized song identity catalogue: {target}")
-            db.execute("CREATE TABLE songs (id TEXT PRIMARY KEY, content TEXT NOT NULL UNIQUE)")
-            db.execute(
-                "CREATE TABLE locations (location TEXT PRIMARY KEY, path TEXT NOT NULL, "
-                "song_id TEXT NOT NULL REFERENCES songs(id))"
-            )
-            db.execute(f"PRAGMA user_version = {VERSION}")
-        elif version != VERSION:
-            raise ValueError(f"Unsupported song identity catalogue version {version}: {target}")
-
+    with _catalogue(target) as db:
         row = db.execute("SELECT id FROM songs WHERE content = ?", (track.content,)).fetchone()
         if row is None:
             song_id = uuid.uuid4().hex
@@ -246,3 +275,92 @@ def register(path: str | Path, *, catalog: Path | None = None) -> str:
         if edits.identify(track.path) != track:
             raise ValueError(f"Song changed since it was opened: {track.path}")
     return song_id
+
+
+@contextmanager
+def _catalogue(target: Path):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(target, timeout=30)) as db, db:
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("BEGIN IMMEDIATE")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
+                raise ValueError(f"Unrecognized song identity catalogue: {target}")
+            db.execute("CREATE TABLE songs (id TEXT PRIMARY KEY, content TEXT NOT NULL UNIQUE)")
+            db.execute(
+                "CREATE TABLE locations (location TEXT PRIMARY KEY, path TEXT NOT NULL, "
+                "song_id TEXT NOT NULL REFERENCES songs(id))"
+            )
+            db.execute(f"PRAGMA user_version = {VERSION}")
+        elif version != VERSION:
+            raise ValueError(f"Unsupported song identity catalogue version {version}: {target}")
+        db.execute("CREATE TABLE IF NOT EXISTS forks (id TEXT PRIMARY KEY, parent TEXT NOT NULL)")
+        yield db
+
+
+def _remember(track: edits.Track, song_id: str) -> None:
+    with _catalogue(CATALOG) as db:
+        db.execute("INSERT OR IGNORE INTO songs (id, content) VALUES (?, ?)", (song_id, track.content))
+        if db.execute("SELECT 1 FROM songs WHERE id = ?", (song_id,)).fetchone():
+            db.execute(
+                "INSERT INTO locations (location, path, song_id) VALUES (?, ?, ?) "
+                "ON CONFLICT(location) DO UPDATE SET path = excluded.path, song_id = excluded.song_id",
+                (track.location, str(track.path), song_id),
+            )
+
+
+def add_fork(parent: str) -> str:
+    """A new ID for an independent copy of `parent`; it keeps using the parent's analysis and instruments."""
+    song_id = uuid.uuid4().hex
+    with _catalogue(CATALOG) as db:
+        db.execute("INSERT INTO forks (id, parent) VALUES (?, ?)", (song_id, _validate_id(parent)))
+    return song_id
+
+
+def parent_of(song_id: str) -> str | None:
+    if not CATALOG.is_file():
+        return None
+    with closing(sqlite3.connect(CATALOG, timeout=30)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'forks'").fetchone():
+            return None
+        row = db.execute("SELECT parent FROM forks WHERE id = ?", (song_id,)).fetchone()
+    return None if row is None else _validate_id(row[0])
+
+
+@lru_cache(maxsize=4096)
+def _tag_at(path: str, size: int, mtime_ns: int) -> str | None:
+    result = _probe(Path(path))
+    if result["status"] == "error":
+        raise ValueError(result["error"])
+    value = result.get("id")
+    return None if value is None else _validate_id(value)
+
+
+def cache_token(path: str | Path) -> str | None:
+    """What generated data of a tagged file is keyed by (the original's ID, also for independent copies), so
+    it follows moves, renames and tag edits. None: key it by the file's path, size and time as before."""
+    if sys.platform != "win32":
+        return None
+    try:
+        source = Path(path)
+        st = source.stat()
+        song_id = _tag_at(str(source.absolute()), st.st_size, st.st_mtime_ns)
+        seen = set()
+        while song_id is not None and song_id not in seen:
+            seen.add(song_id)
+            parent = parent_of(song_id)
+            if parent is None:
+                break
+            song_id = parent
+        return song_id
+    except (OSError, ValueError, sqlite3.Error) as error:
+        log.debug("No song ID for %s: %s", path, error)
+        return None
+
+
+def follow(default: Path, tail: str) -> Path:
+    """Where generated data for an ID already is: a renamed song's files keep its old name."""
+    if default.exists():
+        return default
+    return next(iter(sorted(default.parent.glob(f"*{tail}"))), default)

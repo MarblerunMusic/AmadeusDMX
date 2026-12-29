@@ -662,7 +662,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         if (_recoverButton is not null)
             _recoverButton.IsEnabled = _snapshot is not null && !independent && !_processing && !_analysing && !_leaving;
         _scopeStatus.Text = _snapshot is null ? "" : independent
-            ? L("Section edits are independent. Moving or renaming this file will stop using them.")
+            ? L("This file has its own choices, separate from identical copies.")
             : L("Section edits are shared with identical copies.");
         _scopeButton.Tooltip(independent
             ? L("Return to the shared sections, discarding this copy's independent edits.")
@@ -690,10 +690,17 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _editStatus.Text = L("Save or undo your section changes before using shared sections.");
             return false;
         }
+        if (_genre.Dirty)
+        {
+            _editStatus.Text = L("Save your genre change before changing section sharing.");
+            return false;
+        }
         _processing = true;
         _genre.Control.IsEnabled = false;
         UpdateScope();
         var attempted = false;
+        var released = false;
+        var position = TimeSpan.Zero;
         int? activity = null;
         try
         {
@@ -702,16 +709,26 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 if (_timeline.XamlRoot is not { } root)
                     throw new InvalidOperationException(L("Could not open the confirmation dialog."));
                 if (!await Dialogs.Confirm(root, L("Use shared sections?"),
-                    L("This permanently removes the independent section edits for this file. It will use the current shared edits, or automatic sections if none exist."),
+                    L("This discards this file's own choices. It will use the shared choices, or automatic ones if none exist."),
                     L("Use shared sections"), destructive: true)) return false;
             }
             if (workspace != model.Workspace)
                 throw new InvalidOperationException(L("The workspace changed. Return to songs and open this track again."));
             attempted = true;
             activity = model.BeginSongActivity(L("Saving section sharing…"));
+            // The file's ID is rewritten, which needs playback to let go of it.
+            if (_player is { Source: MediaSource source } playing)
+            {
+                position = playing.PlaybackSession.Position;
+                playing.Pause();
+                playing.Source = null;
+                source.Dispose();
+                released = true;
+            }
             var result = await SongPreview.ChangeScope(workspace, path, snapshot, confirmed.Sections, target, _cancellation.Token);
-            _snapshot = snapshot with { Saved = result.Saved };
+            _snapshot = snapshot with { Content = result.Content ?? snapshot.Content, Saved = result.Saved };
             _data = _data with { Snapshot = _snapshot };
+            _genre.Placeholder(L("Genre…"));
             _confirmed = new SongFormState(result.Sections, result.Saved?.Edits.Sections ?? [],
                 result.Saved?.Edits.Labels ?? []);
             if (!dirty || target == "shared") _state = _confirmed;
@@ -750,8 +767,21 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _processing = false;
             if (!_closed)
             {
+                if (released && _player is { } player && _data is { } data)
+                {
+                    try
+                    {
+                        player.Source = MediaSource.CreateFromUri(new Uri(data.Source));
+                        player.PlaybackSession.Position = position;
+                    }
+                    catch (Exception e) when (e is ArgumentException or UriFormatException or IOException or COMException)
+                    {
+                        _playbackError.Text = L("Could not play this song: {0}", e.Message);
+                    }
+                }
                 _genre.Control.IsEnabled = !_genreLoading;
                 UpdateScope();
+                _ = LoadGenre();
                 if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
             }
             else { _cancellation.Cancel(); _cancellation.Dispose(); }

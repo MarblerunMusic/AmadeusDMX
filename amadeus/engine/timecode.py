@@ -46,6 +46,7 @@ import numpy as np
 
 from amadeus.audio import form as formlib
 from amadeus.audio import notes as notelib
+from amadeus.audio import song_identity
 from amadeus.audio import stems as stemlib
 from amadeus.audio.genre import BEATLESS, CINEMATIC_GROOVE
 from amadeus.director.lightshow import ranks
@@ -248,7 +249,8 @@ class TimecodeMixin(LightshowMixin):
         parts = [
             PROGRAM_VERSION,
             scorelib.VERSION,
-            str(self.a.path),
+            # (a tagged song keeps its show when it is moved or its tags are edited)
+            song_identity.cache_token(getattr(self.a, "original_path", "") or self.a.path) or str(self.a.path),
             # (a track played from a DJ deck is written first from the whole mix, again once it is separated)
             bool(self.a.path and Path(self.a.path).exists() and stemlib.separated(self.a.path)),
             notelib.available(),  # written without the note model: again once it is there

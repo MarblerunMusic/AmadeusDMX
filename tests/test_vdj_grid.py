@@ -53,7 +53,7 @@ def test_current_and_legacy_grids_and_late_downbeat(library):
     assert vdj_grid.find(source, 10).grid == vdj_grid.Grid(1, 0.6)
 
 
-def test_matching_is_exact_and_checks_metadata_and_database_changes(library):
+def test_matching_is_exact_and_checks_metadata_and_database_changes(library, monkeypatch):
     source, db = library
     other = source.parent / "other" / source.name
     other.parent.mkdir()
@@ -63,6 +63,12 @@ def test_matching_is_exact_and_checks_metadata_and_database_changes(library):
     database(db, source, {"Phase": "0", "Bpm": "0.5"}, size=source.stat().st_size + 1)
     assert vdj_grid.find(source, 10).status == "stale"
     database(db, source, {"Phase": "0", "Bpm": "0.5"}, length="20")
+    assert vdj_grid.find(source, 10).status == "stale"
+    # A tagged file grew when its ID was written: its length still says it is the same song.
+    monkeypatch.setattr(vdj_grid.song_identity, "cache_token", lambda _: "tagged")
+    database(db, source, {"Phase": "0", "Bpm": "0.5"}, size=source.stat().st_size - 100)
+    assert vdj_grid.find(source, 10).status == "virtualdj"
+    database(db, source, {"Phase": "0", "Bpm": "0.5"}, size=source.stat().st_size - 100, length="20")
     assert vdj_grid.find(source, 10).status == "stale"
     database(db, source, {"Phase": "0", "Bpm": "0.5"})
     assert vdj_grid.find(source, 10).grid.period == 0.5

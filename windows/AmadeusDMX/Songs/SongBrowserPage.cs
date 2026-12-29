@@ -652,6 +652,10 @@ public sealed class SongBrowserPage
             _queueStatus.Text = L("Song preparation finished: {0} steps completed, {1} failed.", done, failures.Count);
         else
             _queueStatus.Text = L("Prepare songs offline without generating a light show. Instrument caches use about 11 MB per minute, plus working space and decoded copies.");
+        var untagged = queue.Items.Where(item => item.Untagged).Select(item => item.Path)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        if (!queue.IsRunning && untagged > 0)
+            _queueStatus.Text += " " + L("{0} songs could not be given a song ID; their choices and caches are lost if the file is moved or edited.", untagged);
         if (!queue.IsRunning && failures.LastOrDefault() is { } failed)
             _queueStatus.Text += downloadingModel
                 ? " " + DisplayError(failed.Error)

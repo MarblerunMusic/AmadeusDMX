@@ -74,6 +74,7 @@ class Track:
     content: str
     location: str
     song_id: str | None = None
+    parent: str | None = None  # set for an independent copy: the ID it was separated from
 
 
 @dataclass(frozen=True)
@@ -134,7 +135,8 @@ def identify(track: str | Path) -> Track:
 
     path = Path(track).resolve(strict=True)
     content, location = _identity(path)
-    return Track(path, content, location, song_identity.embedded_id(path, content))
+    song_id = song_identity.embedded_id(path, content)
+    return Track(path, content, location, song_id, song_identity.parent_of(song_id) if song_id else None)
 
 
 def _check(track: Track) -> None:
@@ -216,6 +218,12 @@ def load_file(track: str | Path, directory: Path | None = None) -> LoadedEdits |
 
 def _load(track: Track, directory: Path | None) -> LoadedEdits | None:
     root = DIR if directory is None else Path(directory)
+    if track.parent:  # an independent copy: its own ID's record, wherever the file is
+        content = storage_content(track)
+        try:
+            return LoadedEdits(_read(_paths(root, content, track.location)[0], track, "shared"), "copy")
+        except FileNotFoundError:
+            return None
     for scope in ("copy", "shared"):
         for content in storage_keys(track):
             paths = _paths(root, content, track.location)
@@ -240,6 +248,8 @@ def save(track: Track, edits: SongEdits, *, scope: str, directory: Path | None =
 def _save(track: Track, edits: SongEdits, scope: str, directory: Path | None) -> None:
     content = storage_content(track)
     shared, copy = _paths(DIR if directory is None else Path(directory), content, track.location)
+    if track.parent:  # its own ID is what makes it independent
+        scope = "shared"
     path = shared if scope == "shared" else copy
     data = {
         "version": VERSION,
@@ -271,8 +281,14 @@ def change_scope(
     *,
     directory: Path | None = None,
     validate: Callable[[LoadedEdits | None], None] | None = None,
+    on_fork: Callable[[Track, Track], None] | None = None,
 ) -> LoadedEdits | None:
-    """Make an independent snapshot or discard it in favour of the current shared edits."""
+    """Make an independent snapshot or discard it in favour of the current shared edits.
+
+    A file with a song ID gets its own ID (and gives it back to share again), rewriting its tag;
+    `on_fork` copies what else belongs to the song before that."""
+    from amadeus.audio import song_identity
+
     if scope not in ("copy", "shared"):
         raise ValueError(f"Unknown song edit scope: {scope!r}")
     _validate(SongEdits(duration, ()))
@@ -286,6 +302,10 @@ def change_scope(
         root = DIR if directory is None else Path(directory)
         if scope == "copy":
             result = LoadedEdits(current.edits if current else SongEdits(duration, ()), "copy")
+        elif track.parent:
+            parent = track.parent
+            result = _load(Track(track.path, track.content, track.location, parent,
+                                 song_identity.parent_of(parent)), directory)
         else:
             result = None
             for content in storage_keys(track):
@@ -302,8 +322,18 @@ def change_scope(
         if validate is not None:
             validate(result)
         _check(track)
-        if scope == "copy":
+        if scope == "copy" and track.song_id:
+            new_id = song_identity.add_fork(track.song_id)
+            fork = Track(track.path, track.content, track.location, new_id, track.song_id)
+            # Saved under the new ID first: a failure leaves the file and the shared edits as they were.
+            _save(fork, result.edits, "copy", directory)
+            if on_fork is not None:
+                on_fork(track, fork)
+            song_identity.set_id(track, new_id)
+        elif scope == "copy":
             _save(track, result.edits, "copy", directory)
+        elif track.parent:
+            song_identity.set_id(track, track.parent)
         else:
             for content in storage_keys(track):
                 _paths(root, content, track.location)[1].unlink(missing_ok=True)

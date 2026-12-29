@@ -13,7 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
-- **Windows:** preparing a supported song now adds an Amadeus ID to the music file. Shared sections and genre choices follow that ID when you move the song or change its tags; analysis, instruments and shows may still need to be recreated.
+- **Windows:** preparing a supported song adds an Amadeus ID to the music file. Your section edits, genre, analysis, instruments and shows follow that ID when you move, rename or retag the song. An independent copy gets its own ID; songs prepared earlier may need preparing again.
 - **Windows:** choose **Verse 2**, **Instrumental 2** and **Middle** in the song editor for their own lighting feel.
 - **Instrumental** sections now have a groovy lighting feel that's less full than a groove.
 - **Windows:** the song editor shows and snaps to a supported **VirtualDJ** beatgrid, which also times the lights by default. Switch lighting back to Amadeus analysis in *Settings › Integrations*. Fluid grids fall back to Amadeus for now.
@@ -26,7 +26,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - **Windows:** recover a song's independent section edits after moving or renaming an identical file, without removing the original edits.
 - **Windows:** the sidebar shows song preparation, audio-reading and instrument-separation progress, plus song loading and saving activity.
 - **Windows:** pressing Ctrl+S in the song editor shows when saving finishes, or explains if it failed.
-- **Windows:** in the song editor, make a copy's section edits independent or return to the shared sections. Independent edits stay at the file's current location.
+- **Windows:** in the song editor, make a copy's section edits independent or return to the shared sections.
+- **Windows:** the **VirtualDJ** beatgrid keeps being used after Amadeus adds its ID to a song.
 - **Windows:** **Songs** now loads each song's genre in the list as it becomes available, refreshes estimates after preparation and keeps identical copies in sync. Background loading pauses during a show or preparation.
 - **Windows:** the song editor and opened genre picker show an offline estimate of the automatic genre, or say when it is unknown or not yet analysed.
 - **Prechorus** and **Instrumental** are now lighting sections of their own, so those song sections keep their names in the show.
@@ -80,7 +81,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
-- **Windows:** al preparar una canción compatible, ahora se agrega un ID de Amadeus al archivo de música. Las secciones compartidas y el género siguen ese ID si mueves la canción o cambias sus etiquetas; es posible que debas volver a crear el análisis, los instrumentos y los shows.
+- **Windows:** preparar una canción compatible agrega un ID de Amadeus al archivo de música. Tus cambios de secciones, el género, el análisis, los instrumentos y los shows siguen ese ID si mueves, renombras o cambias las etiquetas de la canción. Una copia independiente recibe su propio ID; las canciones preparadas antes pueden necesitar prepararse de nuevo.
 - **Windows:** elige **Verso 2**, **Instrumental 2** y **Parte central** en el editor de canciones para darles su propio estilo de iluminación.
 - Las secciones **Instrumental** ahora tienen un estilo rítmico de iluminación menos intenso que una sección de ritmo.
 - **Windows:** el editor de canciones muestra y se ajusta a una cuadrícula de pulsos compatible de **VirtualDJ**, que también marca el ritmo de las luces por defecto. Vuelve al análisis de Amadeus en *Configuración › Integraciones*. Por ahora, las cuadrículas fluidas usan el análisis de Amadeus.
@@ -93,7 +94,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - **Windows:** recupera los cambios independientes de secciones de una canción después de mover o renombrar un archivo idéntico, sin eliminar los cambios originales.
 - **Windows:** la barra lateral muestra el progreso de preparación de canciones, lectura de audio y separación de instrumentos, además de la carga y el guardado de canciones.
 - **Windows:** al presionar Ctrl+S en el editor de canciones, verás cuándo termina el guardado o por qué falló.
-- **Windows:** en el editor de canciones, haz independientes los cambios de secciones de una copia o vuelve a las secciones compartidas. Los cambios independientes permanecen en la ubicación actual del archivo.
+- **Windows:** en el editor de canciones, haz independientes los cambios de secciones de una copia o vuelve a las secciones compartidas.
+- **Windows:** la cuadrícula de pulsos de **VirtualDJ** se sigue usando después de que Amadeus agrega su ID a una canción.
 - **Windows:** **Canciones** ahora carga el género de cada canción en la lista a medida que está disponible, actualiza las estimaciones después de prepararlas y mantiene sincronizadas las copias idénticas. La carga en segundo plano se pausa durante un show o la preparación.
 - **Windows:** el editor de canciones y el selector de género abierto muestran una estimación sin conexión del género automático, o indican si es desconocido o aún no se ha analizado.
 - **Pre-coro** e **Instrumental** ahora son secciones de iluminación propias, así que conservan sus nombres en el show.

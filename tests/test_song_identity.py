@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from amadeus.audio import edits, genre, song_genre, song_identity
+from amadeus.audio import analysis, edits, genre, song_genre, song_identity, stems
+from amadeus.timecode import tape
 
 
 def _change_wave_title(path):
@@ -212,10 +213,62 @@ def test_failed_tag_write_leaves_the_original_untouched(tmp_path, monkeypatch):
         return actual(action, *args)
 
     monkeypatch.setattr(song_identity, "_run_tagger", fail_write)
-    with pytest.raises(ValueError, match="tag write failed"):
-        song_identity.tag_for_preparation(song)
+    assert song_identity.tag_for_preparation(song) is None
     assert song.read_bytes() == before
     assert not list(tmp_path.glob(".amadeus-*"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+def test_independent_copy_gets_its_own_id_and_keeps_generated_data(tmp_path, monkeypatch):
+    song, copy = tmp_path / "song.wav", tmp_path / "copy.wav"
+    sf.write(song, np.zeros(8000), 8000)
+    monkeypatch.setattr(song_identity, "CATALOG", tmp_path / "ids.sqlite3")
+    monkeypatch.setattr(song_identity.paths, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(edits, "DIR", tmp_path / "edits")
+    monkeypatch.setattr(genre, "OVERRIDES", tmp_path / "genres.json")
+    monkeypatch.setattr(tape, "DIR", tmp_path / "shows")
+    identity = song_identity.tag_for_preparation(song)
+    copy.write_bytes(song.read_bytes())
+    original = song.read_bytes()
+    cached = analysis.cache_paths(song, tmp_path / "cache")[1]
+    decoded = analysis.decoded_cache_path(song, tmp_path / "cache")
+    separated = stems._dir(song)
+    cached.parent.mkdir()
+    cached.touch()
+    shared = edits.SongEdits(1.0, (edits.Section(0.1, 0.5, "verse"),))
+    edits.save(edits.identify(song), shared, scope="shared")
+    genre.set_track_override(song, "techno")
+    rig = {"fixtures": []}
+    show = tape.path_for(song, rig)
+    show.parent.mkdir()
+    show.write_text("show", encoding="utf-8")
+
+    def on_fork(old, new):
+        genre.copy_choice(old, new)
+        tape.copy_shows(old.song_id, new.song_id)
+
+    track = edits.identify(copy)
+    edits.change_scope(track, edits.load(track), 1.0, "copy", on_fork=on_fork)
+    fork = edits.identify(copy)
+    assert fork.song_id != identity and fork.parent == identity
+    assert song.read_bytes() == original
+    independent = edits.SongEdits(1.0, (edits.Section(0.1, 0.5, "chorus"),))
+    edits.save(fork, independent, scope="copy")
+    moved = copy.with_name("moved.wav")
+    copy.rename(moved)
+    assert edits.load(edits.identify(moved)) == edits.LoadedEdits(independent, "copy")
+    assert edits.load(edits.identify(song)) == edits.LoadedEdits(shared, "shared")
+    assert genre.track_override(moved) == ("techno", "manual")
+    assert tape.path_for(moved, rig).read_text(encoding="utf-8") == "show"
+    assert tape.path_for(moved, rig) != show
+    assert analysis.cache_paths(moved, tmp_path / "cache")[1] == cached
+    assert analysis.decoded_cache_path(moved, tmp_path / "cache").name.endswith(decoded.name[-21:])
+    assert stems._dir(moved).name.endswith(separated.name[-13:])
+
+    track = edits.identify(moved)
+    edits.change_scope(track, edits.load(track), 1.0, "shared")
+    assert edits.identify(moved).song_id == identity
+    assert edits.load(edits.identify(moved)) == edits.LoadedEdits(shared, "shared")
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
@@ -267,9 +320,9 @@ def test_external_replacement_is_blocked_during_tagging(tmp_path, monkeypatch):
 def test_invalid_existing_id_is_not_overwritten(tmp_path, monkeypatch):
     song = tmp_path / "song.wav"
     sf.write(song, np.zeros(8000), 8000)
+    song_identity._run_tagger("write", str(song), uuid.uuid3(uuid.NAMESPACE_DNS, "example.invalid").hex)
     before = song.read_bytes()
     monkeypatch.setattr(song_identity.paths, "CONFIG", tmp_path / "config")
-    monkeypatch.setattr(song_identity, "_run_tagger", lambda *args: "invalid")
     with pytest.raises(ValueError, match="Invalid Amadeus song ID"):
         song_identity.tag_for_preparation(song)
     assert song.read_bytes() == before
@@ -331,8 +384,7 @@ def test_unsupported_old_id3_tag_leaves_mp3_untouched(tmp_path, monkeypatch):
     before = song.read_bytes()
     monkeypatch.setattr(song_identity, "CATALOG", tmp_path / "ids.sqlite3")
     monkeypatch.setattr(song_identity.paths, "CONFIG", tmp_path / "config")
-    with pytest.raises(ValueError, match="ID3v2.2"):
-        song_identity.tag_for_preparation(song)
+    assert song_identity.tag_for_preparation(song) is None
     assert song.read_bytes() == before
 
 

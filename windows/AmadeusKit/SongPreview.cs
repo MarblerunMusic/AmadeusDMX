@@ -61,7 +61,8 @@ public sealed record SongEditResult(
 public sealed record SongScopeResult(
     [property: JsonPropertyName("ok")] bool Ok,
     [property: JsonPropertyName("sections")] SongPreviewSection[] Sections,
-    [property: JsonPropertyName("saved")] SongLoadedEdits? Saved);
+    [property: JsonPropertyName("saved")] SongLoadedEdits? Saved,
+    [property: JsonPropertyName("content")] string? Content = null);
 
 public sealed record SongRecoveryCandidate(
     [property: JsonPropertyName("location")] string Location,
@@ -167,7 +168,7 @@ public static class SongPreview
         if (!result.Ok || result.Sections is null
             || result.Sections.Any(s => s is null || !double.IsFinite(s.Start) || !double.IsFinite(s.End)
                 || s.Start >= s.End || s.Name is null || s.Label is { Length: > 200 })
-            || !ValidSnapshot(snapshot with { Saved = result.Saved })
+            || !ValidSnapshot(snapshot with { Content = result.Content ?? snapshot.Content, Saved = result.Saved })
             || (result.Saved?.Scope ?? "shared") != scope)
             throw new JsonException("Invalid section scope response.");
         return result;

@@ -399,6 +399,20 @@ def set_track_override(
         system.write_text(OVERRIDES, json.dumps(choices, indent=2, sort_keys=True) + "\n")
 
 
+def copy_choice(source: Track, target: Track) -> None:
+    """Give an independent copy the song's saved genre choice."""
+    from amadeus.audio import edits
+
+    with system.file_guard(OVERRIDES.with_suffix(".guard")):
+        choices = overrides()
+        keys = (f"content:{key}" for key in edits.storage_keys(source))
+        value = next((choices[key] for key in keys if key in choices), None)
+        if value is None:
+            return
+        choices[f"content:{edits.storage_content(target)}"] = value
+        system.write_text(OVERRIDES, json.dumps(choices, indent=2, sort_keys=True) + "\n")
+
+
 def set_override(a: Analysis | str, genre: str | None):
     """Your genre for a track (None: back to automatic)."""
     if genre is not None and genre not in GENRES:

@@ -68,8 +68,8 @@ capabilities.
   finish; edits are not a live replacement of an already installed show.
 - [`timecode/build.py`](../amadeus/timecode/build.py) uses the same planning path; the
   [`timecode engine`](../amadeus/engine/timecode.py) checks a separate show key before loading or rewriting cues.
-  [`tape.py`](../amadeus/timecode/tape.py) identifies a generated show by the original file's content and location,
-  plus the rig. Older shows with only a filename and rig are retained but not automatically reused: they cannot be
+  [`tape.py`](../amadeus/timecode/tape.py) identifies a generated show by the original file's embedded ID (or its
+  content and location), plus the rig. Older shows with only a filename and rig are retained but not automatically reused: they cannot be
   attributed safely, so a new show is generated. A mismatched show key still causes a rewrite, which would not
   preserve future hand-edited cues. The separate baked DMX file is only rewritten when baking.
 
@@ -95,10 +95,10 @@ capabilities.
 
 The user chose automatic embedded IDs during preparation, and chose not to compare audio to validate an ID. On
 Windows, offline preparation now writes an ID into supported music files before analysing them. Shared section
-edits and genre choices follow this ID across moves and metadata changes; analysis, instrument and show caches
-do not yet follow it. Independent section snapshots remain location-bound, but can be recovered by ID after a move.
-Tagging failures are reported as preparation errors; automatic preparation fallback for untaggable files is not
-implemented. The user accepted that existing test edits and caches may no longer be recognized after tagging.
+edits, genre choices and analysis, instrument and show caches follow this ID across moves and metadata changes.
+Making a copy independent gives it a new ID that keeps using the original's analysis and instruments. Linked,
+read-only or unsupported files are prepared untouched and keep byte- and location-based behavior. The user accepted
+that existing test edits and caches may no longer be recognized after tagging.
 Windows ID lookups require the bundled tag helper; a source checkout can build it with
 `dotnet build windows\AmadeusTags\AmadeusTags.csproj`, or set `AMADEUS_TAGGER` to a built helper. A missing helper
 is reported rather than silently ignoring IDs. Files the helper cannot read use byte-based choices and log a warning.
@@ -149,7 +149,7 @@ is reported rather than silently ignoring IDs. Files the helper cannot read use 
 - [x] Add storage for shared and per-copy section edits, separate from disposable caches, and connect it to the
   Windows editor. Shared edits now follow the embedded ID on Windows, or the whole file's bytes without an ID.
 - [x] On Windows, make a song copy's section edits independent or explicitly return it to the current shared
-  sections. Independent edits are tied to the file location; moving or renaming the file does not move them.
+  sections. Independent edits follow the copy's own ID; for an untagged file they stay with its location.
 - [x] Apply saved section intervals on analysis and preserve them in rule, model and timecode plans, including
   cache keys when a label changes.
 - [x] Recalculate the available energy, rhythm, vocal and instrument measurements for manually split spans,
@@ -159,7 +159,7 @@ is reported rather than silently ignoring IDs. Files the helper cannot read use 
   their existing caches. This one-time refresh can take time and should eventually be surfaced in preparation UI.
 - [x] On Windows, explicitly recover independent copy edits after a move or rename using a matching embedded ID
   or, without an ID, byte-identical files. Choose the original location; the original and shared records remain
-  unchanged. Recovering older byte-keyed copy records for a tagged file remains open.
+  unchanged. Recovering older location-keyed copy records for a tagged file remains open.
 - [x] Trace the existing analysis, genre override, stems and plan/timecode cache paths end to end, including decoded
   audio and existing tracks. The current flow and unresolved identity risks are recorded above.
 - [x] Design versioned, durable per-track manual edits separately from disposable analysis caches. The planned ID,
@@ -171,8 +171,11 @@ is reported rather than silently ignoring IDs. Files the helper cannot read use 
   byte-identical untagged copies the same ID. Existing byte-keyed test edits and caches are not migrated.
 - [x] On Windows, use embedded IDs for shared section and genre choices and for locating existing independent
   section snapshots. Keep byte-based stale-write checks and the previous behavior for untagged files.
-- [ ] Give independent copies their own embedded IDs; use IDs for cache/show lookup and further recovery. Provide a
-  clear fallback when files cannot be tagged, and test remaining formats and DJ-software interoperability.
+- [x] On Windows, give an independent copy its own embedded ID, carrying over its sections, genre and saved shows
+  while still sharing analysis and instruments. Returning to shared restores the original ID. Analysis, instrument
+  and show lookup follow IDs, and files that cannot be tagged are prepared untouched, with a note in the queue.
+  Tagging and sample preservation are tested for WAV, FLAC, MP3, OGG, AIFF, M4A, AAC and Opus.
+- [ ] Check tagged files in VirtualDJ, djay Pro and Mixxx with the user's software (tags, cues and grids kept).
 - [x] Define how detected data and individual manual corrections combine, how to reset to automatic, and how
   reanalysis, stem completion, model upgrades and genre changes preserve user work.
 - [ ] Apply overrides consistently before every relevant live, single-track and timecode planning path. Recompute

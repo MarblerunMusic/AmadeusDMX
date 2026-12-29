@@ -9,7 +9,8 @@ public enum SongAnalysisState { Queued, Running, Complete, Failed, Cancelled }
 public enum SongPreparationKind { Audio, Instruments, ModelDownload }
 
 public sealed record SongAnalysisItem(string Path, SongAnalysisState State, string? Error = null,
-    SongPreparationKind Kind = SongPreparationKind.Audio, SongPreparationProgress? Progress = null);
+    SongPreparationKind Kind = SongPreparationKind.Audio, SongPreparationProgress? Progress = null,
+    bool Untagged = false);
 
 public sealed record SongPreparationProgress(string Stage, int? Percent);
 
@@ -121,6 +122,11 @@ public sealed class SongAnalysisQueue
                         {
                             if (!ReferenceEquals(_job, runningJob) || _items[jobIndex].State != SongAnalysisState.Running)
                                 return;
+                            if (progress.Stage == "untagged")
+                            {
+                                _items[jobIndex] = _items[jobIndex] with { Untagged = true };
+                                return;
+                            }
                             if (_items[jobIndex].Progress == progress) return;
                             _items[jobIndex] = _items[jobIndex] with { Progress = progress };
                         }
@@ -246,7 +252,7 @@ internal sealed class SongAnalysisProcess : ISongAnalysisJob
         var parts = line.Split(' ');
         if (parts.Length != 3 || parts[0] != "AMADEUS_PREPARATION") return false;
         var numeric = parts[1] is "audio_scan" or "instruments";
-        if (!numeric && parts[1] is not ("audio_loading" or "audio_finishing" or "instruments_loading"
+        if (!numeric && parts[1] is not ("untagged" or "audio_loading" or "audio_finishing" or "instruments_loading"
             or "instruments_finishing" or "instruments_restart")) return false;
         if (!numeric)
         {

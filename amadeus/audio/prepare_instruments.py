@@ -14,7 +14,8 @@ def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Expected one audio file")
     system.lower_priority()
-    song_identity.tag_for_preparation(sys.argv[1])
+    if song_identity.tag_for_preparation(sys.argv[1]) is None:
+        report("untagged")
     report("instruments_loading")
     source = readable_audio(sys.argv[1], paths.CACHE)
     try:
