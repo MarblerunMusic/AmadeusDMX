@@ -84,9 +84,8 @@ struct MainView: View {
             if let id = UserDefaults.standard.string(forKey: "openWindow") {  // -openWindow wizard (screenshots)
                 if id == "dmx" { model.section = .dmx } else { openWindow(id: id) }
             }
-            .onDisappear { os2l.stop() }
-
         }
+        .onDisappear { os2l.stop() }
     }
 
     private func followWallPhrase() {
