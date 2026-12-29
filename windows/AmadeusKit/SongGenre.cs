@@ -12,7 +12,8 @@ public sealed record SongGenreSnapshot(
     [property: JsonPropertyName("genres")] string[] Genres,
     [property: JsonPropertyName("estimate")] string? Estimate,
     [property: JsonPropertyName("estimate_state")] string EstimateState,
-    [property: JsonPropertyName("estimate_error")] string? EstimateError);
+    [property: JsonPropertyName("estimate_error")] string? EstimateError,
+    [property: JsonPropertyName("identity")] string Identity);
 
 public sealed record SongGenreResult(
     [property: JsonPropertyName("path")] string Path,
@@ -113,6 +114,8 @@ public static class SongGenre
     {
         if (result is null || result.Content is not { Length: 64 }
             || result.Content.Any(c => c is not (>= '0' and <= '9') and not (>= 'a' and <= 'f'))
+            || result.Identity is not { Length: 64 }
+            || result.Identity.Any(c => c is not (>= '0' and <= '9') and not (>= 'a' and <= 'f'))
             || result.Source is not ("auto" or "manual" or "legacy")
             || result.Genres is not { Length: > 0 } || result.Genres.Any(string.IsNullOrEmpty)
             || result.Genres.Distinct(StringComparer.Ordinal).Count() != result.Genres.Length

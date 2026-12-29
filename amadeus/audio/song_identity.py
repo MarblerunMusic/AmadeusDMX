@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import atexit
 import ctypes
+import json
+import logging
 import os
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import uuid
 from contextlib import closing, contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 from amadeus import paths
@@ -18,6 +23,9 @@ from amadeus.audio import edits
 
 VERSION = 1
 CATALOG = paths.CONFIG / "song-identities.sqlite3"
+log = logging.getLogger(__name__)
+_reader: subprocess.Popen[str] | None = None
+_reader_lock = threading.Lock()
 
 
 def _tagger() -> Path:
@@ -39,6 +47,99 @@ def _run_tagger(*args: str) -> str:
     return result.stdout.strip()
 
 
+def _validate_id(value: str) -> str:
+    try:
+        parsed = uuid.UUID(value)
+    except ValueError as error:
+        raise ValueError("Invalid Amadeus song ID in the audio file.") from error
+    if parsed.version != 4 or parsed.hex != value:
+        raise ValueError("Invalid Amadeus song ID in the audio file.")
+    return value
+
+
+@lru_cache(maxsize=1024)
+def _read_embedded(path: Path, content: str) -> str | None:
+    result = _probe(path)
+    if result["status"] == "unsupported":
+        log.warning("Cannot read song tags for %s: %s", path, result["error"])
+        identity = None
+    elif result["status"] == "error":
+        raise ValueError(f"Could not read song ID: {result['error']}")
+    else:
+        value = result["id"]
+        identity = _validate_id(value) if value is not None else None
+    if edits._identity(path)[0] != content:
+        raise ValueError(f"Song changed while reading its ID: {path}")
+    return identity
+
+
+def _close_reader() -> None:
+    global _reader
+    with _reader_lock:
+        if _reader is None:
+            return
+        reader, _reader = _reader, None
+        assert reader.stdin is not None and reader.stdout is not None
+        reader.stdin.close()
+        try:
+            reader.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            reader.kill()
+            reader.wait()
+        reader.stdout.close()
+
+
+atexit.register(_close_reader)
+
+
+def _probe(path: Path) -> dict:
+    global _reader
+    with _reader_lock:
+        if _reader is not None and _reader.poll() is not None:
+            log.warning("The song tag reader stopped unexpectedly; starting it again.")
+            assert _reader.stdin is not None and _reader.stdout is not None
+            _reader.stdin.close()
+            _reader.stdout.close()
+            _reader = None
+        if _reader is None:
+            _reader = subprocess.Popen(
+                [str(_tagger()), "probe-stream"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                bufsize=1,
+                creationflags=0x08000000,
+            )
+        assert _reader.stdin is not None and _reader.stdout is not None
+        _reader.stdin.write(json.dumps(str(path), ensure_ascii=True) + "\n")
+        _reader.stdin.flush()
+        line = _reader.stdout.readline()
+        if not line:
+            raise OSError("The song tag reader stopped unexpectedly.")
+        try:
+            result = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise OSError("The song tag reader returned an invalid response.") from error
+        if (
+            not isinstance(result, dict)
+            or result.get("status") not in ("ok", "unsupported", "error")
+            or result["status"] == "ok"
+            and (set(result) != {"status", "id"} or result["id"] is not None and not isinstance(result["id"], str))
+            or result["status"] != "ok"
+            and (set(result) != {"status", "error"} or not isinstance(result["error"], str))
+        ):
+            raise OSError("The song tag reader returned an invalid response.")
+        return result
+
+
+def embedded_id(path: Path, content: str) -> str | None:
+    """Read the embedded ID on Windows, keeping file bytes as the revision token."""
+    if sys.platform != "win32":
+        return None
+    return _read_embedded(path, content)
+
+
 def tag_for_preparation(path: str | Path) -> str | None:
     """Embed a song ID before creating caches. The original is replaced only after staging succeeds."""
     if sys.platform != "win32":  # Windows is the first supported app
@@ -53,13 +154,7 @@ def tag_for_preparation(path: str | Path) -> str | None:
         track = edits.identify(source)
         existing = _run_tagger("read", str(source))
         if existing:
-            try:
-                parsed = uuid.UUID(existing)
-            except ValueError as error:
-                raise ValueError("Invalid Amadeus song ID in the audio file.") from error
-            if parsed.version != 4 or parsed.hex != existing:
-                raise ValueError("Invalid Amadeus song ID in the audio file.")
-            return existing
+            return _validate_id(existing)
         song_id = register(source)
         handle, temporary = tempfile.mkstemp(prefix=".amadeus-", suffix=source.suffix, dir=source.parent)
         os.close(handle)

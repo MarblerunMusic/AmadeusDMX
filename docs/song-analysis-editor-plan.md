@@ -56,10 +56,11 @@ capabilities.
   [`stems.py`](../amadeus/audio/stems.py) cache, determines genre and automatic form, then overlays manual section
   intervals. Stem caches are also location- and metadata-based. Older analysis missing measurements needed for
   edited sections is refreshed; the automatic cache itself does not become the edited form.
-- [`edits.py`](../amadeus/audio/edits.py) stores versioned sections separately from caches, shared by full file
-  bytes unless a location-specific copy exists. [`genre.py`](../amadeus/audio/genre.py) stores manual genres by
-  file bytes, with a legacy filename-based fallback. Changing file bytes, including tags, changes the current
-  content identity. Recovery after such a change still needs a safe design.
+- [`edits.py`](../amadeus/audio/edits.py) stores versioned sections separately from caches. On Windows, shared
+  sections and manual genres follow a valid embedded ID; without one they follow full file bytes. A
+  location-specific section copy takes precedence. Existing byte-keyed choices remain available while those bytes
+  are unchanged and, for copy edits, the location is unchanged. [`genre.py`](../amadeus/audio/genre.py) also retains
+  its legacy filename fallback.
 - [`pipeline.py`](../amadeus/pipeline.py) receives the finished analysis for live, single-track and timecode
   planning. Its plan key includes the section/measurement signature for manually edited forms and the selected
   manual genre; an editor-only custom display name does not change lighting or invalidate a plan.
@@ -76,8 +77,8 @@ capabilities.
 
 - The automatic analysis is disposable; sections and display labels are a separate sparse layer. A copy-specific
   layer takes precedence over shared edits, and automatic form fills the remaining intervals. Custom display names
-  do not change lighting. A manual genre overrides detection for identical files; choosing automatic suppresses the
-  legacy filename fallback for those bytes.
+  do not change lighting. A manual genre overrides detection for files sharing an ID, or identical untagged files;
+  choosing automatic suppresses the legacy filename fallback for that identity.
 - Resetting a section removes its manual interval so that automatic analysis supplies it again. Returning an
   independent copy to shared sections removes that copy's layer, revealing the current shared layer or automatic
   form. Resetting the genre is separate and does not remove sections. These choices must not erase unrelated edits.
@@ -93,10 +94,14 @@ capabilities.
 ### Planned song identity and recovery
 
 The user chose automatic embedded IDs during preparation, and chose not to compare audio to validate an ID. On
-Windows, offline preparation now writes an ID into supported music files before analysing them. Tagging failures
-are reported as preparation errors; automatic fallback for untaggable files is not implemented. IDs are not yet
-used to find edits, analyses, instruments or shows. The user accepted that existing test edits and caches may no
-longer be recognized after tagging.
+Windows, offline preparation now writes an ID into supported music files before analysing them. Shared section
+edits and genre choices follow this ID across moves and metadata changes; analysis, instrument and show caches
+do not yet follow it. Independent section snapshots remain location-bound, but can be recovered by ID after a move.
+Tagging failures are reported as preparation errors; automatic preparation fallback for untaggable files is not
+implemented. The user accepted that existing test edits and caches may no longer be recognized after tagging.
+Windows ID lookups require the bundled tag helper; a source checkout can build it with
+`dotnet build windows\AmadeusTags\AmadeusTags.csproj`, or set `AMADEUS_TAGGER` to a built helper. A missing helper
+is reported rather than silently ignoring IDs. Files the helper cannot read use byte-based choices and log a warning.
 
 - A versioned Amadeus ID identifies a set of edits, not the audio itself. Store it in a dedicated custom metadata
   field without changing other tags or the sound. Copies inherit the ID; making a copy independent assigns that
@@ -109,8 +114,8 @@ longer be recognized after tagging.
   can be suggested for recovery, not silently matched.
 - As requested, do not compare audio to validate embedded IDs. A replaced or changed recording that retains an ID
   could consequently be treated as the original; changed audio may require reanalysis and review of timed edits.
-  The current catalogue uses the existing whole-file identity to associate byte-identical files until tag support
-  is implemented; changes to tags or audio currently give the file a new identity.
+  The current catalogue uses whole-file identity to associate byte-identical untagged files. File bytes also remain
+  the revision token used to reject stale editor saves, even when saved choices follow an embedded ID.
 - Adding a tag changes the current byte-based identity, so older sections, genre choices and caches may no longer
   be recognized; the user accepted this for the current test data. Cache reuse must still account for
   analysis/model versions and relevant settings. Preserve manually edited future shows rather than overwriting
@@ -142,8 +147,7 @@ longer be recognized after tagging.
 ### 1. Durable song preparation foundation
 
 - [x] Add storage for shared and per-copy section edits, separate from disposable caches, and connect it to the
-  Windows editor. Shared identity currently uses the entire file's bytes, so changing tags or audio creates a new
-  identity; recovery for changed files is still needed.
+  Windows editor. Shared edits now follow the embedded ID on Windows, or the whole file's bytes without an ID.
 - [x] On Windows, make a song copy's section edits independent or explicitly return it to the current shared
   sections. Independent edits are tied to the file location; moving or renaming the file does not move them.
 - [x] Apply saved section intervals on analysis and preserve them in rule, model and timecode plans, including
@@ -153,8 +157,9 @@ longer be recognized after tagging.
 - [x] Recalculate brightness trends and tempo-ramp shares for split spans. New analyses retain the source detail;
   an older cached track with saved sections is reanalysed once on its next load to obtain it. Unedited tracks keep
   their existing caches. This one-time refresh can take time and should eventually be surfaced in preparation UI.
-- [x] On Windows, explicitly recover independent copy edits after a move or rename when the file is byte-identical.
-  Choose the original location; the original and shared records remain unchanged. Recovery for changed bytes remains open.
+- [x] On Windows, explicitly recover independent copy edits after a move or rename using a matching embedded ID
+  or, without an ID, byte-identical files. Choose the original location; the original and shared records remain
+  unchanged. Recovering older byte-keyed copy records for a tagged file remains open.
 - [x] Trace the existing analysis, genre override, stems and plan/timecode cache paths end to end, including decoded
   audio and existing tracks. The current flow and unresolved identity risks are recorded above.
 - [x] Design versioned, durable per-track manual edits separately from disposable analysis caches. The planned ID,
@@ -164,8 +169,10 @@ longer be recognized after tagging.
   byte-identical files, without writing to music files or changing existing edit and cache identities.
 - [x] On Windows, write an ID to supported audio files before offline preparation, keeping existing IDs and giving
   byte-identical untagged copies the same ID. Existing byte-keyed test edits and caches are not migrated.
-- [ ] Use embedded IDs for independent copies, cache/show lookup and recovery. Provide a clear fallback when files
-  cannot be tagged, and test remaining formats and DJ-software interoperability.
+- [x] On Windows, use embedded IDs for shared section and genre choices and for locating existing independent
+  section snapshots. Keep byte-based stale-write checks and the previous behavior for untagged files.
+- [ ] Give independent copies their own embedded IDs; use IDs for cache/show lookup and further recovery. Provide a
+  clear fallback when files cannot be tagged, and test remaining formats and DJ-software interoperability.
 - [x] Define how detected data and individual manual corrections combine, how to reset to automatic, and how
   reanalysis, stem completion, model upgrades and genre changes preserve user work.
 - [ ] Apply overrides consistently before every relevant live, single-track and timecode planning path. Recompute

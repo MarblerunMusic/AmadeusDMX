@@ -349,17 +349,20 @@ def overrides() -> dict[str, str]:
 
 def track_override(path: str | Path, legacy_key: str | None = None, *,
                    choices: dict[str, str] | None = None) -> tuple[str | None, str]:
-    """Return a content-specific choice, falling back to an existing filename-based choice."""
+    """Return a song-specific choice, falling back to an existing filename-based choice."""
     from amadeus.audio import edits
 
     return track_override_for(edits.identify(path), legacy_key, choices=choices)
 
 
-def track_override_for(track: Track, legacy_key: str | None = None, *,
-                       choices: dict[str, str] | None = None) -> tuple[str | None, str]:
+def track_override_for(
+    track: Track, legacy_key: str | None = None, *, choices: dict[str, str] | None = None
+) -> tuple[str | None, str]:
     """Look up a choice for an already identified track."""
+    from amadeus.audio import edits
+
     choices = overrides() if choices is None else choices
-    value = choices.get(f"content:{track.content}")
+    value = next((choices[f"content:{key}"] for key in edits.storage_keys(track) if f"content:{key}" in choices), None)
     if value == "auto":
         return None, "auto"
     if value is not None:
@@ -374,9 +377,10 @@ def track_override_for(track: Track, legacy_key: str | None = None, *,
     return None, "auto"
 
 
-def set_track_override(path: str | Path, choice: str | None, *, expected: dict | None = None,
-                       legacy_key: str | None = None) -> None:
-    """Set a genre for identical files, or explicitly return them to automatic detection."""
+def set_track_override(
+    path: str | Path, choice: str | None, *, expected: dict | None = None, legacy_key: str | None = None
+) -> None:
+    """Set a shared song genre, or explicitly return it to automatic detection."""
     from amadeus.audio import edits
 
     if choice is not None and choice not in GENRES:
@@ -390,7 +394,7 @@ def set_track_override(path: str | Path, choice: str | None, *, expected: dict |
             current, source = track_override(track.path, legacy_key, choices=choices)
             if expected != {"content": track.content, "choice": current, "source": source}:
                 raise ValueError("The song or its genre changed. Reopen the genre picker and try again.")
-        choices[f"content:{track.content}"] = choice or "auto"
+        choices[f"content:{edits.storage_content(track)}"] = choice or "auto"
         OVERRIDES.parent.mkdir(parents=True, exist_ok=True)
         system.write_text(OVERRIDES, json.dumps(choices, indent=2, sort_keys=True) + "\n")
 

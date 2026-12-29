@@ -75,7 +75,7 @@ sealed class SongGenrePicker
     public void OfferChoice(SongGenreSnapshot saved)
     {
         var current = _pending ?? Snapshot;
-        if (current?.Content == saved.Content)
+        if (current?.Identity == saved.Identity)
             OfferSnapshot(current with { Choice = saved.Choice, Source = saved.Source }, Revision);
     }
 

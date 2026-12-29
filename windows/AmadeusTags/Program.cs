@@ -6,8 +6,36 @@ using TagLibSharp2.Mpeg;
 using TagLibSharp2.Ogg;
 using TagLibSharp2.Riff;
 using TagLibSharp2.Xiph;
+using System.Text.Json;
 
 const string field = "AMID";
+if (args.Length == 1 && args[0] == "probe-stream")
+{
+    string? line;
+    while ((line = Console.ReadLine()) is not null)
+    {
+        try
+        {
+            var path = JsonSerializer.Deserialize<string>(line) ?? throw new ArgumentException("Missing song path.");
+            var result = MediaFile.Read(path);
+            if (!result.IsSuccess || result.Tag is null || result.File is null)
+            {
+                Console.WriteLine(JsonSerializer.Serialize(new { status = "unsupported", error = result.Error ?? "Unsupported audio file." }));
+                continue;
+            }
+            var values = result.Tag.GetCustomField(field);
+            if (values.Count > 1) throw new InvalidDataException("Multiple Amadeus song IDs.");
+            if (values.Count == 1 && !Guid.TryParseExact(values[0], "N", out _))
+                throw new InvalidDataException("Invalid Amadeus song ID.");
+            Console.WriteLine(JsonSerializer.Serialize(new { status = "ok", id = values.Count == 1 ? values[0] : null }));
+        }
+        catch (Exception error) when (error is IOException or ArgumentException or UnauthorizedAccessException or JsonException)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { status = "error", error = error.Message }));
+        }
+    }
+    return;
+}
 try
 {
     if (args.Length is < 2 or > 3 || (args[0] != "read" && args[0] != "write"))

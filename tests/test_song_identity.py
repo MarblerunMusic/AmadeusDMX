@@ -1,17 +1,165 @@
-"""Prepared copies receive a durable ID without modifying the music files."""
+"""Prepared copies receive durable IDs and keep their saved choices."""
 
+import json
 import os
 import sqlite3
 import struct
 import subprocess
 import sys
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
 import soundfile as sf
 
-from amadeus.audio import song_identity
+from amadeus.audio import edits, genre, song_genre, song_identity
+
+
+def _change_wave_title(path):
+    data = path.read_bytes()
+    value = b"New title\x00"
+    info = b"INFO" + b"INAM" + struct.pack("<I", len(value)) + value
+    data += b"LIST" + struct.pack("<I", len(info)) + info
+    path.write_bytes(data[:4] + struct.pack("<I", len(data) - 8) + data[8:])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+def test_saved_sections_and_genre_follow_id_after_metadata_change_and_move(tmp_path, monkeypatch):
+    song = tmp_path / "song.wav"
+    sf.write(song, np.zeros(8000), 8000)
+    monkeypatch.setattr(song_identity, "CATALOG", tmp_path / "ids.sqlite3")
+    monkeypatch.setattr(song_identity.paths, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(edits, "DIR", tmp_path / "edits")
+    monkeypatch.setattr(genre, "OVERRIDES", tmp_path / "genres.json")
+    monkeypatch.setattr(song_genre.paths, "CACHE", tmp_path / "cache")
+    identity = song_identity.tag_for_preparation(song)
+    before = edits.identify(song)
+    saved = edits.SongEdits(1.0, (edits.Section(0.1, 0.5, "verse"),))
+    edits.save(before, saved, scope="shared")
+    genre.set_track_override(song, "techno")
+    snapshot = song_genre.read(song)
+
+    _change_wave_title(song)
+    with pytest.raises(ValueError, match="changed since"):
+        edits.save(before, saved, scope="shared")
+    moved = song.with_name("renamed.wav")
+    song.rename(moved)
+
+    after = edits.identify(moved)
+    assert after.song_id == identity
+    assert after.content != before.content
+    assert edits.load(after) == edits.LoadedEdits(saved, "shared")
+    assert genre.track_override(moved) == ("techno", "manual")
+    moved_snapshot = song_genre.read(moved)
+    assert moved_snapshot["identity"] == snapshot["identity"]
+    assert moved_snapshot["content"] != snapshot["content"]
+    with pytest.raises(ValueError, match="changed"):
+        song_genre.change(moved, "house", {key: snapshot[key] for key in ("content", "choice", "source")})
+    audio = bytearray(moved.read_bytes())
+    audio[audio.index(b"data") + 8] ^= 1
+    moved.write_bytes(audio)
+    assert edits.identify(moved).song_id == identity
+    assert edits.load(edits.identify(moved)) == edits.LoadedEdits(saved, "shared")
+    assert genre.track_override(moved) == ("techno", "manual")
+    genre.set_track_override(moved, None)
+    assert genre.track_override(moved) == (None, "auto")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+def test_shared_and_independent_sections_use_id_without_merging_different_ids(tmp_path, monkeypatch):
+    song, copy = tmp_path / "song.wav", tmp_path / "copy.wav"
+    sf.write(song, np.zeros(8000), 8000)
+    monkeypatch.setattr(song_identity, "CATALOG", tmp_path / "ids.sqlite3")
+    monkeypatch.setattr(song_identity.paths, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(edits, "DIR", tmp_path / "edits")
+    monkeypatch.setattr(genre, "OVERRIDES", tmp_path / "genres.json")
+    song_identity.tag_for_preparation(song)
+    copy.write_bytes(song.read_bytes())
+    shared = edits.SongEdits(1.0, (edits.Section(0.1, 0.5, "verse"),))
+    independent = edits.SongEdits(1.0, (edits.Section(0.1, 0.5, "chorus"),))
+    edits.save(edits.identify(song), shared, scope="shared")
+    edits.save(edits.identify(copy), independent, scope="copy")
+    genre.set_track_override(song, "techno")
+    _change_wave_title(copy)
+    moved = copy.with_name("moved.wav")
+    copy.rename(moved)
+    track = edits.identify(moved)
+    assert edits.load(track) == edits.LoadedEdits(shared, "shared")
+    candidates, unreadable = edits.recovery_candidates(track, edits.load(track))
+    assert unreadable == 0
+    assert [candidate.location for candidate in candidates] == [str(copy)]
+    assert edits.recover_copy(track, edits.load(track), candidates[0], 1.0).edits == independent
+    assert genre.track_override(moved) == ("techno", "manual")
+
+    song_identity._run_tagger("write", str(moved), uuid.uuid4().hex)
+    different = edits.identify(moved)
+    assert edits.load(different) is None
+    assert genre.track_override(moved) == (None, "auto")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+def test_byte_keyed_choices_remain_accessible_until_replaced(tmp_path, monkeypatch):
+    song = tmp_path / "song.wav"
+    sf.write(song, np.zeros(8000), 8000)
+    monkeypatch.setattr(song_identity, "CATALOG", tmp_path / "ids.sqlite3")
+    monkeypatch.setattr(song_identity.paths, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(edits, "DIR", tmp_path / "edits")
+    monkeypatch.setattr(genre, "OVERRIDES", tmp_path / "genres.json")
+    song_identity.tag_for_preparation(song)
+    track = edits.identify(song)
+    old_track = edits.Track(track.path, track.content, track.location)
+    shared = edits.SongEdits(1.0, (edits.Section(0.1, 0.5, "verse"),))
+    copy = edits.SongEdits(1.0, (edits.Section(0.1, 0.5, "chorus"),))
+    edits.save(old_track, shared, scope="shared")
+    edits.save(old_track, copy, scope="copy")
+    genre.OVERRIDES.write_text(json.dumps({f"content:{track.content}": "rock"}), encoding="utf-8")
+    assert edits.load(track) == edits.LoadedEdits(copy, "copy")
+    assert genre.track_override(song) == ("rock", "manual")
+
+    edits.change_scope(track, edits.load(track), 1.0, "shared")
+    assert edits.load(track) == edits.LoadedEdits(shared, "shared")
+    edits.save(track, shared, scope="shared")
+    genre.set_track_override(song, None)
+    _change_wave_title(song)
+    assert edits.load(edits.identify(song)) == edits.LoadedEdits(shared, "shared")
+    assert genre.track_override(song) == (None, "auto")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+def test_invalid_or_unavailable_embedded_id_is_not_silently_ignored(tmp_path, monkeypatch):
+    song = tmp_path / "song.wav"
+    sf.write(song, np.zeros(8000), 8000)
+    invalid = uuid.uuid3(uuid.NAMESPACE_DNS, "example.invalid").hex
+    song_identity._run_tagger("write", str(song), invalid)
+    with pytest.raises(ValueError, match="Invalid Amadeus song ID"):
+        edits.identify(song)
+
+    def missing():
+        raise FileNotFoundError("Song tagging is unavailable")
+
+    song_identity._close_reader()
+    monkeypatch.setattr(song_identity, "_tagger", missing)
+    with pytest.raises(FileNotFoundError, match="unavailable"):
+        edits.identify(song)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
+def test_tag_reader_is_reused_and_restarts_after_stopping(tmp_path):
+    song_identity._close_reader()
+    first, second = tmp_path / "first.wav", tmp_path / "second.wav"
+    sf.write(first, np.zeros(100), 8000)
+    sf.write(second, np.ones(100) * 0.1, 8000)
+    assert edits.identify(first).song_id is None
+    reader = song_identity._reader
+    assert reader is not None and reader.poll() is None
+    assert edits.identify(second).song_id is None
+    assert song_identity._reader is reader
+    reader.terminate()
+    reader.wait(timeout=10)
+    _change_wave_title(second)
+    assert edits.identify(second).song_id is None
+    assert song_identity._reader is not reader
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Embedded song IDs are Windows-first")
@@ -25,10 +173,12 @@ def test_preparation_embeds_id_once_without_changing_samples(tmp_path, monkeypat
     monkeypatch.setattr(song_identity.paths, "CONFIG", tmp_path / "config")
     identity = song_identity.tag_for_preparation(song)
     assert song_identity._run_tagger("read", str(song)) == identity
+    assert edits.identify(song).song_id == identity
     content = song.read_bytes()
     moved = song.with_name(f"moved{extension}")
     song.rename(moved)
     assert song_identity.tag_for_preparation(moved) == identity
+    assert edits.identify(moved).song_id == identity
     assert moved.read_bytes() == content
     after, actual_rate = sf.read(moved)
     assert actual_rate == sample_rate
@@ -86,11 +236,7 @@ def test_id_is_kept_when_other_wave_metadata_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(song_identity, "CATALOG", tmp_path / "ids.sqlite3")
     monkeypatch.setattr(song_identity.paths, "CONFIG", tmp_path / "config")
     identity = song_identity.tag_for_preparation(song)
-    data = song.read_bytes()
-    value = b"New title\x00"
-    info = b"INFO" + b"INAM" + struct.pack("<I", len(value)) + value
-    data += b"LIST" + struct.pack("<I", len(info)) + info
-    song.write_bytes(data[:4] + struct.pack("<I", len(data) - 8) + data[8:])
+    _change_wave_title(song)
     assert song_identity.tag_for_preparation(song) == identity
 
 
@@ -173,6 +319,7 @@ def test_preparation_embeds_id_in_encoded_formats(tmp_path, monkeypatch, extensi
     monkeypatch.setattr(song_identity.paths, "CONFIG", tmp_path / "config")
     identity = song_identity.tag_for_preparation(song)
     assert song_identity._run_tagger("read", str(song)) == identity
+    assert edits.identify(song).song_id == identity
     assert decode() == before
 
 

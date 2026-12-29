@@ -47,6 +47,11 @@ jobs:
         run: |
           pip install -r requirements-app.txt
           pip install -e ".[dev]"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build song tag helper
+        run: dotnet build windows\AmadeusTags\AmadeusTags.csproj
       - name: Test
         env:
           PYTHONUTF8: "0"  # as the app runs it: everything that reads or writes text must say UTF-8 itself

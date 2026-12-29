@@ -77,7 +77,7 @@ public sealed class SongPreviewTests
         string Response(string state, string? estimate = null, string? error = null) =>
             JsonSerializer.Serialize(new
             {
-                content = new string('a', 64), choice = (string?)null, source = "auto",
+                content = new string('a', 64), identity = new string('b', 64), choice = (string?)null, source = "auto",
                 genres = new[] { "rock", "pop" }, estimate, estimate_state = state, estimate_error = error,
             });
         Assert.Equal("rock", SongGenre.Parse(Response("detected", "rock")).Estimate);
@@ -87,13 +87,14 @@ public sealed class SongPreviewTests
         Assert.Throws<JsonException>(() => SongGenre.Parse(Response("detected")));
         Assert.Throws<JsonException>(() => SongGenre.Parse(Response("unknown", "rock")));
         Assert.Throws<JsonException>(() => SongGenre.Parse(Response("error")));
+        Assert.Throws<JsonException>(() => SongGenre.Parse(Response("unknown").Replace(new string('b', 64), "bad")));
     }
 
     [Fact]
     public async Task GenreBatchStreamsResultsAndReportsInvalidOrIncompleteOutput()
     {
         var snapshot = new SongGenreSnapshot(new string('a', 64), null, "auto", ["rock"],
-            "rock", "detected", null);
+            "rock", "detected", null, new string('b', 64));
         var first = JsonSerializer.Serialize(new SongGenreResult("first", snapshot, null));
         var second = JsonSerializer.Serialize(new SongGenreResult("second", null, "file unavailable"));
         var received = new List<SongGenreResult>();
