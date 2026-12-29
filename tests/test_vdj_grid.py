@@ -184,7 +184,7 @@ def test_pipeline_engine_and_timecode_use_the_selected_grid(tmp_path, monkeypatc
     assert np.array_equal(engine.roll_div, imported.roll)
     key_engine = SimpleNamespace(rig={"elements": []}, a=imported, tc_calm=False, tc_feel=0, tc_drive=0,
                                  plan=direct(a, RuleDirector(), verbose=False), head_pos=[], tc_hz=1, tc_gap=0,
-                                 lead_ids=())
+                                 lead_ids=(), tc_reading=None, tc_wobbles=[], tc_struck=None)
     imported_key = TimecodeMixin.tc_key(key_engine)
     (tmp_path / "beatgrid.json").write_text('{"lighting":"amadeus"}', encoding="utf-8")
     detected, _ = pipeline.get_plan(tmp_path / "song.wav", "rules", False, analysis=imported)

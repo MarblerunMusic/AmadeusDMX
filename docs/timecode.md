@@ -6,11 +6,15 @@ every note of it is a cue at its own time. It is saved, so it plays the same to 
 be edited (the editor is still to come; the file is plain JSON).
 
 It replaced the Lightshow in the apps (the engine's `--director lightshow` still exists): **Play a Track as Timecode
-Show…** (⌥⌘O) or the now-playing card's switch for a track on its own, and in a live show the night card's
-**Timecode Show** switch, which writes every track on the DJ software's decks as a timecode show for the rig and plays
-it in time with the deck. A deck's track is written in the background the first time it is loaded (from the whole
-mix at first, again once its instruments are separated), the show playing meanwhile; the deck's row says which
-step it is at (Timecode 1/4 … 4/4) and then whether it was written now and saved, or played from the saved one.
+Show…** (⌥⌘O) or the now-playing card's switch for a track on its own, and in a live show the **Timecode Show** switch on
+the track's deck.
+
+It is a setting of the song, off by default: switched on, that song plays as a timecode show from then on, also on
+another night, set or rig, and every other song plays as usual. A second copy of the same recording is the same song,
+unless it has been made independent in the song editor, in which case its timecode choice is separate.
+The songs are in `config/timecode-songs.json` (`amadeus/timecode/songs.py`), and in the night card's **Timecode Songs**.
+A deck's song is written in the background the first time it is loaded, once its instruments are separated; its usual
+show plays meanwhile, and the timecode show takes over as a phrase begins. Beside the switch the deck says how far it is.
 
 ```bash
 .venv/bin/amadeus timecode "track.mp3"                  # write the show for the active set and rig, and save it
@@ -56,6 +60,21 @@ section.
      sounds, fades out), moving to another group by pitch only once it has held a while. It plays on the groups in the bars where it is what you hear (it fills the bar and no steady kick
      runs under it, or the music is loud), soft when it's quiet; otherwise the beams chase across the groups in
      time (eighths when it's louder), and not at all when it's very quiet;
+   - *a dubstep wobble* (`amadeus/audio/wobble.py`, heard in the separated bass; `amadeus/timecode/wobble.py`): the
+     heads stop hitting, stay lit and tilt up on one "wub" and down on the next, their pan still. Every wub is
+     a snap at full motor speed, and clean notes (beeps) are no wobble. Four variations take
+     turns: two groups against each other, crossed halves, all together, and two by two in directions of their own.
+     Also in a show written by Astra. Movers with non-neutral role movement settings keep their configured
+     movement instead of following the wobble's fixed-speed snaps;
+   - *what the profile heads project* (`amadeus/timecode/projection.py`): wide heads with gobos and a prism (a MAC 700)
+     are no wash. Their mirrored pairs play along with the hit lights' groups, they take the solos, and they turn a gobo
+     all song, with a second gobo wheel, an animation wheel or a prism over it by the part: slow and wide in the quiet
+     parts, faster in a build, tight and split in a drop. A look changes only while the head is dark. The colours of a
+     featured CMY head are opened, because its filters swallow most of the lamp in a deep blue or red;
+   - *a hit that speeds up* into a blur (`amadeus/audio/speedup.py`), and *a synth chopped into triplets* once the
+     drums are out (`amadeus/audio/chops.py`): both are off the beat grid, so the lights play them hit by hit, with
+     the rest dark (`amadeus/timecode/struck.py`). The speed-up starts on one group a hit, more join, and it ends in
+     a strobe at the speed of the hits; the chops walk over the groups, everything on one that follows a rest;
    - *the drums*: the kick bumps the washes only at the climax; once it's loud the snare flashes the beams white;
    - decisions that would flip from bar to bar follow the majority of the bars around them, and the song's last
      bar fades to dark.

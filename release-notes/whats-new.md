@@ -65,6 +65,13 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - **Windows:** save favourite folders on the **Songs** page for quick access. Right-click a folder or use the star to add or remove it.
 - **Windows:** the new **Songs** page lets you browse folders on this computer and see their audio files.
 - **Windows:** the decks' track cards no longer rebuild whenever analysis progress changes, reducing flicker.
+- **Experiment:** *Let GPT-6.3 Astra direct the shows* (Settings, *Director*): it listens to the whole song, cuts it into phrases of its own and designs the show for them. That goes for normal shows, where it takes the place of the set's decision model, and for timecode shows: themes with places of their own, swells, the strings' accents running over the lights and one climax for film music; blackouts, strobes and a second drop that beats the first for music with a beat. Amadeus' own show plays until Astra's takes over: for a song that already plays that is as soon as the first part is written, the rest follows while you listen. The deck says who made the show that plays, and the *Director* tab and the timeline follow Astra's phrases. Off by default; about 15 to 25 cents for a normal show and 25 to 70 for a timecode show, once per song, on your own OpenAI key.
+- **Timecode** can now be set per song. Every deck has a *Timecode Show* switch: switched on, that song is written as a timecode show for your set and rig, saved, and plays that way from then on, also another night. Beside it you see how far the show is, and the usual show plays until it is ready. Independent song copies can have separate settings. *Timecode Songs* in the night card lists them and switches them off.
+- **Timecode shows** play a dubstep **wobble**: where the bass goes "wub wub", the moving heads tilt up and down on every wub, lit and without turning. They do it in four ways that take turns: two groups against each other, crossing beams, all together, and two by two in different directions. Movers with non-neutral role movement settings keep their configured movement instead. A song needs *Instrument analysis* for it.
+- **Timecode shows** put big **profile heads** (like a MAC 700) in front: they play with the beams instead of only glowing behind them, with turning gobos, a prism and their second gobo and animation wheels, changed only while they are dark. Saved timecode shows are written again once.
+- Moving heads that mix their colours (CMY) and also have a colour wheel now show the **exact colour** of the show, in every show; before, they took the nearest colour of their wheel, often much darker.
+- **Timecode shows** follow two sounds hit by hit that used to run past the beat: a hit that speeds up like a bouncing ball, from single flashes to a strobe as fast as the sound, and a synth chopped into triplets while the drums are out. The silence between them is dark. A song needs *Instrument analysis* for it.
+- **Timecode shows** play a drop's riff note for note: where a synth steps and stutters, every step and stutter is a hit of its own on the lights, dark in between, instead of a pattern on the beat. Saved timecode shows are written again once.
 - Amadeus DMX has a new license, the **PolyForm Shield License 1.0.0**: it stays free for everyone, gigs and paid events included, and you may still change and share it, but nobody may sell it or offer a product that competes with it. Versions up to 1.12.1 stay under the MIT license.
 - The apps no longer include Ableton Link. **djay Pro 6** sends its decks itself (*OSC output*) and is exact without it; with djay Pro 5 on SYNC the lights now follow djay's clock, a little looser.
 - A streamed track (Spotify) whose first copy turned out to be another version no longer stays lit from that version, seconds beside the music, after the right copy is in: the show switches to the right one. **djay Pro** and **VirtualDJ**.
@@ -95,6 +102,16 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - The decks of a show that stopped no longer stay on screen, also when you play a file next.
 - The director menu in the toolbar follows a decision model you choose in *Settings*, and no longer says *Rules* before it knows the set's own.
 - **Windows:** the *Perform Only* button beside the warning about the 3D stage is no longer cut off.
+- **Mac:** the hints of the icons also show while your DJ software is in front.
+- **Windows:** a song that plays gets its own show soon, also while other programs keep the computer busy. Before, preparing it could come to a standstill.
+- A streamed track (Spotify) whose copy will never come says why: the copy icon on its deck tells you that *Streamed tracks* is switched off or not installed, instead of *waiting*.
+- Some songs were counted at three quarters of their tempo, with the lights beside the beat (Katrina & The Waves' "Walking On Sunshine", some house tracks). They now run on the beat. Every song is analysed again the first time you play it.
+- Without an OpenAI key, a deck says *rules* instead of *quick plan*: no other plan is coming.
+- **Heads that mix their colour (CMY)**, like a MAC 700, no longer send their colour filters back and forth between two flashes of one colour, and no longer show a wrong colour as a flash starts: they go to their next colour while dark. The visualizer now shows the filters travel.
+- **Windows:** the deck card asks less of the computer.
+- **Windows:** the app no longer uses more and more memory while a show runs.
+- **Windows:** the list of decision models opens at once when Ollama isn't running; it took about 4 seconds.
+- Between songs the app says your DJ software is connected, instead of showing how to set it up again.
 
 ### Español
 
@@ -150,6 +167,13 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - **Windows:** guarda carpetas favoritas en la página **Canciones** para acceder a ellas rápidamente. Haz clic derecho en una carpeta o usa la estrella para agregarla o quitarla.
 - **Windows:** la nueva página **Canciones** te permite explorar las carpetas de esta computadora y ver sus archivos de audio.
 - **Windows:** las tarjetas de los tracks en los decks ya no se vuelven a dibujar completas cada vez que cambia el progreso del análisis, lo que reduce el parpadeo.
+- **Experimento:** *Deja que GPT-6.3 Astra dirija los shows* (en la configuración, *Director*): escucha la canción completa, la corta en sus propias frases y diseña el show para ellas. Vale para los shows normales, donde toma el lugar del modelo de decisión del set, y para los shows con timecode: temas con su propio lugar, crescendos, los acentos de las cuerdas recorriendo las luces y un solo clímax en la música de cine; apagones, estrobos y un segundo drop que supera al primero en la música con ritmo. El show de Amadeus sigue hasta que entra el de Astra: en una canción que ya está sonando, apenas está escrita la primera parte; el resto llega mientras escuchas. El deck dice de quién es el show que suena, y la pestaña *Director* y la línea de tiempo siguen las frases de Astra. Desactivado por defecto; entre 15 y 25 centavos de dólar por un show normal y entre 25 y 70 por uno con timecode, una vez por canción, con tu propia clave de OpenAI.
+- **Timecode** ahora se puede configurar por canción. Cada deck tiene un interruptor *Show con timecode*: al activarlo, esa canción se escribe como show con timecode para tu set y rig, se guarda y toca así desde entonces, también otra noche. Al lado ves cómo va el show, y el show de siempre toca hasta que esté listo. Las copias independientes de canciones pueden tener ajustes separados. *Canciones con timecode*, en la tarjeta de la noche, las muestra y las apaga.
+- **Los shows con timecode** tocan el **wobble** del dubstep: donde el bajo hace "wub wub", las cabezas móviles suben y bajan en cada wub, encendidas y sin girar. Lo hacen de cuatro formas que se turnan: dos grupos opuestos, haces que se cruzan, todas juntas, y de dos en dos en distintas direcciones. Las móviles con ajustes de movimiento de rol distintos a los neutros conservan el movimiento configurado. La canción necesita el *Análisis de instrumentos*.
+- **Los shows con timecode** ponen al frente las **cabezas de perfil** grandes (como una MAC 700): tocan junto a los haces en lugar de solo brillar detrás, con gobos que giran, prisma y su segunda rueda de gobos y rueda de animación, que cambian solo mientras están apagadas. Los shows con timecode guardados se escriben de nuevo una vez.
+- Las cabezas móviles que mezclan sus colores (CMY) y además tienen rueda de colores ahora muestran el **color exacto** del show, en todos los shows; antes tomaban el color más cercano de su rueda, muchas veces mucho más oscuro.
+- **Los shows con timecode** siguen golpe a golpe dos sonidos que antes se salían del ritmo: un golpe que se acelera como una pelota que rebota, de destellos sueltos a un estrobo tan rápido como el sonido, y un sintetizador cortado en tresillos cuando no suena la batería. El silencio entre los dos queda a oscuras. La canción necesita el *Análisis de instrumentos*.
+- **Los shows con timecode** tocan el riff de un drop nota por nota: donde un sintetizador va por pasos y tartamudeos, cada uno es un golpe propio en las luces, con oscuridad en medio, en lugar de un patrón sobre el beat. Los shows con timecode guardados se escriben de nuevo una vez.
 - Amadeus DMX tiene una nueva licencia, la **PolyForm Shield License 1.0.0**: sigue siendo gratis para todos, también en eventos pagados, y todavía puedes cambiarlo y compartirlo, pero nadie puede venderlo ni ofrecer un producto que compita con él. Las versiones hasta la 1.12.1 siguen bajo la licencia MIT.
 - Las apps ya no incluyen Ableton Link. **djay Pro 6** envía sus decks por sí mismo (*OSC output*) y es exacto sin él; con djay Pro 5 en SYNC las luces ahora siguen el reloj de djay, un poco menos ajustadas.
 - Un track en streaming (Spotify) cuya primera copia resultó ser otra versión ya no sigue iluminado con esa versión, segundos fuera de la música, cuando ya llegó la copia correcta: el show cambia a la correcta. **djay Pro** y **VirtualDJ**.
@@ -180,6 +204,26 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - Los decks de un show que se detuvo ya no se quedan en pantalla, tampoco cuando después reproduces un archivo.
 - El menú del director en la barra de herramientas sigue el modelo de decisión que eliges en *Configuración*, y ya no dice *Reglas* antes de saber el del set.
 - **Windows:** el botón *Solo luces* junto al aviso sobre el escenario 3D ya no aparece cortado.
+- **Mac:** las descripciones de los iconos también aparecen mientras tu software de DJ está al frente.
+- **Windows:** una canción que suena tiene pronto su propio show, también cuando otros programas mantienen ocupada la computadora. Antes, prepararlo podía quedarse detenido.
+- Una pista en streaming (Spotify) cuya copia nunca va a llegar dice por qué: el ícono de la copia en su deck te avisa que *Pistas en streaming* está desactivado o no está instalado, en vez de *en espera*.
+- Algunas canciones se contaban a tres cuartos de su tempo, con las luces fuera del beat ("Walking On Sunshine" de Katrina & The Waves, algunas pistas house). Ahora van con el beat. Cada canción se analiza de nuevo la primera vez que la reproduces.
+- Sin una clave de OpenAI, un deck dice *reglas* en vez de *plan rápido*: no va a llegar otro plan.
+- **Las cabezas que mezclan su color (CMY)**, como una MAC 700, ya no mueven sus filtros de color de un lado a otro entre dos destellos del mismo color, ni muestran un color equivocado al empezar un destello: van a su próximo color mientras están apagadas. El visualizador ahora muestra cómo se mueven los filtros.
+- **Windows:** la tarjeta de los decks le exige menos a la computadora.
+- **Windows:** la app ya no usa cada vez más memoria mientras corre un show.
+- **Windows:** la lista de modelos de decisión se abre al instante cuando Ollama no está abierto; tardaba unos 4 segundos.
+- Entre canciones, la app dice que tu software de DJ está conectado, en vez de mostrar otra vez cómo configurarlo.
+
+## 1.12.2
+
+- The **SHEHDS Beam 275W 10R** no longer flashes when it should stay on, most visible in the calm parts of a song. Its gobo shake is held off too.
+- Thanks to Richard for the videos and the manual.
+
+### Español
+
+- La **SHEHDS Beam 275W 10R** ya no parpadea cuando debería quedarse encendida, algo que se notaba sobre todo en las partes tranquilas de una canción. La vibración de sus gobos también queda desactivada.
+- Gracias a Richard por los videos y el manual.
 
 ## 1.12.1
 

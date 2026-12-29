@@ -32,7 +32,7 @@ def rig_id(rig: dict) -> str:
     return hashlib.sha1(json.dumps(ids).encode()).hexdigest()[:8]
 
 
-def path_for(track: str | Path, rig: dict, *, require_file: bool = False) -> Path:
+def path_for(track: str | Path, rig: dict, by: str = "", *, require_file: bool = False) -> Path:
     from amadeus.audio import edits, song_identity
 
     song_id = None
@@ -50,7 +50,7 @@ def path_for(track: str | Path, rig: dict, *, require_file: bool = False) -> Pat
             key = f"missing:{os.path.normcase(str(track.resolve()))}"
     stem = Path(track).name.split(".decoded")[0].removesuffix(".wav")
     stem = re.sub(r"\.[0-9a-f]{8}$", "", stem)  # (a decoded copy's name carries its source's hash)
-    tail = f".{_track_id(key)}.{rig_id(rig)}.timecode.json"
+    tail = f".{_track_id(key)}.{rig_id(rig)}{'.' + by if by else ''}.timecode.json"
     path = system.fit(DIR, stem, tail, name_room=5, path_room=5)  # (.dmx.npz)
     return song_identity.follow(path, tail) if song_id else path
 
@@ -85,7 +85,7 @@ def save(path: Path, show: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(show, separators=(",", ":")) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    system.replace(tmp, path)
     return path
 
 

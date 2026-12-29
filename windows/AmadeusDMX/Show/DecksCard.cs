@@ -10,6 +10,8 @@ public sealed class DecksCard(AppModel model)
     string? _shape;
     readonly List<(int Deck, ProgressBar Bar)> _volumes = [];
     readonly List<StatusView> _statuses = [];
+    readonly List<(int Deck, Action<DeckInfo> Follow)> _followers = [];   // the steps and the Timecode switches: changed in place
+    (string Path, BitmapImage Image)? _picture;   // the banner's, kept over a rebuild: a new one is empty until it is decoded
     TextBlock? _linkLine;
     static readonly string? Art = GenreArt.Folder();
     int? _last;   // the deck that played last: the banner keeps it while nothing plays
@@ -24,16 +26,19 @@ public sealed class DecksCard(AppModel model)
         public ContentControl Host { get; } = new() { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         public IReadOnlyList<Decks.Step>? Steps;
         public string? Lights;
+        public bool Settled;
         public List<TextBlock?> Extras { get; } = [];
     }
 
     public FrameworkElement Build()
     {
         var host = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
-        // rebuilt when what it shows changes; the volumes and the link's numbers move in place (5 times a second)
+        // rebuilt when a deck's track, genre or play state changes; everything that moves while a track is prepared or
+        // plays does so in place (5 times a second): a rebuild makes the picture and the switches blink
         host.Bind(model.Feed, [nameof(LiveFeed.Decks), nameof(LiveFeed.Link)], c =>
         {
-            var shape = Decks.Shape(model.Feed.Decks, model.Feed.Link);
+            if (GenreArt.Active(model.Feed.Decks) is { } playing) _last = playing.Deck;
+            var shape = Decks.Shape(model.Feed.Decks, model.Feed.Link, GenreArt.Shown(model.Feed.Decks, _last)?.Deck);
             if (shape != _shape || c.Content is null)
             {
                 _shape = shape;
@@ -62,6 +67,8 @@ public sealed class DecksCard(AppModel model)
         foreach (var (deck, bar) in _volumes)
             if (model.Feed.Decks.FirstOrDefault(d => d.Deck == deck) is { } d) bar.Value = Math.Min(1, d.Vol);
         foreach (var status in _statuses) UpdateStatus(status);
+        foreach (var (deck, follow) in _followers)
+            if (model.Feed.Decks.FirstOrDefault(d => d.Deck == deck) is { } d) follow(d);
         if (_linkLine is not null && model.Feed.Link is { } link) _linkLine.Text = Decks.LinkLine(link);
     }
 
@@ -69,6 +76,7 @@ public sealed class DecksCard(AppModel model)
     {
         _volumes.Clear();
         _statuses.Clear();
+        _followers.Clear();
         _linkLine = null;
         var rows = new List<UIElement?>();
         if (model.Feed.Link is { } link)  // VirtualDJ on a DJ laptop: how the link is doing
@@ -82,7 +90,6 @@ public sealed class DecksCard(AppModel model)
             if (link.Fetching.Count > 0)
                 rows.Add(UI.Label("arrow.down.circle", L("Fetching {0}", string.Join(", ", link.Fetching)), Font.Caption2).Secondary().Leading());
         }
-        if (GenreArt.Active(model.Feed.Decks) is { } playing) _last = playing.Deck;
         var active = GenreArt.Shown(model.Feed.Decks, _last);  // (paused: the deck that played last)
         var picture = active is null ? null : GenreArt.Picture(active.Genre, active.Track, Art);
         // the playing deck is on the banner: its number, steps and volume are there
@@ -90,6 +97,7 @@ public sealed class DecksCard(AppModel model)
         var others = model.Feed.Decks.Where(d => picture is null || d.Deck != active!.Deck).ToList();
         if (picture is not null && others.Count > 0)  // the others come next
             rows.Add(UI.Text(L("Up next").ToUpperInvariant(), Font.Caption2).Bold().Secondary());
+        if (picture is not null) rows.Insert(0, TimecodeSwitch(active!));
         foreach (var d in others) rows.Add(DeckRow(d));
         var list = UI.VStack(10, [.. rows]);
         list.Margin = new Thickness(14);
@@ -106,7 +114,7 @@ public sealed class DecksCard(AppModel model)
     {
         var (artist, title) = GenreArt.TitleParts(deck.Track);
         var grid = new Grid { Height = Big ? 210 : 124, CornerRadius = new CornerRadius(18, 18, 0, 0), RequestedTheme = ElementTheme.Dark };
-        grid.Children.Add(new Image { Source = new BitmapImage(new Uri(picture)), Stretch = Stretch.UniformToFill });
+        grid.Children.Add(new Image { Source = Picture(picture), Stretch = Stretch.UniformToFill });
         grid.Children.Add(RigGlow());  // the picture in the colours the lights play, swelling and fading with them
         grid.Children.Add(new Border
         {
@@ -163,6 +171,14 @@ public sealed class DecksCard(AppModel model)
         return grid;
     }
 
+    BitmapImage Picture(string path)
+    {
+        if (_picture is { } kept && kept.Path == path) return kept.Image;
+        var image = new BitmapImage(new Uri(path));
+        _picture = (path, image);
+        return image;
+    }
+
     UIElement DeckRow(DeckInfo deck)
     {
         var volume = UI.Progress(Math.Min(1, deck.Vol));
@@ -180,7 +196,38 @@ public sealed class DecksCard(AppModel model)
             volume,
         };
         rows.Add(Status(deck.Deck, label: true));
+        rows.Add(TimecodeSwitch(deck));
         return UI.VStack(5, [.. rows]);
+    }
+
+    /// This song as a timecode show, on its own deck: a setting of the song, remembered. Off for every other one. A
+    /// switch with its label right beside it (not a pill: those only tell something); at the far side how far it is.
+    FrameworkElement TimecodeSwitch(DeckInfo deck)
+    {
+        var toggle = UI.Toggle("", deck.Timecode == true, on => model.Feed.Send(TimecodeMessage.Deck(deck, on)));
+        toggle.OnContent = toggle.OffContent = L("Timecode Show");  // (its own label: right beside it, and it clicks too)
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, L("Timecode for {0}", deck.Track));
+        var status = UI.Text("", Font.Caption);
+        var again = UI.Button(L("Try Again"), () => model.Feed.Send(TimecodeMessage.Deck(deck, true))).Small();
+        var row = UI.HStack(6, toggle, UI.Spacer(), status, again);
+        var on = deck.Timecode;
+        void Follow(DeckInfo d)
+        {
+            // only when the engine says something new: it hears a click a moment later, the switch must not jump back
+            if (d.Timecode != on) toggle.SetOn(d.Timecode == true);
+            on = d.Timecode;
+            toggle.IsEnabled = d.Timecode is not null;
+            var failed = d.TimecodeState == TimecodeState.Failed;
+            var text = Decks.TimecodeStatus(d);
+            if (status.Text != (text ?? "")) status.Text = text ?? "";
+            if (failed) status.Foreground(Tint.Red); else status.Secondary();
+            status.Visible(text is not null);
+            again.Visible(failed);
+            row.Tooltip(Decks.TimecodeHint(d));
+        }
+        Follow(deck);
+        _followers.Add((deck.Deck, Follow));
+        return row;
     }
 
     /// The deck's number in a circle, blue while it plays.
@@ -206,6 +253,7 @@ public sealed class DecksCard(AppModel model)
         var status = model.Feed.Decks.FirstOrDefault(d => d.Deck == view.Deck)?.Status;
         var steps = status is null ? null : Decks.Shown(status);
         var lights = view.Label ? status?.Lights : null;
+        var settled = view.Label && status?.Ai == "n/a";
         if (steps is null)
         {
             view.Host.Visible(false);
@@ -213,7 +261,7 @@ public sealed class DecksCard(AppModel model)
             return;
         }
         view.Host.Visible(true);
-        if (view.Steps is null || !Decks.SameStepLayout(view.Steps, steps) || view.Lights != lights)
+        if (view.Steps is null || !Decks.SameStepLayout(view.Steps, steps) || view.Lights != lights || view.Settled != settled)
         {
             view.Host.Rebuild(() =>
             {
@@ -228,9 +276,11 @@ public sealed class DecksCard(AppModel model)
                     view.Extras.Add(extra);
                     panel.Children.Add(step.NeedsPack ? InstrumentsChip(step, extra) : StepChip(step, extra));
                 }
-                if (view.Label && current.Lights is { } l) panel.Children.Add(UI.Text(Decks.Lights(l), Font.Caption2).Secondary());
+                if (view.Label && current.Lights is { } l && l != "timecode")
+                    panel.Children.Add(UI.Text(Decks.Lights(l, settled: current.Ai == "n/a"), Font.Caption2).Secondary());
                 view.Steps = shown;
                 view.Lights = view.Label ? current.Lights : null;
+                view.Settled = view.Label && current.Ai == "n/a";
                 return panel;
             });
         }
@@ -243,7 +293,9 @@ public sealed class DecksCard(AppModel model)
     }
 
     /// The rig's colours over the banner's picture: stage left's on the left, stage right's on the right, a tint
-    /// and a glow from below that follow the lights' brightness (CardGlow), redrawn with the display while shown.
+    /// and a glow from below that follow the lights' brightness (CardGlow). Redrawn 20 times a second while
+    /// shown, as often as Perform Only's feed sends the lights, and only when a colour changed: every new colour makes
+    /// Windows paint the gradients again.
     UIElement RigGlow()
     {
         var glow = new CardGlow();
@@ -262,6 +314,7 @@ public sealed class DecksCard(AppModel model)
         layer.Children.Add(hazeR);
         static Color C(CardGlow.Colour c, double a) => Color.FromArgb((byte)Math.Clamp(a * 255, 0, 255), (byte)(c.R * 255), (byte)(c.G * 255), (byte)(c.B * 255));
         var last = DateTime.UtcNow;
+        static void Set(GradientStop stop, Color c) { if (stop.Color != c) stop.Color = c; }
         void Tick(object? _, object __)
         {
             var now = DateTime.UtcNow;
@@ -275,13 +328,15 @@ public sealed class DecksCard(AppModel model)
             glow.Step(fx is { Length: > 0 } ? fx : null, (now - last).TotalSeconds);
             last = now;
             // (no colour blend in WinUI: a lighter tint than the Mac's, the glow on top)
-            tintL.Color = C(glow.Left, 0.18 + 0.25 * glow.Level);
-            tintR.Color = C(glow.Right, 0.18 + 0.25 * glow.Level);
-            innerL.Color = C(glow.Left, 0.45 * glow.Level);
-            innerR.Color = C(glow.Right, 0.45 * glow.Level);
+            Set(tintL, C(glow.Left, 0.18 + 0.25 * glow.Level));
+            Set(tintR, C(glow.Right, 0.18 + 0.25 * glow.Level));
+            Set(innerL, C(glow.Left, 0.45 * glow.Level));
+            Set(innerR, C(glow.Right, 0.45 * glow.Level));
         }
-        layer.Loaded += (_, _) => CompositionTarget.Rendering += Tick;
-        layer.Unloaded += (_, _) => CompositionTarget.Rendering -= Tick;
+        var clock = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        clock.Tick += Tick;
+        layer.Loaded += (_, _) => clock.Start();
+        layer.Unloaded += (_, _) => clock.Stop();
         return layer;
     }
 
@@ -312,7 +367,10 @@ public sealed class DecksCard(AppModel model)
     }
 
     /// A preparation step as its icon (static: a spinning icon would redraw the window every frame), explained on hover.
-    static FrameworkElement StepChip(Decks.Step step, TextBlock? extra) =>
-        ShowUI.Capsule(UI.HStack(3, UI.Icon(step.Icon, Theme.Size(Font.Caption2)), extra).Foreground(ShowUI.Brush(step.Tone)),
-                       ShowUI.Brush(step.Tone, 0.18), 6, 3).Tooltip(step.Hint);
+    static FrameworkElement StepChip(Decks.Step step, TextBlock? extra)
+    {
+        if (extra is not null) Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(extra, FontNumeralAlignment.Tabular);  // the seconds tick without moving the chips beside them
+        return ShowUI.Capsule(UI.HStack(3, UI.Icon(step.Icon, Theme.Size(Font.Caption2)), extra).Foreground(ShowUI.Brush(step.Tone)),
+                              ShowUI.Brush(step.Tone, 0.18), 6, 3).Tooltip(step.Hint);
+    }
 }
