@@ -1257,16 +1257,21 @@ class TimecodeMixin(LightshowMixin):
         off = xs[j] - mid if j < len(xs) else 0.0
         side = 0.0 if abs(off) < 1e-3 else float(np.sign(off))
         out_ = abs(off) / max(max(xs) - mid, 1e-3) if xs else 0.0  # (0 in the middle, 1 at the sides)
+        if j in self.mover_layouts:
+            own = self.mover_layouts[j]["side"]
+            side = float(np.sign(own))
+            out_ = abs(own)
+        extent, speed, offset, horizontal, vertical = self._program_mover(j)
         if calm:  # a fan over the crowd, wavering slowly and wide: the room squeezes it, never stills it
             if len(self.tc_ranks) > 1:  # (the swell glides from phrase to phrase: a step would jerk the beams)
                 ends = list(starts[1 : len(self.tc_ranks)]) + [float(self.a.duration)]
                 mids = (starts[: len(self.tc_ranks)] + np.asarray(ends)) / 2
                 rank = np.interp(ts, mids, np.asarray(self.tc_ranks, float))
             sway = self._calm("sway")
-            amp = sway[0] + (sway[1] - sway[0]) * rank
-            phase = 2 * np.pi * ts / self._calm("sway_s") - 1.2 * out_
-            az = side * (CALM_FAN_DEG * out_ + amp * np.sin(phase))
-            el = CALM_EL_DEG + self._calm("lift") * np.sin(phase * 0.5 + 0.8 * out_)
+            amp = extent * (sway[0] + (sway[1] - sway[0]) * rank)
+            phase = 2 * np.pi * (ts * speed + offset) / self._calm("sway_s") - 1.2 * out_
+            az = side * (CALM_FAN_DEG * out_ + horizontal * amp * np.sin(phase))
+            el = CALM_EL_DEG + vertical * extent * self._calm("lift") * np.sin(phase * 0.5 + 0.8 * out_)
             drive = float((getattr(self, "tc_tape", None) or {}).get("drive", 0.0))
             if drive > 0 and len(self.beats) > 3:  # the big parts: swinging out and back, landing on the beat
                 order = np.sort(np.asarray(self.tc_ranks, float))  # (how big a part is: against the song itself)
@@ -1284,15 +1289,15 @@ class TimecodeMixin(LightshowMixin):
                     sgn = np.where(step % 2 == 0, 1.0, -1.0)
                     pos = sgn * (2 * x - 1)  # (-1 → +1 or back: one swing per step, held at its end)
                     way = side if side else 1.0
-                    swing = CALM_DRIVE_SWING_DEG * (0.6 + 0.4 * drive)
-                    az_d = way * (CALM_FAN_DEG * out_ + swing * pos)
-                    el_d = CALM_EL_DEG + CALM_DRIVE_LIFT_DEG * (pos + 1) / 2
+                    swing = extent * CALM_DRIVE_SWING_DEG * (0.6 + 0.4 * drive)
+                    az_d = way * (CALM_FAN_DEG * out_ + horizontal * swing * pos)
+                    el_d = CALM_EL_DEG + vertical * extent * CALM_DRIVE_LIFT_DEG * (pos + 1) / 2
                     az, el = az + (az_d - az) * w, el + (el_d - el) * w
         else:
-            amp = SWAY_DEG[0] + (SWAY_DEG[1] - SWAY_DEG[0]) * rank
-            phase = 2 * np.pi * ts / (SWAY_BEATS * beat) - 0.9 * out_
-            az = az + side * amp * np.sin(phase)
-            el = el + 0.4 * amp * np.sin(phase / 2)
+            amp = extent * (SWAY_DEG[0] + (SWAY_DEG[1] - SWAY_DEG[0]) * rank)
+            phase = 2 * np.pi * (ts * speed + offset) / (SWAY_BEATS * beat) - 0.9 * out_
+            az = az + horizontal * side * amp * np.sin(phase)
+            el = el + vertical * 0.4 * amp * np.sin(phase / 2)
         out = self._direction_v(az, el)
         head_pos = self.head_pos[j]
         if self.zones.heads:

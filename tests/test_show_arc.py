@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 
 from amadeus.engine import State
-from amadeus.rig.loader import load_rig
+from amadeus.library import fixtures as fxlib
+from amadeus.rig.loader import load_rig, load_rig_dict
 from amadeus.show.arc import STAGE_KEYS, ShowArc, fold_tempo
 
 RIG = "tests/sets/showcase.json"
@@ -20,6 +21,83 @@ NIGHT = [
     (0.95, 3, "drop", 130),
     (1.0, 0, "outro", 122),
 ]
+
+
+def test_show_blackout_preserves_room_dj_and_haze_and_restores_output(tmp_path):
+    rig = load_rig_dict(
+        {
+            "fixtures": [
+                {"id": "show", "fixture": "generic/generic-rgb", "address": 1, "x": 0.1},
+                {"id": "room", "fixture": "generic/generic-rgb", "address": 10, "x": 0.3, "lighting_role": "room"},
+                {"id": "dj", "fixture": "generic/generic-rgb", "address": 20, "x": 0.5, "dj_spot": True},
+                {"id": "laser", "fixture": "laserworld/cs-1000rgb-mk3", "address": 30, "x": 0.7},
+                {"id": "haze", "fixture": "mdg/atme", "address": 50, "x": 0.9},
+            ]
+        }
+    )
+    arc = ShowArc(rig, tmp_path / "arc.json", now=0)
+
+    def frame():
+        return {
+            "show": State(dimmer=0.8, r=1, white=0.4, strobe_hz=3, gate=1, fx="gobo"),
+            "room": State(dimmer=0.5, r=1, laser=1),
+            "dj": State(dimmer=0.6, r=1),
+            "laser": State(dimmer=0.7, fx="fan", laser=1),
+            "haze": State(dimmer=0.4),
+        }
+
+    before = frame()
+    assert arc.snapshot(0)["show_blackout"] is False
+    arc.control({"show_blackout": True}, now=1)
+    dark = frame()
+    arc.blackout(dark)
+    assert arc.snapshot(1)["show_blackout"] is True
+    assert dark["show"].lit == dark["show"].white == dark["show"].strobe_hz == 0
+    assert dark["laser"].lit == 0 and dark["laser"].laser == 0
+    assert dark["show"].fx == before["show"].fx
+    assert dark["room"].lit == before["room"].lit and dark["room"].laser == 0
+    assert dark["dj"] == before["dj"] and dark["haze"] == before["haze"]
+    original_dmx, dark_dmx = bytearray(512), bytearray(512)
+    for fixture in rig["fixtures"]:
+        fxlib.patch(original_dmx, fixture, before)
+        fxlib.patch(dark_dmx, fixture, dark)
+    assert original_dmx[0:3] != dark_dmx[0:3]
+    assert original_dmx[9:12] == dark_dmx[9:12]
+    assert original_dmx[19:22] == dark_dmx[19:22]
+    assert original_dmx[29] == 200 and dark_dmx[29] == 0
+    arc.save(1)
+    assert ShowArc(rig, tmp_path / "arc.json", now=1).show_blackout is False
+    arc.control({"show_blackout": False}, now=2)
+    restored = frame()
+    arc.blackout(restored)
+    assert restored == before
+
+
+@pytest.mark.parametrize(
+    ("fixture", "dark_channels"),
+    [
+        ("martin/atomic-3000", [0]),
+        ("beamz/fuze75s-spot", [7]),
+        ("marblerunmusic/pixeltube10", list(range(30))),
+        ("ayra/compar-kit-2", list(range(12))),
+    ],
+)
+def test_show_blackout_darkens_strobes_heads_and_multicell_output(tmp_path, fixture, dark_channels):
+    rig = load_rig_dict({"fixtures": [{"id": "light", "fixture": fixture, "address": 1, "x": 0.5}]})
+    arc = ShowArc(rig, tmp_path / "arc.json", now=0)
+    states = {
+        e["id"]: State(dimmer=0.8, r=1, g=0.6, b=0.4, strobe_hz=4, pan=0.2, tilt=0.7, fx="gobo")
+        for e in rig["elements"]
+    }
+    before, after = bytearray(512), bytearray(512)
+    fxlib.patch(before, rig["fixtures"][0], states)
+    arc.control({"show_blackout": True}, now=1)
+    arc.blackout(states)
+    fxlib.patch(after, rig["fixtures"][0], states)
+    assert any(before[i] > 0 for i in dark_channels)
+    assert all(after[i] == 0 for i in dark_channels)
+    if fixture == "beamz/fuze75s-spot":
+        assert after[:6] == before[:6]  # keep the moving head's aim, colour and gobo
 
 
 def run_night(arc: ShowArc, hours: float, night=NIGHT, step: float = 10.0) -> list[tuple[float, str]]:

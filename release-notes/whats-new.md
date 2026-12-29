@@ -13,6 +13,13 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** use **Show Blackout** to darken show lights and restore them when released. DJ spots, haze and the LED wall continue; Room lights still follow the show until manual Room controls are added. This is not an emergency control.
+- Wash roles now shape ordinary shows, including wall uplighters and LED tubes: **Primary wash** carries the main look, **Secondary wash** adds contrasting colour, and **Tertiary wash** provides a dimmer, slowly changing background.
+- Wash roles now also shape **Cinematic**, **Lightshow**, **Timecode Show** and **Ambience**, while keeping their cues and blackouts. Wash colours follow their roles across physical groups, and tertiary washes stay more subdued during effects.
+- Mover-role movement settings now also shape tilt waves on moving lights outside bar rows.
+- Moving bars in a row now follow their mover roles in ordinary figures, even across physical groups, while keeping their existing beat-linked lighting patterns.
+- Mover-role settings now also shape coordinated movements and the continuous movement in special shows. Blackout and show cues keep their timing, and movement stays within the existing safety limits.
+- **Windows:** the rig editor's **Roles** tab lets you assign fixture roles and configure mover range, speed, phase and supporting movement styles for the rig. Assigned mover roles take priority over physical groups in ordinary shows; fixtures on **Default** keep their existing group behavior. Some special movements and shows retain their own timing. Other role behavior is still being developed: **Room** fixtures still respond to the show and its blackout cues.
 - **Mac:** a new **Songs** page browses your folders, favourite folders and **VirtualDJ** lists, and shows what is already prepared and each song's genre.
 - **Mac:** prepare songs before the gig: analyse the audio and separate the instruments of selected songs, a folder or a VirtualDJ list, without making a light show.
 - **Mac:** double-click a song to fix its sections on a waveform: change their types (with new **Verse 2**, **Instrumental 2** and **Middle**), drag boundaries, split, merge and rename, with undo. Right-click a section for the menu, press **S** to split while listening and ⌘S to save.
@@ -91,6 +98,13 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** usa **Apagón del show** para apagar las luces del show y volver a encenderlas al desactivarlo. Las luces del DJ, la neblina y la pantalla LED continúan; las luces de Sala siguen el show hasta que se agreguen controles manuales. Esto no es un control de emergencia.
+- Los roles de wash ahora dan forma a los shows normales, incluso en las luces de pared y los tubos LED: **Wash principal** lleva el look principal, **Wash secundario** agrega un color de contraste y **Wash terciario** aporta un fondo más tenue que cambia lentamente.
+- Los roles de wash ahora también dan forma al **Programa cinemático**, **Lightshow**, **Show con timecode** y **Ambiente**, conservando sus señales y apagones. Los colores de wash siguen sus roles entre grupos físicos, y los washes terciarios se mantienen más tenues durante los efectos.
+- Los ajustes de movimiento de los roles de cabezas móviles ahora también dan forma a las ondas de inclinación en las luces fuera de las filas de barras.
+- Las barras móviles de una fila ahora siguen sus roles de movimiento en las figuras normales, incluso entre grupos físicos, y conservan sus patrones de luces al ritmo.
+- Los ajustes de los roles de cabezas móviles ahora también dan forma a los movimientos coordinados y al movimiento continuo de los shows especiales. Los apagones y las señales del show conservan su ritmo, y el movimiento respeta los límites de seguridad existentes.
+- **Windows:** la pestaña **Roles** del editor de rigs te permite asignar roles a las luces y configurar el alcance, la velocidad, la fase y los estilos de apoyo de las cabezas móviles del rig. En shows normales, los roles de cabezas móviles tienen prioridad sobre los grupos físicos; las luces en **Predeterminado** conservan el comportamiento de sus grupos. Algunos movimientos y shows especiales mantienen su propio ritmo. Los demás comportamientos siguen en desarrollo: las luces de **Sala** siguen respondiendo al show y a sus señales de apagón.
 - **Mac:** la nueva página **Canciones** explora tus carpetas, carpetas favoritas y listas de **VirtualDJ**, y muestra lo que ya está preparado y el género de cada canción.
 - **Mac:** prepara canciones antes del evento: analiza el audio y separa los instrumentos de las canciones seleccionadas, de una carpeta o de una lista de VirtualDJ, sin crear un show de luces.
 - **Mac:** haz doble clic en una canción para corregir sus secciones sobre la forma de onda: cambia sus tipos (con **Verso 2**, **Instrumental 2** y **Parte central**), arrastra límites, divide, une y renombra, con deshacer. Haz clic derecho en una sección para ver el menú, presiona **S** para dividir mientras escuchas y ⌘S para guardar.

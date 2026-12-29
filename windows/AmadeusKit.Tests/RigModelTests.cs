@@ -87,6 +87,90 @@ public class RigModelTests
     }
 
     [Fact]
+    public void FixtureRolesRoundTripIndependentlyOfPhysicalGroups()
+    {
+        var d = Document();
+        d.SetLightingRole(["a"], "primary_mover");
+        d.SetLightingRole(["b"], "secondary_mover");
+        d.SetGroup(["b"], "front");
+        d.SwapPlacements("a", "b");
+        var saved = new RigDocument("r", "s", d.Json());
+        Assert.Equal("primary_mover", saved.LightingRole("a"));
+        Assert.Equal("secondary_mover", saved.LightingRole("b"));
+        saved.SetLightingRole(["a"], "default");
+        Assert.Equal("default", new RigDocument("r", "s", saved.Json()).LightingRole("a"));
+        Assert.Throws<ArgumentException>(() => saved.SetLightingRole(["a"], "invalid"));
+    }
+
+    [Fact]
+    public void FixtureRolesOnlyChangePlacedFixtures()
+    {
+        var d = Document();
+        d.Fixtures[1].Waiting = true;
+        d.SetLightingRole(["a", "b"], "room");
+        Assert.Equal("room", d.LightingRole("a"));
+        Assert.Equal("default", d.LightingRole("b"));
+    }
+
+    [Fact]
+    public void MoverRoleSettingsAreRigSpecificAndRoundTrip()
+    {
+        var d = Document();
+        Assert.True(d.TryMoverSettings("secondary_mover", out var initial));
+        Assert.Equal(FixtureRoles.MoverDefaults("secondary_mover"), initial);
+        var edited = initial with { Range = 0.6, Speed = 1.25, Phase = 2, Style = "mirror" };
+        d.SetMoverSettings("secondary_mover", edited);
+        var saved = new RigDocument("r", "s", d.Json());
+        Assert.True(saved.TryMoverSettings("secondary_mover", out var result));
+        Assert.Equal(edited, result);
+        Assert.True(saved.TryMoverSettings("tertiary_mover", out var other));
+        Assert.Equal(FixtureRoles.MoverDefaults("tertiary_mover"), other);
+        Assert.Throws<ArgumentException>(() => d.SetMoverSettings("secondary_mover", edited with { Speed = 0 }));
+        Assert.Contains("mover_roles", RigDocument.RigKeys);
+        var set = JSONValue.Parse("""{"fixtures":[],"mover_roles":{"unexpected":{}}}""").Object!;
+        var rig = JSONValue.Parse("""{"mover_roles":{"secondary_mover":{"speed":1.25}}}""").Object!;
+        var composed = RigDocument.Compose(set, rig, "s");
+        Assert.Equal(1.25, composed["mover_roles"]["secondary_mover"]!["speed"]!.Number);
+        Assert.Null(composed["mover_roles"]["unexpected"]);
+    }
+
+    [Fact]
+    public void InvalidMoverRoleSettingsAreNotOverwritten()
+    {
+        var d = Document();
+        d.Raw["mover_roles"] = JSONValue.Parse("""{"secondary_mover":{"speed":"broken"}}""");
+        Assert.False(d.TryMoverSettings("secondary_mover", out _));
+        Assert.Throws<InvalidOperationException>(() => d.SetMoverSettings("secondary_mover",
+            FixtureRoles.MoverDefaults("secondary_mover")));
+        d.ResetMoverSettings("secondary_mover");
+        Assert.True(d.TryMoverSettings("secondary_mover", out _));
+    }
+
+    [Fact]
+    public void RoleCompatibilityDistinguishesMissingAndNonMovingFixtures()
+    {
+        Assert.Equal(RoleCompatibility.Unknown, FixtureRoles.Compatibility("primary_mover", null, ""));
+        Assert.Equal(RoleCompatibility.Incompatible,
+            FixtureRoles.Compatibility("primary_mover", new FixtureDefinition { Kind = "par" }, ""));
+        Assert.Equal(RoleCompatibility.Compatible,
+            FixtureRoles.Compatibility("primary_mover", new FixtureDefinition { Kind = "moving_head" }, ""));
+    }
+
+    [Fact]
+    public void MixedRoleSelectionSkipsIncompatibleFixturesButWarnsForUnknown()
+    {
+        var mixed = FixtureRoles.Assignment([("head", RoleCompatibility.Compatible),
+            ("par", RoleCompatibility.Incompatible), ("unknown", RoleCompatibility.Unknown)]);
+        Assert.Equal(["head", "unknown"], mixed.Apply);
+        Assert.Equal(["par"], mixed.Skipped);
+        Assert.Equal(["unknown"], mixed.Unknown);
+        var single = FixtureRoles.Assignment([("par", RoleCompatibility.Incompatible)]);
+        Assert.Equal(["par"], single.Apply);
+        Assert.Empty(single.Skipped);
+        Assert.Equal(["par"], single.Incompatible);
+    }
+
+    [Fact]
     public void TheHallIsTwoMetresEitherSideUnlessTheRigSaysHowWide()
     {
         var st = new Stage(widthM: 4);

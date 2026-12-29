@@ -592,6 +592,7 @@ class ShowArc:
         self.named = ""  # the DJ's named show (director/style.py, NAMED): every track lit in it ("": none)
         self.level = DEFAULT_LEVEL  # the operator's intensity level (LEVELS): how hard the show plays
         self.uncle_joe = False  # the uplighting never goes dark (engine/uplights.py; joe() here, whatever plays)
+        self.show_blackout = False
         self.prefs = dict(show_prefs.DEFAULT)  # the operator's taste for the whole night (show/prefs.py)
         self.joe_colour: dict[str, tuple[float, float, float]] = {}  # each uplighter's last colour
         self.fast = self.slow = None  # heat, followed quickly and slowly
@@ -618,6 +619,18 @@ class ShowArc:
     def _init_rig(self, rig: dict):
         els = rig["elements"]
         by_fixture = {f["id"]: f for f in rig["fixtures"]}
+        self.blackout_lights = {
+            e["id"] for e in els
+            if e["kind"] not in ("smoke", "inert")
+            and not by_fixture[e["fixture"]].get("dj_spot")
+            and not (
+                by_fixture[e["fixture"]].get("lighting_role") == "room" and e["kind"] in ("par", "head")
+            )
+        }
+        self.blackout_party_lasers = {
+            e["id"] for e in els
+            if e["kind"] not in ("smoke", "inert") and not by_fixture[e["fixture"]].get("dj_spot")
+        }
         groups: list[list[str]] = []
         washes: dict[str, list[str]] = {}
         for e in els:  # pars, bars and other washes: per the rig's group, else per kind of fixture
@@ -1317,6 +1330,8 @@ class ShowArc:
         if "uncle_joe" in msg:
             self.uncle_joe = bool(msg["uncle_joe"])
             print(f"  ☾ show arc: Uncle Joe {'on: the uplighting stays lit' if self.uncle_joe else 'off'}", flush=True)
+        if isinstance(msg.get("show_blackout"), bool):
+            self.show_blackout = msg["show_blackout"]
         if isinstance(msg.get("prefs"), dict):
             was = self.prefs
             self.prefs = show_prefs.clean({**self.prefs, **msg["prefs"]})
@@ -1369,9 +1384,22 @@ class ShowArc:
             "level": self.level,
             "levels": len(LEVELS),
             "uncle_joe": self.uncle_joe,
+            "show_blackout": self.show_blackout,
             "uplighters": len(self.uplighters),
             "prefs": show_prefs.snapshot(self.prefs),
         }
+
+    def blackout(self, states: dict[str, State]) -> None:
+        """Darken the show after its effects, without touching DJ spots, Room lights or haze."""
+        if not self.show_blackout:
+            return
+        for eid in self.blackout_lights:
+            if (s := states.get(eid)) is not None:
+                s.dimmer = s.white = s.strobe_hz = 0.0
+                s.gate = 0.0
+        for eid in self.blackout_party_lasers:
+            if (s := states.get(eid)) is not None:
+                s.laser = 0.0
 
     # ------------------------------------------------------------ remembered between engine starts
 

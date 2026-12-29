@@ -148,8 +148,7 @@ class TubesMixin:
         """Spread the look's light along each tube's cells, by the phrase's pattern."""
         if not self.tube_cells:
             return
-        cols = [tuple(c) for c in self._colours(d)]
-        base, accent = cols[0], cols[2 % len(cols)]
+        palette = [tuple(c) for c in self._colours(d)]
         pattern = self._tube_pattern(d)
         k, ph, period = self.beat_info(t)
         beats = k + ph
@@ -163,6 +162,9 @@ class TubesMixin:
         t_beat = t - ph * period if period > 0 else t
         progress = min(max((t_beat - d.start) / max(d.end - d.start, 1e-3), 0.0), 1.0)
         for fid, cells in self.tube_cells.items():
+            role = self.wash_roles.get(cells[0][0])
+            cols = palette[2:] + palette[:2] if role == "secondary_wash" else palette
+            base, accent = cols[0], cols[2 % len(cols)]
             look = [states[c] for c, _ in cells if c in states]
             if not look:
                 continue
@@ -198,7 +200,12 @@ class TubesMixin:
                     edge = progress * 1.1
                     shape = 1.0 if u <= edge else FILL_FLOOR
                 elif pattern == "rainbow":
-                    hue = (u * RAINBOW_SPAN + across * RAINBOW_ACROSS - beats / RAINBOW_BEATS) % 1.0
+                    hue = (
+                        u * RAINBOW_SPAN
+                        + across * RAINBOW_ACROSS
+                        - beats / RAINBOW_BEATS
+                        + (0.5 if role == "secondary_wash" else 0.0)
+                    ) % 1.0
                     col = colorsys.hsv_to_rgb(hue, 1.0, 1.0)
                 elif pattern == "rise":
                     col = _mix(base, accent, u)
@@ -209,4 +216,5 @@ class TubesMixin:
                 s.dimmer = level * shape
                 s.white = white * shape
                 s.strobe_hz, s.gate = hz, gate
-                s.r, s.g, s.b = (float(np.clip(v, 0.0, 1.0)) for v in col)
+                if role != "tertiary_wash":
+                    s.r, s.g, s.b = (float(np.clip(v, 0.0, 1.0)) for v in col)

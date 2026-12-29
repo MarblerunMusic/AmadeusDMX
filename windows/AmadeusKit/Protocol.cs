@@ -625,6 +625,7 @@ public sealed record ArcStatus
     public int? Levels { get; init; }
     /// Uncle Joe: the uplighting never goes dark (null: an engine without it).
     public bool? UncleJoe { get; init; }
+    public bool? ShowBlackout { get; init; }
     /// How many wall uplighters the rig has (Uncle Joe is offered when it has any).
     public int? Uplighters { get; init; }
     /// The operator's show preferences, in order (amadeus/show/prefs.py; null: an engine without them).
@@ -666,6 +667,7 @@ public sealed record ArcStatus
             Named = J.Ref(c, "named", J.String), NamedShows = J.Ref(c, "named_shows", J.ArrayOf(AmadeusKit.NamedShow.From)),
             Level = J.Val(c, "level", J.Int), Levels = J.Val(c, "levels", J.Int),
             UncleJoe = J.Val(c, "uncle_joe", J.Bool), Uplighters = J.Val(c, "uplighters", J.Int),
+            ShowBlackout = J.Val(c, "show_blackout", J.Bool),
             Prefs = J.Ref(c, "prefs", J.ArrayOf(ShowPref.From)),
             Replan = J.Ref(c, "replan", AmadeusKit.Replan.From),
         };
@@ -681,7 +683,7 @@ public sealed record ArcStatus
         && Manual.SequenceEqual(o.Manual) && Groups == o.Groups && Playing == o.Playing
         && MovementLevel == o.MovementLevel && Hold == o.Hold && Hazers == o.Hazers && Equals(Haze, o.Haze)
         && Lightshow == o.Lightshow && Named == o.Named && Level == o.Level && Levels == o.Levels
-        && UncleJoe == o.UncleJoe && Uplighters == o.Uplighters
+        && UncleJoe == o.UncleJoe && ShowBlackout == o.ShowBlackout && Uplighters == o.Uplighters
         && (Prefs is null ? o.Prefs is null : o.Prefs is not null && Prefs.SequenceEqual(o.Prefs)) && Replan == o.Replan
         && (NamedShows is null ? o.NamedShows is null : o.NamedShows is not null && NamedShows.SequenceEqual(o.NamedShows));
 

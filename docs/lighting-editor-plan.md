@@ -1,0 +1,391 @@
+# Lighting editor and pre-programmed shows
+
+Working checklist for the next project. This is a plan, not a description of completed features. Keep the original
+request below for context, update checkboxes as work is completed, and implement in small, independently reviewable
+steps on a non-`main` branch.
+
+## Goal and boundaries
+
+Give fixtures meaningful roles, prepare a whole show's lighting before an event, and edit lighting decisions by song
+section rather than programming individual fixture tracks. A saved show plays on the next song load; songs without
+one keep the existing automatic performance behavior. An enabled show arc and live preference changes use the saved
+show as their reference without changing it on disk.
+
+Keep lighting edits and generated show data separate from disposable caches and from manual song-form and genre
+edits. Never overwrite a user's saved lighting during automatic refreshes, show-arc adjustments, live preference
+changes or song loading. A user may explicitly confirm that regenerating a show replaces the entire saved show,
+including manual lighting. The reserved space in the existing song editor is the intended editor surface.
+
+## Existing foundations
+
+- [`song-analysis-editor-plan.md`](song-analysis-editor-plan.md) records the current song browser, preparation,
+  section and genre edits, VirtualDJ beatgrids, shared/independent identity and the user's prior decisions. Its
+  future-lighting decision explicitly requires manual cues to be stored separately from generated shows.
+- [`decision.py`](../amadeus/director/decision.py) already describes lighting decisions per analysed phrase,
+  including movement, colour, effects and special fixtures; it is not an individual-fixture timeline. The
+  vocabulary and existing rule and AI directors should be reviewed before designing the editor's dropdowns.
+- [`prefs.py`](../amadeus/show/prefs.py) currently defines the Night card's movement, sequencing and ambience
+  preferences. Other Night controls and director settings must also be inventoried with the user before defining
+  exactly what a show's saved settings contain.
+- [`arc.py`](../amadeus/show/arc.py) already shapes both plans and live output. Starting a night activates its
+  evolving arc; the current standby behavior is not necessarily the requested explicit off-by-default behavior.
+  Preserve existing shows while designing the new opt-in behavior.
+- [`tracks.py`](../amadeus/show/tracks.py), [`pipeline.py`](../amadeus/pipeline.py), and
+  [`timecode documentation`](timecode.md) cover existing generation, live loading and caches. A cached automatic
+  show must not be mistaken for a deliberately pre-programmed show.
+- The Director inspector shows per-phrase choices, including palette, intensity, PAR effects, mover path, formation,
+  aim, colour, beam and other rig-dependent effects; it currently displays rather than edits them. The Night card's
+  Preferences are Movement, Sequencing and Ambience. Other Night controls, such as intensity, named shows and arc
+  controls, are separate from those preferences.
+- Physical light groups are visible and editable in the rig editor's
+  [`GroupTable`](../windows/AmadeusDMX/Rig/Editor/GroupTable.cs); they can be automatic or user-made. The new
+  fixture roles are separate from those physical groups and describe the lights' job rather than their position.
+- The Windows and Mac apps are separate interfaces over the shared engine. This checklist covers Windows;
+  Mac support will be addressed separately later.
+
+## Phase 0 inventory: what exists today
+
+This is an inventory for discussion, not a final editor design. The existing director makes one shared decision per
+analysed phrase; it does not yet provide separate editable decisions for each fixture role.
+
+### Controls at different levels
+
+- **Per-show settings:** Night has Intensity (1–5), Movement (Auto, Flowing, On the beat), Sequencing (Auto,
+  Boost), and Ambience (Off, On). These are the four settings already agreed for a pre-programmed show.
+  Intensity changes the plan as well as output; Ambience runs its own slow-light program and overrides many ordinary
+  look choices. See [`prefs.py`](../amadeus/show/prefs.py) and [`NightCard.cs`](../windows/AmadeusDMX/Show/NightCard.cs).
+- **Other live controls:** Timecode Show, Named Show, Uncle Joe, haze, event, night length, show-arc stages and
+  knobs are separate from those four settings. Timecode Show remains separate from the user's saved show.
+- **Per-phrase lighting decisions:** the director chooses the look, timing and effects below. These are candidates
+  for section editing, not fixture assignments. Section boundaries and section names belong to the existing song
+  editor; the source, confidence, prompt and analysis drop score are information about a decision, not lighting
+  controls. Operator intensity 1–5 is separate from the director's per-phrase intensity 0–3.
+- **Per-rig fixture roles:** one role assigns each fixture a job. Physical groups separately describe where fixtures
+  are and how they act together; automatic groups can be changed by hand, can have a lead, and have brightness
+  ceilings. An assigned mover role takes priority over physical grouping on the supported ordinary paths; Default
+  retains existing grouping. Group ceilings and safety constraints still apply.
+
+### Existing director choices
+
+The current [director inspector](../windows/AmadeusDMX/Show/DirectorInspector.cs) displays these fields; the
+[vocabulary](../amadeus/director/vocabulary.py) defines their meanings. Some choices are conditional on rig
+capabilities or another field; this list does not promise every choice works with every fixture or program.
+
+- **Overall:** section, palette, phrase intensity, dynamics (`steady`, `rise`, `impact`); optional separate
+  brightness and pace are used by the show arc. Current palettes: `warm`, `cool`, `neon`, `fire`, `ice`, `sunset`,
+  `ocean`, `ultraviolet`, `emerald`, `aurora`, `crimson`, `citrus`, `candy`, `miami`, `royal`, `rose`, `tungsten`,
+  `contrast`, `gold`, `disco`, `rave`, `fiesta`, `tropical`, `lagos`, `jozi`, `toxic`, `stage`, `prydz`,
+  `prydz_blue`, `prydz_green`.
+- **PARs:** between hits (`off`, `dim`, `full`, `fade`, `sides`); on hits (`none`, `pulse`, `color_pop`, `chase`,
+  `alternate`, `sparkle`, `run`, `melody`); trigger (`kick`, `backbeat`, `dembow`, `cumbia`, `afro`, `log`,
+  `drums`, `dubstep`, `hats`, `accents`, `bars`, `eighths`, `sixteenths`, `roll`, `lead`, `synth`).
+- **Moving heads:** light (`steady`, `pulse`, `flick`, `beat`, `alternate`, `strobe`, `hammer`, `random`, `run`,
+  `accents`, `breathe`, `off`); path (`still`, `sweep`, `nod`, `circle`, `figure8`, `step_on_beat`, `bounce`,
+  `swing`, `sway`, `ballyhoo`, `twister`, `tilt_wave`, `bed`, `pendulum`, `spiral`, `rose`, `knot`, `scissor`,
+  `zigzag`, `pour`, `interleave`); formation (`sync`, `mirror`, `wave`, `fan`, `focus`, `cross`); aim (`crowd`,
+  `stage`, `sky`); colour (`base`, `accent`, `white`, `cycle`, `sides`, `wave`, `wave_accent`); clock (`flow`,
+  `flow_fast`, `beat`, plus `auto` for older plans). The heads can also use their own trigger (`same` or a trigger
+  other than `lead`).
+- **Head beam:** effect (`open`, `gobo`, `gobo_shake`, `gobo_spin`, `gobo_rotate`, `prism`, `prism_spin`, `frost`);
+  gobo style (`dots`, `shapes`, `rings`, `curves`) matters only for gobo effects and compatible fixtures.
+- **Head groups:** grouping (`unison`, `per_group`, `split`, `solo`, `chase`, `individual`); featured group; the
+  other groups' path and formation for a split; layering (`none`, `alternate`, `inner_outer`, `high_low`, `featured`)
+  and base glow (`low`, `medium`, `breathe`).
+- **Other hardware:** laser look (`off`, `beams`, `fan`, `sheet`, `tunnel`, `cone`, `wave`), movement (`still`,
+  `scan`, `rotate`, `wave`, `pulse`, `ripple`, `chase`, `melody`) and colour (`base`, `accent`, `white`, `cycle`,
+  `multi`, `rainbow`); fog (`none`, `light`, `medium`, `heavy`, `burst`); LED wall (`off`, `ambient`, `figure`,
+  `words`, `equalizer`, `psychedelic`). Wall uplighter cells have
+  `auto`, `whole`, `fall`, `rise`, `bounce`, `out`, `in`, `split`, `halves`, `comet`, `scatter`, `dark`.
+  Themed special is `off` or `stars`; sequencing is a structured pattern, not a simple on/off choice.
+  Laser, haze, strobe, blackout and other safety protections remain authoritative.
+
+### Roles and fixture capabilities
+
+| Role | Intended job and current implementation |
+| --- | --- |
+| Default | Keeps the fixture's existing automatic behavior and physical grouping. |
+| Primary mover | Leads supported mover paths; range, speed and phase are set per rig. Special programs retain their own choreography. |
+| Secondary mover | Supports or occasionally leads, with automatic or selected relation to the primary; range, speed and phase are per rig. Special programs retain their own choreography. |
+| Tertiary mover | Smaller, slower supporting movement with the same per-rig controls and optional independence. Special programs retain their own choreography. |
+| Primary wash | Main wash, including wall uplighters; special shows retain their own choreography. |
+| Secondary wash | Contrasting colour, including wall uplighters; special shows retain their own choreography. |
+| Tertiary wash | Dimmer, slowly changing background and gradient; special shows retain their own choreography. |
+| Primary spotlight | Planned steady stage target, with colour and brightness set on the rig. The role does not yet implement this. |
+| Secondary spotlight | Planned supporting target with more colour variation. The role does not yet implement this. |
+| Tertiary spotlight | Planned less prominent, less energetic target. The role does not yet implement this. |
+| Effect, Laser | Intended primarily to organize existing effects; role-specific behavior is not yet implemented. Existing laser safety still applies. |
+| Strobe, Blinder | Intended for major hits; role-specific behavior is not yet implemented. Existing flash limits still apply. |
+| Room | Intended to be manual-only, but currently still responds to the automatic show and blackout. Manual controls and a live Show blackout are not yet implemented. |
+
+Controls must be filtered by the actual fixture and mode: a fixed light cannot pan or tilt, a monochrome light cannot
+mix colour, and gobos, prisms, frost and zoom need the corresponding capability. Strobing may use a fixture's
+strobe channel or its dimmer, subject to safety settings. A moving fixture used as a spotlight needs a selectable
+aim; a fixed spotlight uses its rig position and rotation. Current role compatibility checks do not yet cover every
+capability or every proposed behavior.
+
+### How a show is made today
+
+[`tracks.py`](../amadeus/show/tracks.py) normally first installs an analysis-and-rules show for a loaded song, then
+separates instruments and may replace it with the selected director's plan. Timecode and cinematic programs follow
+their own paths. [`pipeline.py`](../amadeus/pipeline.py) applies song choices and the enabled beatgrid, selects
+rules, a model or a special program, and uses a disposable plan cache
+keyed by relevant analysis and rig context. The live show then applies tonight's repertoire, intensity, preferences
+and arc shaping before constructing an engine. Audible decks mix brightness and colour by volume; motion follows
+the selected deck. This cache is not a user-made show and must never be treated as one.
+
+## Phased checklist
+
+### 0. Agree the first slices and unresolved behavior
+
+- [x] Review the current director controls, Night preferences, rig grouping and generated-show pipeline with the
+  user. Agree which controls are lighting decision fields and which are fixture roles; don't conflate the two.
+  Agreed direction: provide common controls usable by roles alongside controls specific to particular roles.
+  Map the existing director fields and each role's capabilities before finalizing the editor's exact controls.
+  - [x] Inventory the existing choices, role capabilities, grouping and show-generation flow above.
+  - [x] Use a shared look with optional per-role overrides. Support both turning an entire role off for a section
+    and turning an individual applicable effect off. Keep blank, inherited and explicit Off distinct; safety
+    controls remain authoritative.
+- [x] Confirm Windows as the platform for this checklist. Preserve existing behavior while adding the new workflow.
+- [x] Agree how fixture roles are assigned, whether a fixture can have more than one, and how roles relate to
+  existing physical groups, fixture capabilities and rigs. Define the behavior for unassigned, missing and
+  unsupported fixtures; don't silently change existing rigs.
+  Agreed: one user-visible role per fixture, separate from physical groups. Roles belong to the fixture's placement
+  on a rig, so the same fixture can have different roles at different venues. Fixtures without an assigned role use
+  Default, preserving their existing automatic behavior. Add a Roles tab next to Inspector and Groups in the rig
+  editor: list placed fixtures with address and name on the left and a role dropdown on the right. Allow changing
+  multiple fixtures' roles at once using selection in either the 3D view or the Roles tab. Unplaced fixtures do not
+  appear; do not add roles to the Sets page. Offer roles even when a fixture cannot perform them, with a warning.
+  For mixed multi-selections, apply a role only to compatible fixtures and explain which ones were skipped.
+  If a fixture definition is unavailable, keep the saved role and warn that compatibility cannot be checked.
+  Assigned mover roles take priority over physical groups; a fixture on Default continues using the existing
+  grouping and lead behavior. Configure mover range, speed and phase per role on each rig. Secondary and tertiary
+  movement styles can be automatic or chosen by the user.
+- [x] Agree what the other roles' "self-explanatory" styles mean, how stage spotlights are aimed, how their
+  steady look is configured, and what manual-only Room control means for live operation and blackout.
+  Agreed: non-moving spotlights use their fixture position and rotation in the 3D rig. A moving fixture assigned a
+  spotlight role needs a user-selectable aim position. Strobes and blinders are used for large musical hits; Effect
+  and Laser primarily organize fixtures rather than changing their existing behavior. Room is manually controlled
+  and remains on its manual setting when the live Show Blackout button is pressed. Room must never bypass relevant
+  safety protections.
+  Each moving spotlight's target is set individually. Primary spotlight colour and brightness are configured in
+  the rig using a shared role look with optional per-fixture overrides. Manual Room controls belong on both the
+  Show page and the rig editor.
+  Existing controls: fixed lights already have rig-editor aim sliders; moving lights do not yet have a general
+  spotlight target. The separate **Lights the DJ** setting automatically aims moving heads at the DJ and levels
+  DJ spots, taking them out of ordinary looks. When **Lights the DJ** is enabled, it takes priority over an assigned
+  spotlight role; otherwise the fixture follows its spotlight role. The **Test Bench** has a Blackout button, while
+  stopping a live show sends an all-universe blackout. Add a live Show Blackout that leaves Room at its manual
+  setting and preserves existing DJ spot behavior; releasing it restores the show. No separate software emergency
+  action is planned: rely on independent emergency controls. Keep the existing all-universe shutdown blackout.
+- [x] Agree which settings are recorded with a show, when changing them asks for regeneration, and whether
+  editor changes apply to one or multiple selected song sections. Preserve the requested song-specific behavior.
+  Agreed settings: Intensity, Movement, Sequencing and Ambience. Edits can apply to multiple selected song sections.
+  Do not include Timecode Show in these settings: its existing Night switch remains separate. Timecode-generated
+  shows are saved separately from user-made shows and used only when Timecode Show is on; they must never overwrite
+  the user's main show. When editing saved settings, ask whether to keep the existing lighting, regenerate the
+  whole show, or cancel. Confirm before replacing a whole show, and preserve the original show and settings on
+  cancellation or generation failure. Settings chosen for a fill action are separate from the song's saved settings.
+- [x] Define how incomplete drafts behave when a song is played, how to handle changed form boundaries and rigs,
+  and how per-song settings interact when two decks overlap. Ask before making consequential UX decisions.
+  Agreed: if a saved lighting draft has blanks, play its filled fields and use the offline rules director to fill
+  the missing values. Preserve the saved draft and report failures explicitly. When a song-form
+  boundary moves, its section's lighting follows the section rather than staying at the old timestamp. Both halves
+  of a split inherit the original lighting; merging sections uses the first section's lighting.
+  When decks overlap, each song uses its own settings before the existing volume-weighted lighting mix.
+  For a different rig, use matching saved choices, fill missing values with rules and show a warning; the
+  adaptation must not silently overwrite the original saved show.
+- [x] Decide whether filling with the AI director may use an online service, disclose that and any costs, and
+  give a clear error or offer rules when it isn't available; do not describe AI generation as offline by default.
+  Agreed: **Fill with director** uses the existing online AI director's methodology, not an offline model.
+
+### 1. Fixture roles and director behavior
+
+- [x] Add persistent, editable fixture-role assignment to the Windows rig workflow with compatibility for existing rigs,
+  validation, capability-aware warnings and a migration/default policy agreed in phase 0.
+  Room fixtures still respond to the show and blackout. Director behavior and manual Room controls remain to be
+  implemented and tested.
+- [ ] Support primary, secondary and tertiary movers: prominent primary sweeps/circles/figure eights/fans;
+  secondary following, mirroring, opposing or complementing with configurable range/speed/phase and occasional
+  lead; tertiary slower, smaller, less competitive and optionally independent movement.
+  - [x] Ordinary shows: role priority, supporting movement styles, occasional secondary lead, and per-rig
+    range/speed/phase controls on Windows.
+  - [x] Apply mover-role controls to tilt waves outside bar rows, retaining the existing safety guards.
+  - [x] Apply mover-role controls to ordinary figures in existing moving-bar rows, retaining their beat-linked
+    lighting, motor limits and safety guards.
+  - [x] Group ordinary moving-bar figures by assigned mover role across physical groups. Default fixtures retain
+    their physical-group behavior, and physical rows keep their existing beat-linked lighting patterns.
+  - [x] Apply role settings to synchronized and blackout-controlled movements, moving-bar beds, and continuous
+    movement in cinematic, lightshow, timecode and ambience programs. Keep blackout and cue timing intact; cap
+    settings where needed for safe movement. Timecode retains its saved picture deck and cues.
+  - [ ] Validate the behavior on a real rig.
+- [ ] Support primary, secondary and tertiary washes: dominant stage colour and major transitions; complementary
+  or contrasting fill and independent effects; subtler backgrounds and slower atmospheric transitions.
+  - [x] Ordinary shows: main, contrasting and slower background colours for PARs and moving heads.
+  - [x] Ordinary shows: apply wash roles to wall uplighters while preserving the Uncle Joe safety floor.
+  - [x] Apply wash roles to cinematic, lightshow, timecode and ambience programs, including wall uplighters and
+    moving washes. Preserve their cue and blackout timing, mechanical colour-wheel changes and the Uncle Joe floor.
+    Let roles determine base colours across physical groups while retaining group timing and brightness ceilings;
+    keep tertiary washes subdued through momentary effects and retain wash colours on LED-tube patterns.
+  - [ ] Validate the behavior on a real rig.
+- [ ] Support primary, secondary and tertiary spotlights: stable primary stage targets, more flexible secondary
+  colour, and less prominent tertiary spots with occasional wash-like behavior.
+- [ ] Add Effect, Default, Laser, Strobe, Blinder and Room roles with the agreed behavior. Room must never become
+  part of an automatically generated or pre-programmed show; manual operation and safety controls still work.
+- [ ] Add a live Show Blackout that leaves manual Room settings and existing DJ spot behavior unchanged; restore the
+  show when released and preserve the existing all-universe shutdown blackout.
+  - [x] Add a live Show Blackout control for show fixtures, preserving DJ spots and haze. Room fixtures are exempt
+    from darkening but still follow the show until manual Room controls are implemented; the LED wall is unaffected.
+- [ ] Connect roles to rule and AI decisions, actual rendering/DMX, fixture capabilities and physical grouping.
+  Verify that priority, complementary movement, offsets, colour and aims affect real output rather than labels only.
+- [ ] Preserve laser audience-exclusion/aiming, blackout, strobe, fog and other existing safety constraints in every
+  automatic, manual, stored and live-adjusted path. Add role-specific tests and verify no regression without roles.
+
+### 2. Durable pre-programmed show foundation
+
+- [ ] Define a versioned, durable per-song/per-rig show record: explicit pre-programmed status, saved generation
+  settings, selected section intervals, generated decisions and a separate user-edit layer. Specify validation,
+  provenance and compatibility with the current song-ID/shared/independent-copy model.
+- [ ] Distinguish blank/missing from a deliberately selected None/Off in every applicable field. Define completeness
+  only for relevant, available roles and fields; do not turn an omitted value into an accidental blackout or success.
+- [ ] Save atomically, reject stale concurrent edits, retain recoverable prior work and report missing, corrupt,
+  incompatible or outdated shows. Never silently replace a user's saved show with cache data or a regenerated plan.
+- [ ] Define and test matching, explicit recovery and invalidation for moved songs, shared and independent copies,
+  changed sections or beatgrids, analysis, fixture roles, rigs, settings and application versions. Preserve manual
+  edits and warn or request review when their timing or meaning no longer matches.
+- [ ] Build a shared path that resolves a complete saved show to actual lighting decisions and output. Verify the
+  complete saved show is available immediately on load, without waiting for show generation; report unavailable
+  audio, data or unsupported settings rather than claiming instant playback.
+- [ ] Keep existing Timecode Show generation and storage separate from the user-made show; ensure enabling or
+  regenerating timecode cannot overwrite the user's main show. The Night switch selects the timecode path when on;
+  when off, follow the normal pre-programmed-show/fallback rules.
+
+### 3. Generate complete shows before the event
+
+- [ ] Add a generate-show action for selected songs in the song list and for the open song in its editor. Reuse
+  the agreed Night settings in a clear generation dialog and save the exact settings with each show.
+- [ ] Use a bounded background queue with progress, per-song errors, cancellation/retry, duplicate handling,
+  resource coordination with live performance and explicit prerequisites. A generated show is a deliberate action,
+  not an automatic side effect of audio analysis or stem separation.
+- [ ] Before regenerating an existing show, ask for confirmation that the entire saved show, including manual
+  lighting, will be replaced. If confirmed, replace it; if cancelled or generation fails, preserve the old show.
+  Automatic regeneration and temporary live adjustments must not silently overwrite it.
+- [ ] When saved show settings change, offer to retain the lighting, regenerate the whole show or cancel. Preserve
+  the original settings as well as the show if regeneration is cancelled or fails.
+- [ ] Test batch and single-song generation, offline rules, missing analysis/models, optional AI availability,
+  partial failures, cancellation, changed settings and saving/reopening.
+
+### 4. Section lighting editor
+
+- [ ] Populate the reserved area when sections are selected with capability-aware lighting decision fields and
+  clear multi-selection. Show blank values distinctly; mark sections with required missing data using a red border
+  and an accessible text/icon alternative. Provide explicit None/Off where the field supports it.
+- [ ] Allow selecting fields and using **Fill with rules** or **Fill with director**. Limit changes to the chosen
+  fields and sections, retaining all other values and manual work.
+- [ ] When filling already populated fields, pass their values as guidance rather than blindly overwriting them or
+  forcing them to remain unchanged; validate the returned choices and handle failures without losing the draft.
+- [ ] Provide director settings next to the fill action using the same setting options as show generation, so
+  successive fills can stay cohesive. Keep fill settings separate from the song's saved show settings. Explain when
+  AI needs a connection, model, key or paid service.
+- [ ] Provide draft editing, undo/redo, save and unsaved-change protection; apply edits only after saving. Define
+  and test editing across split, merged, moved, reanalysed and reset song sections without losing user work.
+- [ ] Show the resulting lighting decisions, distinguish generated and manual values, and allow explicit revision
+  or reset without erasing unrelated choices. Exercise the saved result through the real lighting output.
+
+### 5. Performance playback, arc and settings
+
+- [ ] On loading a song, use its complete compatible pre-programmed show; otherwise retain existing live automatic
+  generation and last-used settings. For an incomplete saved draft, use its filled values and automatically fill
+  the blanks for playback without silently saving over the draft. Never confuse an ordinary cache with a
+  deliberately pre-programmed show.
+- [ ] Add a performance checkbox above the Night preferences to use each pre-programmed song's own settings. The
+  exact saved settings use the saved show without regeneration. Live changes apply to that song only; the next
+  pre-programmed song returns to its own settings. A song without a saved show uses the last used settings.
+- [ ] For changed live settings, derive a temporary show using the saved show as its base; revert to the saved
+  show when settings match. Do not write live changes to the saved show. Define responsiveness and behavior while
+  any temporary recalculation is running, including two decks and rapid setting changes.
+- [ ] Make show-arc use opt-in/off by default as agreed, with a safe migration for current users. When enabled on
+  a pre-programmed song, adjust lighting directions around the saved reference without changing section timing or
+  labels and without saving the temporary result. Discard temporary adaptations on unload.
+- [ ] Expose the applicable director controls during live performance. Add a genre selector at the top of the
+  director tab for correcting a song without a pre-programmed show. Give the user a choice whether to remember a
+  live correction for future performances; define deck scope with the user before implementation.
+- [ ] Verify first load, next load, matching/different preferences, toggle behavior, arc on/off, deck overlap,
+  unloading, live genre corrections, fallback and restart, including changes while a song is playing.
+
+### 6. End-to-end validation and release
+
+- [ ] Test real songs, rigs and supported fixture types on Windows, including offline preparation,
+  generated and manually edited shows, VirtualDJ playback, show arc, genre changes, missing fixtures and recovery.
+- [ ] Check performance and responsiveness on slower machines and large libraries, accessibility and localization.
+  Do not advertise instant pre-programmed playback without measuring and testing it.
+- [ ] Add user-facing release notes in English and Latin American Spanish for each visible change when merged.
+
+## Original request
+
+> ok so the current lighting program i use, soundswitch allows you to view and edit the lighting tracks for each individual light, however because this program is built on a different methodology i was thinking something different that ill explain below:
+>
+> 1. first i want to start by allowing the user to group fixtures into different catagories such as the following: [primary, secondary and tirtiry movers], [prim sec and tir, washes], [prim sec and tir spotlights], effect, default, lazer, strobe, blinder and room. each of those catagories follows a different control sceme as follows:
+>
+> rimary movers
+> - Control the main movement direction.
+> - Generate large sweeping movements, circles, figure eights and fans.
+> - Receive the most prominent movement effects.
+> - Can synchronise with musical beats, drops and transitions.
+> - Have priority when selecting the overall movement pattern.
+> Secondary movers
+> - Follow the primary movement but with configurable offsets.
+> - Can mirror, oppose or complement primary movement.
+> - Use smaller movement ranges by default.
+> - Can have independent movement speed and phase.
+> - Occasionally take over for variation.
+> Tertiary movers
+> - Provide additional movement and depth.
+> - Prefer slow, continuous movement.
+> - Use smaller movement areas.
+> - Can operate independently of primary and secondary fixtures.
+> - Avoid competing with the primary fixtures.
+> Primary washes
+> - Establish the dominant colour.
+> - Handle major colour transitions.
+> - Control the overall stage wash.
+> - Can perform colour fades, chases and pulses.
+> Secondary washes
+> - Use complementary or contrasting colours.
+> - Can alternate colours with primary washes.
+> - Fill areas that primary washes don't cover.
+> - Can run independent colour effects.
+> Tertiary washes
+> - Provide subtle background colour.
+> - Use slower colour transitions.
+> - Can provide atmospheric gradients.
+> - Should generally avoid rapid colour changes.
+> Primary spotlights
+> - Used to light spesific things on stage (the dj etc) and should stay on pretty much the whole time at a fairly consistant colour
+> Secondary spotlights
+> - Complements the primary spots having more room to change colour
+> Tertiary spotlights
+> - Light less important things on stage and so doesnt have to be on the whole time and can change colour (kinda like a wash but less energetic)
+> The other catagories get their own self-explanatory styles.
+> Room is used only manually and isnt part of any programmed show
+>
+> 2. In the song editor, currently all that you can do offline is analyse the song and seperate its instruments, i want to now add a button that can actually generate a show for each. add this both to the song list screen (to program multiple songs at once) as well as the actual song editing screen along the top. when the button is clicked it should open a menu that allows you to select the settings for the lightshow (the settings are what is shown under the preferences catagory when a show is running, you are in the 'show' tab and you have selected the 'night' column on the right hand side)
+>
+> 3. as for the show arc feature, obviously pre-programming the whole thing beforehand would not allow for this feature, but i thought that the show arc can be off by default and if you turn it on and you play a show which has pre-programmed lighting, the director uses it as a sort of reference of what the song should look like, and then takes it up or down a couple notches depending on the arc. (it doesnt change the actual song sections that we added earlier but it only changes the actual lighting directions)
+>
+> 4. if a song doesnt have a pre-programmed show then just go back to the current method of making the lighting shows (aka done then and there while performing)
+>
+> 5. now onto the actual methods of making the lightshow. in the song editor that we made earlier, in the space that you left blank, when the user has selected a section of the song, it brings up the "director" settings, each of the differnt catagories has a dropdown for the user to manually select what they want. they are able to select multiple catagories and click one of two buttons at the top, the first is the fill with rule button, whuch uses the "rules" director to fill the selected catagories with values, and the other is the "fill with director" button which uses the ai director to choose what goes in the catagories. all of the catagories originally start blank and so if the user fills out some catagories and then selects the same catagories and presses the "fill wih director" button, rather then fully generating them, it uses the current values as a guide to choose a value (it can be the same value or a different value it just uses existing values as a guide)
+>
+> 6. next to that "fill with director" button is a settings button allowing the user to choose the settings the director uses whenever the button is pressed (these are the same settings shown to the user when scripting a whole track) that way the whole show can be cohesive
+>
+> 7. if any values are left blank the section of the song that value is in gets a red border to symbolise missing data, a "none" or "off" option will exist in each catagory to turn that fixture off so that the user doesnt have to use every light on every section
+>
+> 8. once a show has either been generted fully or manually edited and saved, when the song is loaded in performance mode, no loading or generating has to be done at first as there is a whole lighting track already and there is a full lighting program. again the show arc feature uses that pre-programmed show as a guide, however ti doesnt actually save the new show arc design to the file, it just gets rid of that show once the song is unloaded. this is also what i want to happen when the user changes the 'night' settings live, it should still generate a new show with the existing one as a base (if the same settings are selected for the settings as the users showfile then it just uses the existing one rather then making a new one).
+>
+> 9. add a checkbox when performing, just above the settings to use the pre-programmed show settings. when checked, this would then default to the settings used in that songs show without generating anything new. the user is still able to change the settings live but they only stick for that song and when the next song is loaded they return to that next songs settings.
+>
+> 10 a pre-programmed/"manual" show is then the user has either manually egnerated the show from the song lists or has actually gone into the show and made their own settings. if a song is loaded that doesnt have a 'pre-programmed' show, it just generated one with the last used settings (the last songs settings if the button from the previous point is selected.)
+>
+> 11. during the actual performance (in the live mode) any of the directors settings can be changed manually under the director tab. furthermore add a genre box at the top of the director tab that way if a song is loaded and it doesnt have a pre-programmed show, but it gets the genre wrong, the user can change it on the fly.
+>
+> I think thats all that i want for now, again make another checklist and add this prompt to the bottom, like we did for the last thing.

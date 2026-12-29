@@ -395,6 +395,8 @@ class AmbienceMixin:
         xs = [p[0] for p in self.head_pos]
         mid = float(self.stage["width_m"]) / 2
         side = float(np.clip((pos[0] - mid) / max(max(abs(x - mid) for x in xs), 0.5), -1, 1))
+        if j in self.mover_layouts:
+            side = self.mover_layouts[j]["side"]
         sign = -1.0 if side < -0.02 else 1.0
         spread = min(abs(side), 1.0) if abs(side) > 0.02 else 0.0
         lo, hi = self._amb_ranges[j]
@@ -417,11 +419,18 @@ class AmbienceMixin:
             az += (a - was_a) * k
             el += (h - was_h) * k
         full = np.interp(ts * GRID_HZ, np.arange(len(self.amb_full)), self.amb_full)
-        size = 0.75 + 0.35 * full
+        extent, speed, offset, horizontal, vertical = self._program_mover(j)
+        size = extent * (0.75 + 0.35 * full)
         for deg, s, phase in WANDER_AZ:
-            az = az + size * deg * self._amb_wave(ts, s, phase + 2.4 * far)
+            period = s / speed
+            az = az + horizontal * size * deg * self._amb_wave(
+                ts, period, phase + 2.4 * far + 2 * math.pi * offset / self._amb_period(period)
+            )
         for share, s, phase in WANDER_EL:
-            el = el + size * share * self._amb_wave(ts, s, phase + 2.4 * far)
+            period = s / speed
+            el = el + vertical * size * share * self._amb_wave(
+                ts, period, phase + 2.4 * far + 2 * math.pi * offset / self._amb_period(period)
+            )
         # (the soft end of the range: a wander past it slows down, it doesn't stop dead)
         el = lo + (hi - lo) * (0.5 + 0.5 * np.tanh(2.2 * (el - 0.5)))
         out = self._direction_v(sign * az, el)

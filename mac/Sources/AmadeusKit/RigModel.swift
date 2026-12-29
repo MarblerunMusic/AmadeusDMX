@@ -557,9 +557,9 @@ public struct RigDocument: Equatable {
 
     /// What belongs to the rig rather than the set, and a fixture's fields that say where it is
     /// (amadeus/rig/store.py: RIG_KEYS, PLACEMENT_KEYS).
-    public static let rigKeys = ["stage", "trusses", "zones", "screen"]
+    public static let rigKeys = ["stage", "trusses", "zones", "screen", "mover_roles"]
     public static let placementKeys = ["x", "y_m", "z_m", "mount", "rot_deg", "aim", "truss", "truss_pos_m", "truss_lift", "truss_side",
-                                       "mount_roll_deg", "reverse", "width", "group", "bar_aim", "dj_spot"]
+                                       "mount_roll_deg", "reverse", "width", "group", "bar_aim", "dj_spot", "lighting_role"]
     public static let unplacedKey = "_unplaced"
 
     /// The set placed on the rig (amadeus/rig/store.py compose).
@@ -632,7 +632,7 @@ public struct RigDocument: Equatable {
         }
         // the placement fields the editor doesn't model (reverse, width, group) trade places too
         let other = Set(Self.placementKeys).subtracting(["x", "y_m", "z_m", "mount", "rot_deg", "aim", "truss", "truss_pos_m", "truss_lift",
-                                                         "truss_side", "mount_roll_deg"])
+                                                         "truss_side", "mount_roll_deg", "lighting_role"])
         let ra = rawFixture(a), rb = rawFixture(b)
         updateRaw(a) { o in for k in other { o[k] = rb[k] } }
         updateRaw(b) { o in for k in other { o[k] = ra[k] } }

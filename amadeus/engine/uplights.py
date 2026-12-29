@@ -390,8 +390,7 @@ class UplightsMixin:
         if not self.uplight_ids:
             return
         cols = self._colours(d)
-        col = cols[0]
-        accent = cols[2 % len(cols)]
+        secondary_cols = cols[2:] + cols[:2]
         joe = self.uncle_joe
         pattern = self._uplight_pattern(d)
         quiet = self._uplight_quiet(d, t)
@@ -401,13 +400,16 @@ class UplightsMixin:
         lean_now, lean_dmx = self._uplight_lean(t), self._uplight_lean(t + DMX_LEAD_S)
         for s, ids in enumerate(self.up_steps):
             for eid in ids:
+                secondary = not self.program and self.wash_roles.get(eid) == "secondary_wash"
+                role_cols = secondary_cols if secondary else cols
+                col, accent = role_cols[0], role_cols[2 % len(role_cols)]
                 if play == "run":
                     level, c = self._uplight_run(d, t, s, eid, pattern), col
                     if joe:  # the run's notes lift the light from its rest and play the accent colour
                         k = min(level / STRIKE, 1.0)
                         c = tuple(a + (b - a) * k for a, b in zip(col, accent))
                 else:
-                    level, c = self._uplight_play(d, t, play, eid, pattern, cols)
+                    level, c = self._uplight_play(d, t, play, eid, pattern, role_cols)
                 level = max(level, lean_now[s])  # leaning in: lit full
                 if joe:  # never dark: the play rides above the uplighting's rest
                     level = JOE_LEVEL + (1.0 - JOE_LEVEL) * min(level / STRIKE, 1.0)

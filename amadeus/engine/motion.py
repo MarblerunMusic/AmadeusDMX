@@ -14,6 +14,7 @@ import numpy as np
 from amadeus import paths, system
 from amadeus.director import Decision
 from amadeus.director.decision import clock_of
+from amadeus.engine import mover_roles
 from amadeus.engine.ambience import NAME as AMBIENCE
 from amadeus.engine.looks import PREDROP_BEATS, XFADE
 from amadeus.engine.rings import RING_FORMATIONS
@@ -405,7 +406,25 @@ class MotionMixin:
     def _pace_now(self) -> float:
         return max(getattr(self, "_pace", 1.0), 1.0)
 
-    def _twist_beats(self, intensity: int, pace: float = 1.0, rate: float = 0.0) -> float:
+    def _program_mover(self, j: int) -> tuple[float, float, float, float, float]:
+        """Role settings for a special program's continuous movement, without shifting its cues."""
+        lighting_role = self.head_fx[j][0].get("lighting_role")
+        config = self.mover_settings.get(lighting_role) if isinstance(lighting_role, str) else None
+        if config is None:
+            return 1.0, 1.0, 0.0, 1.0, 1.0
+        relation = mover_roles.style(config, 0) if lighting_role != "primary_mover" else "follow"
+        offset = config.phase + (2.0 if relation == "complement" else 4.0 if relation == "independent" else 0.0)
+        return (
+            config.range,
+            config.speed,
+            offset * self._beat_s(),
+            -1.0 if relation in ("mirror", "opposite") else 1.0,
+            -1.0 if relation == "opposite" else 1.0,
+        )
+
+    def _twist_beats(
+        self, intensity: int, pace: float = 1.0, rate: float = 0.0, extent: float = 1.0, speed_factor: float = 1.0
+    ) -> float:
         """Beats per turn of the twister: the level's (faster at a pace), doubled until the slowest head can make
         the circle. Flowing (`rate`: the flowing clock's beats per second): in the flowing clock's beats."""
         beats = float(TWIST_BEATS[max(0, min(3, intensity))]) / max(pace, 1.0)
@@ -418,9 +437,10 @@ class MotionMixin:
         accel = min(
             (min(m.get(f"{a}_accel_dps2", m["accel_dps2"]) for a in ("pan", "tilt")) for m in motions), default=1e9
         )
-        while beats < TWIST_MAX_BEATS:
-            w = 2 * math.pi / (beats * beat_s)
-            if w * TWIST_DEG <= speed and w * w * TWIST_DEG <= accel:
+        limit = TWIST_MAX_BEATS if extent == speed_factor == 1.0 else TWIST_MAX_BEATS * 4
+        while beats < limit:
+            w = 2 * math.pi * speed_factor / (beats * beat_s)
+            if w * TWIST_DEG * extent <= speed and w * w * TWIST_DEG * extent <= accel:
                 break
             beats *= 2
         return beats
@@ -433,6 +453,14 @@ class MotionMixin:
         round the lens, at full size (pulled there, it would keep a quarter of its circle)."""
         head_pos = self.head_pos[j]
         f, side = role["formation"], role["side"]
+        lighting_role = self.head_fx[j][0].get("lighting_role")
+        config = self.mover_settings.get(lighting_role) if isinstance(lighting_role, str) else None
+        relation = (
+            mover_roles.style(config, d.phrase) if config is not None and lighting_role != "primary_mover" else "follow"
+        )
+        extent = config.range if config is not None else 1.0
+        speed = config.speed if config is not None else 1.0
+        offset = (config.phase if config is not None else 0.0) + (2.0 if relation == "complement" else 0.0)
         aim = self._fit_aim(self._aim_name(d.aim, j), head_pos)
         axis = np.asarray(geometry.direction(aim["az"], aim["el"]), dtype=float).reshape(3)
         centre = np.mean(self.head_pos, axis=0) if role["centre"] is None else role["centre"]
@@ -442,7 +470,7 @@ class MotionMixin:
             middle = self.camera
             reach = float(np.linalg.norm(middle - head_pos))
             axis = (middle - head_pos) / max(reach, 1e-6)
-        radius = reach * math.tan(math.radians(TWIST_DEG)) * TWIST_SIZE.get(f, 1.0)
+        radius = reach * math.tan(math.radians(TWIST_DEG)) * TWIST_SIZE.get(f, 1.0) * extent
         e1 = np.cross(axis, (0.0, 0.0, 1.0))
         e1 = e1 / n if (n := np.linalg.norm(e1)) > 1e-6 else np.array([1.0, 0.0, 0.0])
         e2 = np.cross(e1, axis)
@@ -454,10 +482,13 @@ class MotionMixin:
         else:
             place = 2 * math.pi * role["idx"] / max(role["count"], 1)
         way = -1.0 if self._path_var(d, "twister") % 2 else 1.0  # every other time it turns the other way
-        per_turn = self._twist_beats(d.intensity, d.pace, flow_rate(d) if flow else 0.0)
-        turn = place + way * 2 * math.pi * (pos + role["phase"]) / per_turn
+        per_turn = self._twist_beats(d.intensity, d.pace, flow_rate(d) if flow else 0.0, extent, speed)
+        turn = place + way * 2 * math.pi * (pos * speed + role["phase"] + offset) / per_turn
         flip = -1.0 if f == "mirror" and side > 0 and not ring else 1.0
-        point = middle + radius * (flip * np.cos(turn)[:, None] * e1 + np.sin(turn)[:, None] * e2)
+        if relation in ("mirror", "opposite"):
+            flip = -flip
+        vertical = -1.0 if relation == "opposite" else 1.0
+        point = middle + radius * (flip * np.cos(turn)[:, None] * e1 + vertical * np.sin(turn)[:, None] * e2)
         vec = point - head_pos
         return vec / (np.linalg.norm(vec, axis=1, keepdims=True) + 1e-9)
 
@@ -470,6 +501,18 @@ class MotionMixin:
         (out of the ring, its beams to the sides would have to stay flat over the walls: no sheet)."""
         head_pos = self.head_pos[j]
         f, side = role["formation"], role["side"]
+        lighting_role = self.head_fx[j][0].get("lighting_role")
+        config = self.mover_settings.get(lighting_role) if isinstance(lighting_role, str) else None
+        relation = (
+            mover_roles.style(config, d.phrase) if config is not None and lighting_role != "primary_mover" else "follow"
+        )
+        extent = config.range if config is not None else 1.0
+        speed = min(config.speed, 1.0) if config is not None else 1.0
+        pos = pos * speed + (config.phase if config is not None else 0.0)
+        if relation == "complement":
+            pos = pos + 2.0
+        if relation in ("mirror", "opposite"):
+            side = -side
         aim_name = self._aim_name(d.aim, j)
         aim = self._fit_aim(aim_name, head_pos)
         var = self._path_var(d, "bed")
@@ -484,12 +527,15 @@ class MotionMixin:
         swell = np.sin(2 * math.pi * pos / (BED_SWELL_BEATS / pace))
         el = BED_WAVE_DEG * wave + BED_SWELL_DEG * swell
         most = BED_WAVE_DEG * (1 + BED_RIPPLE) + BED_SWELL_DEG  # the furthest the bed goes up or down
+        if relation == "opposite":
+            el = -el
+        el = el * extent
         line = self._bed_line() if aim_name == "crowd" else None
         if line is not None and head_pos[1] > line[0] - 1.0:  # (a head out over the crowd, past the line)
             line = None
         centre = aim["el"]
         sway = np.sin(2 * math.pi * pos / BED_SWAY_BEATS + 0.9 * var)
-        fan = BED_FAN_DEG.get(f, BED_FAN_DEFAULT_DEG)
+        fan = BED_FAN_DEG.get(f, BED_FAN_DEFAULT_DEG) * extent
         if f in ("sync", "wave"):  # the whole fan sways to one side and the other
             az = aim["az"] + side * fan + BED_SWAY * fan * sway
         else:  # it opens and closes
@@ -497,17 +543,17 @@ class MotionMixin:
         if line is not None:  # at the crowd: its beam ends on the waving line, turned out by its place in the fan
             y, dip, lift = line
             run = y - head_pos[1]
-            height = el / most
+            height = np.clip(el / most, -1.0, 1.0)
             z = BED_HEIGHT_M + np.where(height > 0, lift, dip) * height
             x = head_pos[0] + run * np.tan(np.radians(np.clip(az, -60.0, 60.0)))
             vec = np.stack([x - head_pos[0], np.full_like(z, run), z - head_pos[2]], axis=1)
             return vec / np.linalg.norm(vec, axis=1, keepdims=True)
         if aim_name == "down":  # straight down already: the bed waves round it, never over it
-            el = el * min(1.0, (centre - DOWN_LOWEST_DEG) / most)
+            el = el * min(1.0, (centre - DOWN_LOWEST_DEG) / (most * extent))
         elif geometry.over_ground(head_pos, self.stage) >= LOW_HEAD_M and aim["el"] < 0:
             # its lowest point still lands out over the crowd (the throw line): a low truss lifts its bed rather
             # than having it squeezed flat
-            centre = max(centre, float(np.max(geometry.throw_lowest_deg(head_pos, self.stage, az))) + most)
+            centre = max(centre, float(np.max(geometry.throw_lowest_deg(head_pos, self.stage, az))) + most * extent)
         return self._direction_v(az, centre + el)
 
     def _bed_line(self) -> tuple[float, float, float]:
@@ -616,6 +662,14 @@ class MotionMixin:
         motion = plan_motion(fx, defn)
         return _travel(dist, motion["tilt_speed_dps"], motion.get("tilt_accel_dps2", motion["accel_dps2"]))
 
+    def _pour_role_levels(self, j: int, aim_name: str) -> tuple[float, float]:
+        top, floor = self._pour_levels(j, aim_name)
+        lighting_role = self.head_fx[j][0].get("lighting_role")
+        config = self.mover_settings.get(lighting_role) if isinstance(lighting_role, str) else None
+        if config is not None:
+            floor = top - (top - floor) * min(config.range, 1.0)
+        return top, floor
+
     def _pour_period(self, d: Decision) -> float:
         """Beats per pour: the shortest cycle (two beats at the peaks, else four, else eight) in which the slowest
         head can fall, let go and fly back up in time for the next hit."""
@@ -638,9 +692,18 @@ class MotionMixin:
         along the bar), a cascade over one cycle; mirror: from the centre out; individual: each head its own
         start, on a beat."""
         period = self._pour_period(d)
+        lighting_role = self.head_fx[j][0].get("lighting_role")
+        config = self.mover_settings.get(lighting_role) if isinstance(lighting_role, str) else None
+        relation = (
+            mover_roles.style(config, d.phrase) if config is not None and lighting_role != "primary_mover" else "follow"
+        )
+        if config is not None:
+            period = max(period, float(math.ceil(period / config.speed)))
         f = role["formation"]
         cp = self._cell_place(j)
         across = (cp + 1) / 2 if cp is not None else (role["side"] + 1) / 2
+        if relation == "mirror":
+            across = 1 - across
         lag = 0.0
         if f == "wave":
             lag = across * period
@@ -648,7 +711,12 @@ class MotionMixin:
             lag = (abs(cp) if cp is not None else abs(role["side"])) * period / 2
         if role["seed"] is not None:  # individual: its own start, landing on a beat
             lag += round(role["phase"]) % period
-        return np.mod((pos - lag) / period, 1.0), period
+        offset = config.phase if config is not None else 0.0
+        if relation == "opposite":
+            offset += period / 2
+        elif relation == "complement":
+            offset += 2.0
+        return np.mod((pos + offset - lag) / period, 1.0), period
 
     def _pour_marks(self, d: Decision, j: int, period: float) -> tuple[float, float, float, float]:
         """A pour's moments for head j, as shares of its cycle: the fall starts, the light lets go (at the floor,
@@ -657,7 +725,7 @@ class MotionMixin:
         beat = float(np.median(np.diff(self.beats))) if len(self.beats) > 2 else 0.45
         cycle_s = period * beat
         aim_name = self._aim_name(d.aim, j)
-        top, floor = self._pour_levels(j, aim_name)
+        top, floor = self._pour_role_levels(j, aim_name)
         fall = self._pour_fall_s(j, top - floor) / cycle_s
         spare = 1.0 - POUR_HOLD - POUR_MARGIN - 2 * fall
         release = min(max(spare, POUR_RELEASE_S[0] / cycle_s), POUR_RELEASE_S[1] / cycle_s)
@@ -676,7 +744,7 @@ class MotionMixin:
         jump; the motors make the moves as fast as they go."""
         frac, period = self._pour_cycle(d, pos, j, role)
         start, _, back, _ = self._pour_marks(d, j, period)
-        top, floor = self._pour_levels(j, aim_name)
+        top, floor = self._pour_role_levels(j, aim_name)
         aim = self._fit_aim(aim_name, self.head_pos[j])
         side = role["side"]
         az = aim["az"] + side * {"fan": 30, "mirror": 15}.get(role["formation"], 0)
@@ -759,7 +827,9 @@ class MotionMixin:
                     str(self.a.path),
                     round(float(self.a.duration), 3),
                     [d.__dict__ for d in self.plan],
+                    [d.__dict__ for d in self._mover_looks.values()] if self.mover_roles else [],
                     self.rig["fixtures"],
+                    self.rig.get("mover_roles", {}),
                     self.stage,
                     self.rig.get("zones", []),
                     self.rig.get("trusses", []),  # a ring's shape and a truss's aim
@@ -1009,13 +1079,29 @@ class MotionMixin:
         if movement == "scissor":  # every other head the other way (mirrored: counted from the outside in)
             k = min(idx, count - 1 - idx) if f == "mirror" else idx
             alt = -1.0 if k % 2 else 1.0
-        u, v = self._shape_v(movement, pos, seed, 1.0 if flow else tempo, j, var, alt)
+        lighting_role = self.head_fx[j][0].get("lighting_role")
+        role_motion = self.mover_settings.get(lighting_role) if isinstance(lighting_role, str) else None
+        # Pour and interleave coordinate their own movement and blackout; keep their shared clock intact.
+        adjustable = role_motion is not None and movement not in ("pour", "interleave", "twister", "bed", "tilt_wave")
+        shape_pos = pos * role_motion.speed + role_motion.phase if adjustable else pos
+        relation = (
+            mover_roles.style(role_motion, d.phrase) if adjustable and lighting_role != "primary_mover" else "follow"
+        )
+        if relation == "complement":
+            shape_pos = shape_pos + 2.0
+        u, v = self._shape_v(movement, shape_pos, seed, 1.0 if flow else tempo, j, var, alt)
         self._flowing = False
         if movement in SMOOTH_PATHS and tempo > 1 and not flow:  # (flowing: never fast, never smaller)
             u, v = u / math.sqrt(tempo), v / math.sqrt(tempo)
         if movement not in FIXED_SIZE:  # (the drift: as is)
             scale = MOVE_SCALE[max(0, min(3, d.intensity))]
             u, v = u * scale, v * scale
+        if adjustable:
+            u, v = u * role_motion.range, v * role_motion.range
+            if relation in ("mirror", "opposite"):
+                u = -u
+            if relation == "opposite":
+                v = -v
         head_pos = self.head_pos[j]
         aim = self._fit_aim(aim_name, head_pos)
         W = role["width"]
@@ -1039,6 +1125,15 @@ class MotionMixin:
             # two beats at the peaks. The beams fan out a little so the row reads as a row.
             period = FLOW_TILT_WAVE_BEATS if flow else (2.0 if d.intensity >= 3 else 4.0) / max(d.pace, 1.0)
             amp = TILT_WAVE_DEG * (0.8 if period < 4 else 1.0)
+            wave_beats = beats
+            wave_relation = "follow"
+            if role_motion is not None:
+                wave_beats = beats * role_motion.speed + role_motion.phase
+                amp *= role_motion.range
+                if lighting_role != "primary_mover":
+                    wave_relation = mover_roles.style(role_motion, d.phrase)
+                if wave_relation == "complement":
+                    wave_beats = wave_beats + 2.0
             across = abs(side) if f == "mirror" else (side + 1) / 2
             if var % 2 and f != "mirror":  # every other time it rolls the other way
                 across = 1 - across
@@ -1046,13 +1141,18 @@ class MotionMixin:
                 across = abs(cp) if f == "mirror" else (cp + 1) / 2
             if ring:  # round the ring, the beams out of it
                 across = ring["frac"]
+            if wave_relation in ("mirror", "opposite"):
+                across = 1 - across
             span = TILT_WAVE_SPAN * (0.5 if (var // 2) % 2 else 1.0)  # …and half the time half a wave at once
-            wave = np.sin(2 * math.pi * (beats / period - across * span))
+            wave = np.sin(2 * math.pi * (wave_beats / period - across * span))
+            if wave_relation == "opposite":
+                wave = -wave
             centre = aim["el"] - 8 if aim["el"] < 0 else aim["el"]  # over the crowd: room for the top of the wave
             if aim_name == "down":  # straight down already: the wave rolls round it, never over it
                 centre = aim["el"]
                 amp = min(amp, centre - DOWN_LOWEST_DEG)
-            az = np.full_like(ts, aim["az"] + side * (30 if f == "fan" else 15), dtype=float)
+            wave_side = -side if wave_relation in ("mirror", "opposite") else side
+            az = np.full_like(ts, aim["az"] + wave_side * (30 if f == "fan" else 15), dtype=float)
             if ring:
                 az = np.full_like(ts, self._crown_az(ring), dtype=float)
             elif aim_name != "down" and geometry.over_ground(head_pos, self.stage) >= LOW_HEAD_M:

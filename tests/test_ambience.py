@@ -12,7 +12,7 @@ from amadeus.engine import Engine, ambience, motion
 from amadeus.library import fixtures as fxlib
 from amadeus.rig import geometry
 from amadeus.rig.groups import head_groups, laser_list
-from amadeus.rig.loader import load_rig
+from amadeus.rig.loader import load_rig, load_rig_dict
 from amadeus.show import live, prefs, standin
 from amadeus.show.arc import PLAIN_LEVEL, ShowArc, shape_plan
 from tests.synthetic import synthetic_analysis
@@ -172,6 +172,31 @@ def test_the_standin_goes_round_without_a_seam(tmp_path):
         pan, tilt = eng.traj[h["id"]]
         start, end = (geometry.fk(fx, defn, float(pan[k]), float(tilt[k])) for k in (0, -1))
         assert np.degrees(np.linalg.norm(np.subtract(start, end))) < 2
+
+
+def test_standin_with_mover_role_goes_round_without_a_seam(tmp_path, monkeypatch):
+    monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path)
+    rig = load_rig_dict(
+        {
+            "fixtures": [
+                {
+                    "id": "head",
+                    "fixture": "claypaky/sharpy",
+                    "address": 1,
+                    "universe": 1,
+                    "x": 0.5,
+                    "mount": "hang",
+                    "lighting_role": "secondary_mover",
+                }
+            ],
+            "mover_roles": {"secondary_mover": {"range": 0.5, "speed": 0.5, "phase": 2, "style": "opposite"}},
+        }
+    )
+    _, _, eng, _ = standin.build(rig, 120.0, 128.0, kind=prefs.AMBIENCE)
+    fx, defn = eng.head_fx[0]
+    pan, tilt = eng.traj["head"]
+    start, end = (geometry.fk(fx, defn, float(pan[k]), float(tilt[k])) for k in (0, -1))
+    assert np.degrees(np.linalg.norm(np.subtract(start, end))) < 2
 
 
 def test_in_and_out_slowly():

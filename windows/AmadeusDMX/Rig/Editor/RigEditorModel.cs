@@ -735,6 +735,15 @@ public sealed class RigEditorModel : Observable, IStageEditing
         Change(n.Length == 0 ? L("Group Automatically") : L("Group as {0}", n), d => d.SetGroup(ids, n));
     }
 
+    public void SetLightingRole(IEnumerable<string> ids, string role) =>
+        Change(L("Change Fixture Role"), d => d.SetLightingRole(ids, role));
+
+    public void SetMoverSettings(string role, MoverRoleSettings settings) =>
+        Change(L("Change Mover Role Settings"), d => d.SetMoverSettings(role, settings));
+
+    public void ResetMoverSettings(string role) =>
+        Change(L("Reset Mover Role Settings"), d => d.ResetMoverSettings(role));
+
     // MARK: - the group table (GroupTable.cs)
 
     IReadOnlyList<LightGroup> _lightGroups = [];
