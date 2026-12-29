@@ -48,7 +48,7 @@ def test_current_and_partial_caches_are_distinct(tmp_path, monkeypatch):
     (folder / "bass.npy").unlink()
     assert preparation_status.status(song) == {"analysis": "cached", "stems": "incomplete"}
     sf.write(song, np.zeros(1600), 8000)
-    assert preparation_status.status(song) == {"analysis": "missing", "stems": "missing"}
+    assert preparation_status.status(song) == {"analysis": "stale", "stems": "stale"}
 
 
 def test_corrupt_caches_report_errors_independently(tmp_path, monkeypatch):
@@ -99,6 +99,33 @@ def test_older_decoded_analysis_is_reported_without_redecoding(tmp_path, monkeyp
     assert preparation_status.status(song) == {"analysis": "stale", "stems": "missing"}
     decoded.unlink()
     assert preparation_status.status(song) == {"analysis": "missing", "stems": "missing"}
+
+
+def test_a_file_changed_since_it_was_analysed_is_out_of_date(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(preparation_status.paths, "CACHE", cache)
+    monkeypatch.setattr(stems, "STEMS_DIR", cache / "stems")
+    song = tmp_path / "song.wav"
+    other = tmp_path / "other" / "song.wav"
+    other.parent.mkdir()
+    sf.write(song, np.zeros(800), 8000)
+    sf.write(other, np.zeros(800), 8000)
+    analysis_cache(song, cache)
+    stem_cache(song)
+    sf.write(song, np.zeros(1600), 8000)
+    assert preparation_status.status(song) == {"analysis": "stale", "stems": "stale"}
+    assert preparation_status.status(other) == {"analysis": "missing", "stems": "missing"}
+
+
+def test_a_file_that_cannot_be_opened_is_an_error(tmp_path, monkeypatch):
+    song = tmp_path / "song.wav"
+    sf.write(song, np.zeros(800), 8000)
+
+    def locked(self, *args, **kwargs):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(Path, "open", locked)
+    assert preparation_status.status(song) == {"analysis": "unreadable", "stems": "unreadable", "error": "locked"}
 
 
 def test_partial_analysis_and_instrument_caches_are_reported(tmp_path, monkeypatch):

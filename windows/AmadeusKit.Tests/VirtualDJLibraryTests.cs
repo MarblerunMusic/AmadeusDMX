@@ -70,6 +70,18 @@ public sealed class VirtualDJLibraryTests
     }
 
     [Fact]
+    public void ATrackOnADriveThatIsNotConnectedSaysSo()
+    {
+        using var t = new TempWorkspace();
+        var used = DriveInfo.GetDrives().Select(d => char.ToUpperInvariant(d.Name[0])).ToHashSet();
+        var drive = Enumerable.Range('D', 23).Select(c => (char)c).First(c => !used.Contains(c)) + @":\";
+        t.Write("my list.vdjfolder", $"""<VirtualFolder><song path="{drive}gone.mp3" /></VirtualFolder>""");
+        var track = Assert.Single(VirtualDJLibrary.Read(new("my list", Path.Combine(t.Root, "my list.vdjfolder"),
+            VirtualDJListKind.VirtualFolder)).Tracks);
+        Assert.Equal((VirtualDJTrackState.Disconnected, drive), (track.State, track.Error));
+    }
+
+    [Fact]
     public void DatabaseReadsTagsAndDoesNotInterpretFilterFolders()
     {
         using var t = new TempWorkspace();

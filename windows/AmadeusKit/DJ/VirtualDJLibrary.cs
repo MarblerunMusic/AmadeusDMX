@@ -4,7 +4,7 @@ using System.Xml;
 namespace AmadeusKit.DJ;
 
 public enum VirtualDJListKind { Directory, VirtualFolder, Playlist, Database }
-public enum VirtualDJTrackState { Ready, Missing, Unavailable, Unsupported, Unresolved }
+public enum VirtualDJTrackState { Ready, Missing, Disconnected, Unavailable, Unsupported, Unresolved }
 
 public sealed record VirtualDJList(string Name, string Path, VirtualDJListKind Kind, string? DriveRoot = null);
 public sealed record VirtualDJTrack(string Name, string Reference, string? Path, VirtualDJTrackState State, string? Error = null);
@@ -155,7 +155,10 @@ public static class VirtualDJLibrary
             }
             catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
             {
-                return new VirtualDJTrack(name, reference, path, VirtualDJTrackState.Missing);
+                var drive = System.IO.Path.GetPathRoot(path);
+                return new VirtualDJTrack(name, reference, path, Directory.Exists(drive)
+                    ? VirtualDJTrackState.Missing : VirtualDJTrackState.Disconnected,
+                    Directory.Exists(drive) ? null : drive);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {

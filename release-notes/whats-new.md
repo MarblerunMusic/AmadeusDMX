@@ -13,6 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** **Songs** now says on each row why a song is unavailable, including a drive that isn't connected, and flags files it can't open and preparation that's out of date.
 - **Windows:** preparing a supported song adds an Amadeus ID to the music file. Your section edits, genre, analysis, instruments and shows follow that ID when you move, rename or retag the song. An independent copy gets its own ID; songs prepared earlier may need preparing again.
 - **Windows:** choose **Verse 2**, **Instrumental 2** and **Middle** in the song editor for their own lighting feel.
 - **Instrumental** sections now have a groovy lighting feel that's less full than a groove.
@@ -82,6 +83,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** **Canciones** ahora indica en cada fila por qué una canción no está disponible, incluso si la unidad no está conectada, y marca los archivos que no puede abrir y las preparaciones desactualizadas.
 - **Windows:** preparar una canción compatible agrega un ID de Amadeus al archivo de música. Tus cambios de secciones, el género, el análisis, los instrumentos y los shows siguen ese ID si mueves, renombras o cambias las etiquetas de la canción. Una copia independiente recibe su propio ID; las canciones preparadas antes pueden necesitar prepararse de nuevo.
 - **Windows:** elige **Verso 2**, **Instrumental 2** y **Parte central** en el editor de canciones para darles su propio estilo de iluminación.
 - Las secciones **Instrumental** ahora tienen un estilo rítmico de iluminación menos intenso que una sección de ritmo.

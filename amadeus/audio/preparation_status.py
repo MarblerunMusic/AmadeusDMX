@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import zipfile
 from pathlib import Path
@@ -19,22 +20,46 @@ class _AnalysisCacheFiles:
         self.directory = directory
         self.names: set[str] | None = None
 
-    def has_previous(self, source: Path) -> bool:
+    def _list(self) -> set[str]:
         if self.names is None:
             try:
                 self.names = {path.name for path in self.directory.iterdir() if path.name.endswith(".analysis.json")}
             except FileNotFoundError:
                 self.names = set()
-        if not self.names:
+        return self.names
+
+    def has_previous(self, source: Path) -> bool:
+        if not self._list():
             return False
         return any(meta.name in self.names and meta.is_file() and npz.is_file()
                    for npz, meta in analysis.previous_cache_paths(source, self.directory))
+
+    def has_changed(self, source: Path) -> bool:
+        """Was this path analysed when its file was different?"""
+        wanted = os.path.normcase(str(source))
+        for name in self._list():
+            if name.removesuffix(".analysis.json").rpartition(".")[0] != source.stem:
+                continue
+            try:
+                info = json.loads((self.directory / name).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if (isinstance(info, dict) and os.path.normcase(str(info.get("path"))) == wanted
+                    and (self.directory / f"{name.removesuffix('.analysis.json')}.analysis.npz").is_file()):
+                return True
+        return False
 
 
 def status(path: str | Path, listing: _AnalysisCacheFiles | None = None) -> dict[str, str]:
     path = Path(path)
     try:
-        path.stat()
+        with path.open("rb") as file:  # a locked or protected file must not look merely unprepared
+            file.read(1)
+    except PermissionError as error:
+        return {"analysis": "unreadable", "stems": "unreadable", "error": str(error)}
+    except OSError as error:
+        return {"analysis": "error", "stems": "error", "error": str(error)}
+    try:
         try:
             sf.info(str(path))
             source = path
@@ -49,6 +74,8 @@ def status(path: str | Path, listing: _AnalysisCacheFiles | None = None) -> dict
         return {"analysis": "error", "stems": "error", "error": str(error)}
 
     errors = []
+    changed = False
+    listing = listing or _AnalysisCacheFiles(paths.CACHE)
     try:
         has_npz, has_meta = npz.is_file(), meta.is_file()
         if has_npz and has_meta:
@@ -68,8 +95,10 @@ def status(path: str | Path, listing: _AnalysisCacheFiles | None = None) -> dict
             analysed = "cached"
         elif has_npz or has_meta:
             analysed = "incomplete"
-        elif (listing or _AnalysisCacheFiles(paths.CACHE)).has_previous(source):
+        elif listing.has_previous(source):
             analysed = "stale"
+        elif listing.has_changed(source):
+            analysed, changed = "stale", True
         else:
             analysed = "missing"
     except (OSError, ValueError, EOFError, zipfile.BadZipFile) as error:
@@ -86,6 +115,10 @@ def status(path: str | Path, listing: _AnalysisCacheFiles | None = None) -> dict
                 partial = [folder / f"{name}{suffix}" for name in stems.NAMES for suffix in (".npy", ".part.npy")]
                 partial.append(folder / "notes.npz")
                 split = "incomplete" if any(path.is_file() for path in partial) else "missing"
+        if split == "missing" and changed and stems.STEMS_DIR.is_dir() and any(
+            old.name.rpartition(".")[0] == source.stem for old in stems.STEMS_DIR.iterdir()
+        ):
+            split = "stale"
     except (OSError, ValueError, EOFError, zipfile.BadZipFile) as error:
         split = "error"
         errors.append(f"Stems: {error}")

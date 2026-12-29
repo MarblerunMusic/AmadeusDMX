@@ -1019,7 +1019,7 @@ public sealed class SongBrowserPage
             _status.Text += " " + L("Selection applies to this page.");
         }
         if (_unavailableCount > 0)
-            _status.Text += " " + L("{0} unavailable or unsupported; hover over their icons for details.", _unavailableCount);
+            _status.Text += " " + L("{0} unavailable or unsupported; each one says why.", _unavailableCount);
     }
 
     async Task RefreshStatuses()
@@ -1185,6 +1185,7 @@ public sealed class SongBrowserPage
             _unavailable = track.State switch
             {
                 VirtualDJTrackState.Missing => L("File not found. Reconnect its drive or locate it in VirtualDJ."),
+                VirtualDJTrackState.Disconnected => L("Drive {0} isn't connected. Connect it, then refresh.", track.Error ?? ""),
                 VirtualDJTrackState.Unavailable => L("The file cannot be accessed: {0}", track.Error ?? ""),
                 VirtualDJTrackState.Unsupported when track.Reference.Contains("://", StringComparison.Ordinal) =>
                     L("Streaming tracks cannot be prepared without a local audio file."),
@@ -1206,7 +1207,8 @@ public sealed class SongBrowserPage
             Grid.SetColumn(Genre.Control, 3);
             Genre.Control.HorizontalAlignment = HorizontalAlignment.Right;
             Genre.Control.IsEnabled = track.State == VirtualDJTrackState.Ready;
-            line.Children.Add(UI.VStack(0, UI.Text(_title, Font.Body).Lines(1), _progress));
+            line.Children.Add(UI.VStack(0, _unavailable is null ? UI.Text(_title, Font.Body).Lines(1)
+                : UI.Text(_title, Font.Body).Secondary().Lines(1), _progress));
             line.Children.Add(_analysisIndicator);
             line.Children.Add(_stemsIndicator);
             line.Children.Add(Genre.Control);
@@ -1246,7 +1248,8 @@ public sealed class SongBrowserPage
                 "running" => L("Analysing…"),
                 "stopped" => L("Stopped"),
                 "incomplete" => L("Incomplete cache — prepare again"),
-                "stale" => L("Older analysis version — prepare again"),
+                "stale" => L("Out of date — prepare again"),
+                "unreadable" => L("Cannot open the file"),
                 _ => L("Checking…"),
             };
             var analysisJob = _jobs?.GetValueOrDefault(SongPreparationKind.Audio);
@@ -1268,17 +1271,19 @@ public sealed class SongBrowserPage
                 ? Formatting.SongPreparationStage(stemsJob) : State(stemsState));
             var current = analysisJob?.State == SongAnalysisState.Running ? analysisJob
                 : stemsJob?.State == SongAnalysisState.Running ? stemsJob : null;
-            _progress.Text = current is null ? "" : Formatting.SongPreparationStage(current);
-            _progress.Visibility = current is null ? Visibility.Collapsed : Visibility.Visible;
+            var problem = _unavailable ?? (_status?.Analysis == "unreadable"
+                ? L("The file cannot be accessed: {0}", _status.Error ?? "") : null);
+            _progress.Text = current is null ? problem ?? "" : Formatting.SongPreparationStage(current);
+            _progress.Visibility = _progress.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             var analysisError = DisplayError(analysisJob?.State == SongAnalysisState.Failed ? analysisJob.Error : _status?.Error);
             var stemsError = DisplayError(stemsJob?.State == SongAnalysisState.Failed ? stemsJob.Error : _status?.Error);
             static void SetIndicator(Border indicator, FontIcon icon, string? state, string label, string? error)
             {
                 if (state == "cached") icon.Foreground(Tint.Green);
-                else if (state == "error") icon.Foreground(Tint.Red);
+                else if (state is "error" or "unreadable") icon.Foreground(Tint.Red);
                 else if (state is "queued" or "running" or "incomplete" or "stale") icon.Foreground(Tint.Orange);
                 else icon.Secondary();
-                var tooltip = state == "error" && error is { Length: > 0 }
+                var tooltip = state is "error" or "unreadable" && error is { Length: > 0 }
                     ? $"{label}: {error}" : label;
                 indicator.Tooltip(tooltip);
             }

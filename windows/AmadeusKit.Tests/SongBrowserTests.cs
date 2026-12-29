@@ -80,7 +80,7 @@ public sealed class SongBrowserTests
         Assert.Equal("stale", result.Analysis);
         Assert.Equal("incomplete", result.Stems);
         Assert.Throws<System.Text.Json.JsonException>(() =>
-            SongPreparationStatuses.Parse(json.Replace("incomplete", "stale"), ["song.wav"]));
+            SongPreparationStatuses.Parse(json.Replace("incomplete", "unknown"), ["song.wav"]));
         Assert.Throws<System.Text.Json.JsonException>(() => SongPreparationStatuses.Parse(json, ["other.wav"]));
     }
 

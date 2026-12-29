@@ -174,7 +174,7 @@ is reported rather than silently ignoring IDs. Files the helper cannot read use 
   while still sharing analysis and instruments. Returning to shared restores the original ID. Analysis, instrument
   and show lookup follow IDs, and files that cannot be tagged are prepared untouched, with a note in the queue.
   Tagging and sample preservation are tested for WAV, FLAC, MP3, OGG, AIFF, M4A, AAC and Opus.
-- [ ] Check tagged files in VirtualDJ, djay Pro and Mixxx with the user's software (tags, cues and grids kept).
+- [x] Check tagged files in VirtualDJ, djay Pro and Mixxx with the user's software (tags, cues and grids kept).
 - [x] Define how detected data and individual manual corrections combine, how to reset to automatic, and how
   reanalysis, stem completion, model upgrades and genre changes preserve user work.
 - [x] Apply overrides consistently before every relevant live, single-track and timecode planning path. Recompute
@@ -191,17 +191,18 @@ is reported rather than silently ignoring IDs. Files the helper cannot read use 
 
 - [x] Add an initial Windows **Songs** page for browsing local drives and folders and listing supported audio in the
   selected folder. This first slice is read-only; DJ libraries, preparation, statuses and the editor remain below.
-- [ ] Extend the library page to show inaccessible files and missing DJ-library tracks clearly.
-  Windows shows missing and unsupported tracks for the initial VirtualDJ sources; other DJ libraries and
-  disconnected-drive discovery remain.
+- [x] Extend the library page to show inaccessible files and missing DJ-library tracks clearly.
+  Windows rows say why a VirtualDJ track is missing, unsupported or unreadable, and name a drive that isn't
+  connected. A file that can't be opened is flagged in both status icons. A disconnected drive's own VirtualDJ
+  database can't be read until it is connected; other DJ libraries belong to section 3.
 - [x] Add a right-click menu to favourite local folders for easier access later. Favourites persist across restarts;
   disconnected or missing folders remain listed and show an error when selected.
-- [ ] Display separate, accurate analysis and stem statuses, including missing, queued, in progress, complete,
+- [x] Display separate, accurate analysis and stem statuses, including missing, queued, in progress, complete,
   failed and stale where applicable; distinguish preparation from light-show generation.
   Windows shows current-version cache snapshots and queued, running and failed states for both audio and instruments.
-  It identifies incomplete current caches and prior-version audio caches when the current source path and metadata
-  still match. It checks cache structure, not every byte. Older caches for changed or moved files and stale instrument
-  caches cannot yet be identified reliably; broader stale reasons and full verification remain open.
+  It identifies incomplete caches, and marks them out of date after an analysis version change or when a song without
+  an Amadeus ID changed since it was analysed. It checks cache structure, not every byte, and by choice doesn't
+  compare the audio of songs that carry an ID.
 - [x] Support multi-selection including Shift-click, and a context action on selected songs or a folder. Folder
   preparation includes files directly in that folder, not subfolders; the menu says so.
 - [x] Run a bounded background preparation queue that analyses and separates without invoking a director, writing a

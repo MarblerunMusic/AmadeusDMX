@@ -57,8 +57,8 @@ public static class SongPreparationStatuses
         var results = JsonSerializer.Deserialize<List<SongPreparationStatus>>(json)
             ?? throw new JsonException("The status reader returned no results.");
         if (results.Count != paths.Count || results.Where((result, i) => result.Path != paths[i]).Any()
-            || results.Any(r => r.Analysis is not ("cached" or "missing" or "error" or "incomplete" or "stale")
-                || r.Stems is not ("cached" or "missing" or "error" or "incomplete")))
+            || results.Any(r => r.Analysis is not ("cached" or "missing" or "error" or "incomplete" or "stale" or "unreadable")
+                || r.Stems is not ("cached" or "missing" or "error" or "incomplete" or "stale" or "unreadable")))
             throw new JsonException("The status reader returned invalid results.");
         return results;
     }
