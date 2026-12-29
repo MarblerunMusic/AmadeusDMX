@@ -8,7 +8,7 @@
 
 ### Your AI lighting director, the whole night long.
 
-## THIS IS AN EXPEREMENTAL BRANCH USED FOR TESTING NEW FEATURES AND GENERAL SHENENIGANS
+## THIS IS AN EXPEREMENTAL BRANCH USED FOR TESTING NEW FEATURES AND GENERAL SHENENIGANS IT MIGHT NOT WORK
 
 Amadeus DMX listens to the music you play and runs your lights like a lighting designer would:
 from a gentle warm-up to the final party bangers, beat-exact, phrase by phrase.

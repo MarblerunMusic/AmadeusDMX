@@ -45,7 +45,6 @@ struct PerformBoard: View {
                     Text(os2l.status).font(.caption).foregroundStyle(.secondary)
                     Button("OS2L connection settings…") { showOs2lSettings = true }
                 }
-                .sheet(isPresented: $showOs2lSettings) { Os2lSettingsView(os2l: os2l) }
                 if model.mode == .ledwall {
                     Button("LED Wall Output…") { openWindow(id: "walloutput") }
                     if let problem = model.wallOutput.problem {
@@ -63,6 +62,7 @@ struct PerformBoard: View {
                     .help("Perform + Visualise: the 3D stage alongside the lights")
             }
             .padding(40)
+            .sheet(isPresented: $showOs2lSettings) { Os2lSettingsView(os2l: os2l) }
         }
     }
 }
