@@ -131,7 +131,7 @@ public sealed class SongPreviewTests
         Assert.Equal(source, data.Source);
         Assert.Equal("missing", data.GridStatus);
         Assert.True(data.Sections[0].Manual);
-        Assert.Equal("fluid", SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"fluid\",\"source\":")).GridStatus);
+        Assert.Equal("virtualdj_fluid", SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"virtualdj_fluid\",\"source\":")).GridStatus);
         Assert.Throws<JsonException>(() => SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"invalid-source\",\"source\":")));
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(0, [0.5f], [])));
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(2, [1.5f], [])));

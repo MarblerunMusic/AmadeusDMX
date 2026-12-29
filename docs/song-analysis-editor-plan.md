@@ -300,19 +300,26 @@ is reported rather than silently ignoring IDs. Files the helper cannot read use 
 - [x] On Windows, read rigid VirtualDJ grids for local files on the same computer, without writing the library. Show and snap to
   the available imported grid in the Windows editor, including the intro before a late anchor. For lighting, prefer
   VirtualDJ by default; Settings › Integrations can return all songs to Amadeus analysis on their next load.
-- [ ] Import VirtualDJ fluid (variable-tempo) grids accurately. They currently show an explicit fallback to Amadeus
-  analysis, as do missing, stale, ambiguous, invalid, unreadable and other unsupported VirtualDJ records.
-- [ ] Inspect real VirtualDJ data and determine whether an accurate grid, beat phase, variable tempo and downbeat
+- [x] Import VirtualDJ fluid (variable-tempo) grids accurately. Windows follows the stored beat-run starts, spaces
+  beats evenly inside each run and extends the grid to both ends of the song. Missing, stale, ambiguous, invalid,
+  unreadable and unrecognized records still show an explicit fallback to Amadeus analysis.
+- [x] Inspect real VirtualDJ data and determine whether an accurate grid, beat phase, variable tempo and downbeat
   information can be read reliably, including units, offsets and missing or stale metadata.
-- [ ] Show grid source and confidence/availability, with a clear fallback to Amadeus analysis. Preserve variable
+  Times are seconds. The stated run lengths are a smoothed tempo, so only run starts are used. `Phase` gives the
+  downbeat. A run's `1/4` mark is read as a mid-song bar restart; this is inferred from one real song and should be
+  checked by eye against VirtualDJ.
+- [x] Show grid source and confidence/availability, with a clear fallback to Amadeus analysis. Preserve variable
   tempo rather than forcing every song onto a constant BPM grid.
-- [ ] Treat the first beat, bar phase/downbeat, phrase start and track start as distinct. Where reliable, display or
+- [x] Treat the first beat, bar phase/downbeat, phrase start and track start as distinct. Where reliable, display or
   extend a grid before a late anchor without inventing beats where the tempo is unknown. A late downbeat must not
   suppress lighting through the intro.
-- [ ] Define precedence between imported, analysed and any future manually corrected grids; apply consistently to
+- [x] Define precedence between imported, analysed and any future manually corrected grids; apply consistently to
   timing, section editing, seeking, DJ playback and generated-show invalidation.
-- [ ] Test late downbeats, long intros, offsets, tempo changes, missing metadata and tracks without a meaningful
+  A supported VirtualDJ grid comes first and Amadeus analysis is the fallback. The Settings switch changes lighting
+  only; the editor always shows and snaps to the VirtualDJ grid. Grids are corrected in VirtualDJ.
+- [x] Test late downbeats, long intros, offsets, tempo changes, missing metadata and tracks without a meaningful
   grid. Decide manual grid adjustment separately after inspecting the import behavior.
+  No separate Amadeus grid editor is planned unless the user asks for one.
 
 ### 6. Genre controls and expansion
 

@@ -19,7 +19,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - **Windows:** preparing a supported song adds an Amadeus ID to the music file. Your section edits, genre, analysis, instruments and shows follow that ID when you move, rename or retag the song. An independent copy gets its own ID; songs prepared earlier may need preparing again.
 - **Windows:** choose **Verse 2**, **Instrumental 2** and **Middle** in the song editor for their own lighting feel.
 - **Instrumental** sections now have a groovy lighting feel that's less full than a groove.
-- **Windows:** the song editor shows and snaps to a supported **VirtualDJ** beatgrid, which also times the lights by default. Switch lighting back to Amadeus analysis in *Settings › Integrations*. Fluid grids fall back to Amadeus for now.
+- **Windows:** the song editor shows and snaps to a supported **VirtualDJ** beatgrid, including fluid (variable-tempo) ones, which also times the lights by default. Switch lighting back to Amadeus analysis in *Settings › Integrations*.
 - **Windows:** edit song sections all the way to the beginning and end of the waveform. Outside the analysed beatgrid, split and move sections freely.
 - Saved sections near the beginning or end of a song now change the lights only over their chosen intervals.
 - **Windows:** before preparing or retrying songs, see an estimate of instrument-cache space and available space, with warnings when information is missing.
@@ -91,7 +91,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - **Windows:** preparar una canción compatible agrega un ID de Amadeus al archivo de música. Tus cambios de secciones, el género, el análisis, los instrumentos y los shows siguen ese ID si mueves, renombras o cambias las etiquetas de la canción. Una copia independiente recibe su propio ID; las canciones preparadas antes pueden necesitar prepararse de nuevo.
 - **Windows:** elige **Verso 2**, **Instrumental 2** y **Parte central** en el editor de canciones para darles su propio estilo de iluminación.
 - Las secciones **Instrumental** ahora tienen un estilo rítmico de iluminación menos intenso que una sección de ritmo.
-- **Windows:** el editor de canciones muestra y se ajusta a una cuadrícula de pulsos compatible de **VirtualDJ**, que también marca el ritmo de las luces por defecto. Vuelve al análisis de Amadeus en *Configuración › Integraciones*. Por ahora, las cuadrículas fluidas usan el análisis de Amadeus.
+- **Windows:** el editor de canciones muestra y se ajusta a una cuadrícula de pulsos compatible de **VirtualDJ**, incluidas las fluidas (tempo variable), que también marca el ritmo de las luces por defecto. Vuelve al análisis de Amadeus en *Configuración › Integraciones*.
 - **Windows:** edita secciones hasta el principio y el final de la forma de onda. Fuera de la cuadrícula de pulsos analizada, divide y mueve secciones libremente.
 - Las secciones guardadas cerca del principio o del final de una canción ahora cambian las luces solo durante los intervalos elegidos.
 - **Windows:** antes de preparar canciones o reintentar su preparación, consulta una estimación del espacio para la caché de instrumentos y del espacio disponible, con avisos cuando falte información.

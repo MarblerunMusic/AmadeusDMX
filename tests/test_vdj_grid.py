@@ -53,6 +53,24 @@ def test_current_and_legacy_grids_and_late_downbeat(library):
     assert vdj_grid.find(source, 10).grid == vdj_grid.Grid(1, 0.6)
 
 
+def test_fluid_grid_follows_tempo_changes_and_lights_a_late_downbeat_intro(library):
+    source, db = library
+    # 0.5 s beats from 1 s, 0.6 s from 3 s (length repeated, then stated), 0.4 s to the end.
+    grid = "9644[1:2,0.5][2:2][3:5,0.61][6:4,0.5,1/4][8:0,0.4,0.39]"
+    database(db, source, {"Phase": "3", "Bpm": "0.5", "BeatGrid": grid})
+    result = vdj_grid.find(source, 10)
+    assert result.status == "virtualdj_fluid"
+    beats, bars = result.grid.times(10)
+    expected = [0, .5, 1, 1.5, 2, 2.5, 3, 3.6, 4.2, 4.8, 5.4, 6, 6.5, 7, 7.5, 8, 8.4, 8.8, 9.2, 9.6, 10]
+    assert beats == pytest.approx(expected)
+    # Bars count back from the downbeat at 3 s into the intro, and restart at the 1/4 mark.
+    assert beats[bars] == pytest.approx([1, 3, 5.4, 6, 8, 9.6])
+    a = synthetic_analysis()
+    a.duration, a.roll = 10, np.zeros(len(a.beats), dtype=np.int8)
+    lit = vdj_grid.for_lighting(a, result.grid)
+    assert lit.beats == pytest.approx(expected) and len(lit.roll) == len(expected)
+
+
 def test_matching_is_exact_and_checks_metadata_and_database_changes(library, monkeypatch):
     source, db = library
     other = source.parent / "other" / source.name
@@ -80,8 +98,10 @@ def test_matching_is_exact_and_checks_metadata_and_database_changes(library, mon
 
 def test_fluid_invalid_ambiguous_and_corrupt_databases_are_reported(library, monkeypatch):
     source, db = library
-    database(db, source, {"Phase": "0", "Bpm": "0.5", "BeatGrid": "1[0:4,0.5]"})
-    assert vdj_grid.find(source, 10).status == "fluid"
+    for unknown in ("1[0:4,0.5]", "9[0:4,0.5][2:4,0.5]", "9[0:4,0.5,x][2:0,0.5]", "9[2:4,0.5][1:0,0.5]",
+                    "9[0:4,0.5]junk[2:0,0.5]"):
+        database(db, source, {"Phase": "0", "Bpm": "0.5", "BeatGrid": unknown})
+        assert vdj_grid.find(source, 10).status == "unsupported", unknown
     database(db, source, {"Phase": "nan", "Bpm": "0.5"})
     assert vdj_grid.find(source, 10).status == "invalid"
     database(db, source, {"Bpm": "0.5"}, [{"Type": "beatgrid", "Pos": "1"}, {"Type": "beatgrid", "Pos": "2"}])

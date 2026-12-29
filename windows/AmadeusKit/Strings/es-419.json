@@ -147,7 +147,7 @@
   "Could not analyse these sections: {0}": "No se pudieron analizar estas secciones: {0}",
   "Waveform beatgrid: VirtualDJ.": "Cuadrícula de pulsos de la forma de onda: VirtualDJ.",
   "Waveform beatgrid: Amadeus analysis (no VirtualDJ grid found).": "Cuadrícula de pulsos de la forma de onda: análisis de Amadeus (no se encontró una cuadrícula de VirtualDJ).",
-  "Waveform beatgrid: Amadeus analysis (VirtualDJ fluid grids are not supported yet).": "Cuadrícula de pulsos de la forma de onda: análisis de Amadeus (las cuadrículas fluidas de VirtualDJ aún no son compatibles).",
+  "Waveform beatgrid: VirtualDJ (variable tempo).": "Cuadrícula de pulsos de la forma de onda: VirtualDJ (tempo variable).",
   "Waveform beatgrid: Amadeus analysis (this VirtualDJ grid is not supported yet).": "Cuadrícula de pulsos de la forma de onda: análisis de Amadeus (esta cuadrícula de VirtualDJ aún no es compatible).",
   "Waveform beatgrid: Amadeus analysis (the VirtualDJ file details do not match).": "Cuadrícula de pulsos de la forma de onda: análisis de Amadeus (los datos del archivo de VirtualDJ no coinciden).",
   "Waveform beatgrid: Amadeus analysis (multiple VirtualDJ entries match).": "Cuadrícula de pulsos de la forma de onda: análisis de Amadeus (coinciden varias entradas de VirtualDJ).",

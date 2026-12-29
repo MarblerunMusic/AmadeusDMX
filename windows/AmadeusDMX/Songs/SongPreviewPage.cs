@@ -401,7 +401,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             {
                 "virtualdj" => L("Waveform beatgrid: VirtualDJ."),
                 "missing" => L("Waveform beatgrid: Amadeus analysis (no VirtualDJ grid found)."),
-                "fluid" => L("Waveform beatgrid: Amadeus analysis (VirtualDJ fluid grids are not supported yet)."),
+                "virtualdj_fluid" => L("Waveform beatgrid: VirtualDJ (variable tempo)."),
                 "unsupported" => L("Waveform beatgrid: Amadeus analysis (this VirtualDJ grid is not supported yet)."),
                 "stale" => L("Waveform beatgrid: Amadeus analysis (the VirtualDJ file details do not match)."),
                 "ambiguous" => L("Waveform beatgrid: Amadeus analysis (multiple VirtualDJ entries match)."),

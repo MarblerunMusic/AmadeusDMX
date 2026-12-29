@@ -1,4 +1,4 @@
-"""Read a local VirtualDJ rigid beatgrid without changing its database."""
+"""Read a local VirtualDJ beatgrid, rigid or fluid, without changing its database."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from functools import lru_cache
@@ -34,9 +35,69 @@ class Grid:
 
 
 @dataclass(frozen=True)
+class FluidGrid:
+    """A variable-tempo grid: runs of evenly spaced beats, each ending where the next starts."""
+
+    runs: tuple[tuple[float, int], ...]  # (start, beats until the next run); the last run has 0
+    tail: float  # beat length from the last run to the end of the song
+    downbeat: float
+    resets: tuple[tuple[float, int], ...]  # (time, that beat's number in its bar, 1-4)
+    period: float  # average beat length
+
+    def times(self, duration: float) -> tuple[np.ndarray, np.ndarray]:
+        (start, count), (following, _) = self.runs[0], self.runs[1]
+        lead = (following - start) / count
+        last = self.runs[-1][0]
+        beats = np.concatenate([
+            start - lead * np.arange(math.floor(start / lead + 1e-10), 0, -1),
+            *(np.linspace(t, u, n, endpoint=False) for (t, n), (u, _) in zip(self.runs, self.runs[1:])),
+            last + self.tail * np.arange(max(0, math.floor((duration - last) / self.tail + 1e-10) + 1)),
+        ])
+        beats[np.abs(beats) < 1e-10] = 0.0
+        indices = np.arange(len(beats))
+        number = (indices - np.argmin(np.abs(beats - self.downbeat))) % 4
+        for t, beat in self.resets:
+            at = int(np.argmin(np.abs(beats - t)))
+            number[at:] = (indices[at:] - at + beat - 1) % 4
+        inside = (beats >= 0) & (beats <= duration + 1e-10)
+        return beats[inside], np.flatnonzero(number[inside] == 0)
+
+
+@dataclass(frozen=True)
 class Result:
     status: str
-    grid: Grid | None = None
+    grid: Grid | FluidGrid | None = None
+
+
+def _fluid(text: str, phase: str | None) -> FluidGrid:
+    """VirtualDJ's `<number>[start:beats,beat length(,n/4)]...[start:0,beat length,...]`.
+
+    A run without a length repeats the one before. Only the run starts are used for timing: the
+    stated lengths are a smoothed tempo that does not always reach the next run.
+    """
+    if not re.fullmatch(r"\d+(\[[^\[\]]*\])+", text):
+        raise ValueError("Unknown fluid beatgrid")
+    blocks = []
+    for block in re.findall(r"\[([^\[\]]*)\]", text):
+        start, _, rest = block.partition(":")
+        fields = rest.split(",")
+        blocks.append((float(start), int(fields[0]), fields[1:]))
+    if len(blocks) < 2 or blocks[-1][1] != 0 or len(blocks[-1][2]) not in (1, 2):
+        raise ValueError("Unknown fluid beatgrid")
+    resets = []
+    for (start, count, fields), (following, _, _) in zip(blocks, blocks[1:]):
+        if count < 1 or len(fields) > 2 or not 1 / 6 <= (following - start) / count <= 2:
+            raise ValueError("Unknown fluid beatgrid")
+        if len(fields) == 2:
+            if not re.fullmatch(r"[1-4]/4", fields[1]):
+                raise ValueError("Unknown fluid beatgrid")
+            resets.append((start, int(fields[1][0])))
+    first, last, tail = blocks[0][0], blocks[-1][0], float(blocks[-1][2][0])
+    downbeat = first if phase is None else float(phase)
+    if not all(math.isfinite(x) for x in (first, last, tail, downbeat)) or not 1 / 6 <= tail <= 2:
+        raise ValueError("Unknown fluid beatgrid")
+    return FluidGrid(tuple((t, n) for t, n, _ in blocks), tail, downbeat, tuple(resets),
+                     (last - first) / sum(n for _, n, _ in blocks))
 
 
 def _key(path: Path) -> str:
@@ -78,8 +139,6 @@ def _read_database(path: Path, data: bytes) -> dict[str, list[ET.Element]]:
                     fields = {"Infos": {"SongLength"}, "Scan": {"Bpm", "Phase", "BeatGrid"},
                               "Poi": {"Type", "Pos", "Bpm"}}[child.tag]
                     child.attrib = {k: v for k, v in child.attrib.items() if k in fields}
-                    if child.tag == "Scan" and child.get("BeatGrid"):
-                        child.set("BeatGrid", "1")
                 result.setdefault(_key(candidate), []).append(song)
         root.clear()
     return result
@@ -104,7 +163,13 @@ def _parse(song: ET.Element, source: Path, duration: float) -> Result:
             return Result("stale")
         scan = song.find("Scan")
         if scan is not None and scan.get("BeatGrid"):
-            return Result("fluid")
+            try:
+                grid = _fluid(scan.get("BeatGrid"), scan.get("Phase"))
+            except ValueError:
+                return Result("unsupported")
+            if not math.isfinite(duration) or duration <= 0 or grid.runs[0][0] >= duration:
+                return Result("invalid")
+            return Result("virtualdj_fluid", grid)
         points = [p for p in song.findall("Poi") if p.get("Type", "").lower() == "beatgrid"]
         if len(points) > 1:
             return Result("unsupported")
@@ -184,7 +249,7 @@ def detected(analysis):
     return a
 
 
-def for_lighting(analysis, grid: Grid):
+def for_lighting(analysis, grid: Grid | FluidGrid):
     """Keep the original form; map beat-indexed measurements onto the selected timing grid."""
     analysis = detected(analysis)
     beats, bars = grid.times(analysis.duration)
@@ -198,7 +263,7 @@ def for_lighting(analysis, grid: Grid):
     if analysis.roll is not None:
         if len(analysis.roll) != len(old):
             raise ValueError("The analysed roll does not match the analysed beatgrid")
-        centers = beats + grid.period / 2
+        centers = beats + np.append(np.diff(beats), grid.period) / 2
         slots = np.searchsorted(old, centers, side="right") - 1
         valid = (slots >= 0) & (centers < old[-1] + np.median(np.diff(old)))
         mapped = np.zeros(len(beats), dtype=np.asarray(analysis.roll).dtype)
