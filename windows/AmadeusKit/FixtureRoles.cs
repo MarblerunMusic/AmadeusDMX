@@ -5,8 +5,12 @@ public enum RoleCompatibility { Compatible, Incompatible, Unknown }
 public sealed record RoleAssignment(IReadOnlyList<string> Apply, IReadOnlyList<string> Skipped,
                                     IReadOnlyList<string> Unknown, IReadOnlyList<string> Incompatible);
 
+public sealed record MoverRoleSettings(double Range, double Speed, double Phase, string Style);
+
 public static class FixtureRoles
 {
+    public static readonly string[] Movers = ["primary_mover", "secondary_mover", "tertiary_mover"];
+    public static readonly string[] MovementStyles = ["auto", "follow", "mirror", "opposite", "complement", "independent"];
     public static readonly string[] All =
     [
         "default", "primary_mover", "secondary_mover", "tertiary_mover",
@@ -14,6 +18,19 @@ public static class FixtureRoles
         "primary_spot", "secondary_spot", "tertiary_spot",
         "effect", "laser", "strobe", "blinder", "room",
     ];
+
+    public static MoverRoleSettings MoverDefaults(string role) => role switch
+    {
+        "primary_mover" => new(1, 1, 0, "auto"),
+        "secondary_mover" => new(0.75, 1, 0.5, "auto"),
+        "tertiary_mover" => new(0.5, 0.75, 1, "auto"),
+        _ => throw new ArgumentException("Unknown mover role.", nameof(role)),
+    };
+
+    public static bool Valid(MoverRoleSettings s) =>
+        double.IsFinite(s.Range) && s.Range is >= 0.25 and <= 1.5
+        && double.IsFinite(s.Speed) && s.Speed is >= 0.25 and <= 2
+        && double.IsFinite(s.Phase) && s.Phase is >= 0 and <= 8 && MovementStyles.Contains(s.Style);
 
     public static RoleCompatibility Compatibility(string role, FixtureDefinition? definition, string mode)
     {

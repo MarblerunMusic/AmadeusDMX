@@ -604,6 +604,24 @@ public class RigEditorTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void MoverRoleSettingsAreUndoable()
+    {
+        using var w = new EditorWorkspace();
+        var e = w.Editor();
+        Assert.True(e.Doc.TryMoverSettings("secondary_mover", out var initial));
+        var changed = initial with { Speed = 1.5, Style = "mirror" };
+        e.SetMoverSettings("secondary_mover", changed);
+        Assert.True(e.IsDirty);
+        e.UndoManager!.Undo();
+        Assert.True(e.Doc.TryMoverSettings("secondary_mover", out var undone));
+        Assert.Equal(initial, undone);
+        Assert.False(e.IsDirty);
+        e.UndoManager.Redo();
+        Assert.True(e.Doc.TryMoverSettings("secondary_mover", out var redone));
+        Assert.Equal(changed, redone);
+    }
+
+    [Fact]
     public void ASliderDragIsOneUndoStep()
     {
         using var w = new EditorWorkspace();

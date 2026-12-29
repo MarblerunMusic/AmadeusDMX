@@ -36,10 +36,11 @@ EXAMPLES_BEFORE_RECORD = {"showcase", "concert", "concert60", "encore60", "fuze2
 FIRST = "showcase"  # what a fresh checkout starts with
 
 # what belongs to the rig (the venue) rather than the set (the gear)
-RIG_KEYS = ("stage", "trusses", "zones", "screen", "groups", "main_character")  # (rig/group_settings.py)
+RIG_KEYS = ("stage", "trusses", "zones", "screen", "groups", "main_character", "mover_roles")
 KEPT_KEYS = (
     "groups",
     "main_character",
+    "mover_roles",
 )  # set in their own place (the group panel, the picker): a save that doesn't send them keeps them
 # a fixture's fields that say where it is on a rig (everything else is the gear: model, patch, calibration)
 PLACEMENT_KEYS = (

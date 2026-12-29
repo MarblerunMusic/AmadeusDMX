@@ -14,6 +14,7 @@ import numpy as np
 from amadeus import paths, system
 from amadeus.director import Decision
 from amadeus.director.decision import clock_of
+from amadeus.engine import mover_roles
 from amadeus.engine.ambience import NAME as AMBIENCE
 from amadeus.engine.looks import PREDROP_BEATS, XFADE
 from amadeus.engine.rings import RING_FORMATIONS
@@ -759,7 +760,9 @@ class MotionMixin:
                     str(self.a.path),
                     round(float(self.a.duration), 3),
                     [d.__dict__ for d in self.plan],
+                    [d.__dict__ for d in self._mover_looks.values()] if self.mover_roles else [],
                     self.rig["fixtures"],
+                    self.rig.get("mover_roles", {}),
                     self.stage,
                     self.rig.get("zones", []),
                     self.rig.get("trusses", []),  # a ring's shape and a truss's aim
@@ -1009,13 +1012,29 @@ class MotionMixin:
         if movement == "scissor":  # every other head the other way (mirrored: counted from the outside in)
             k = min(idx, count - 1 - idx) if f == "mirror" else idx
             alt = -1.0 if k % 2 else 1.0
-        u, v = self._shape_v(movement, pos, seed, 1.0 if flow else tempo, j, var, alt)
+        lighting_role = self.head_fx[j][0].get("lighting_role")
+        role_motion = self.mover_settings.get(lighting_role) if isinstance(lighting_role, str) else None
+        # Pour and interleave coordinate their own movement and blackout; keep their shared clock intact.
+        adjustable = role_motion is not None and movement not in ("pour", "interleave", "twister", "bed", "tilt_wave")
+        shape_pos = pos * role_motion.speed + role_motion.phase if adjustable else pos
+        relation = (
+            mover_roles.style(role_motion, d.phrase) if adjustable and lighting_role != "primary_mover" else "follow"
+        )
+        if relation == "complement":
+            shape_pos = shape_pos + 2.0
+        u, v = self._shape_v(movement, shape_pos, seed, 1.0 if flow else tempo, j, var, alt)
         self._flowing = False
         if movement in SMOOTH_PATHS and tempo > 1 and not flow:  # (flowing: never fast, never smaller)
             u, v = u / math.sqrt(tempo), v / math.sqrt(tempo)
         if movement not in FIXED_SIZE:  # (the drift: as is)
             scale = MOVE_SCALE[max(0, min(3, d.intensity))]
             u, v = u * scale, v * scale
+        if adjustable:
+            u, v = u * role_motion.range, v * role_motion.range
+            if relation in ("mirror", "opposite"):
+                u = -u
+            if relation == "opposite":
+                v = -v
         head_pos = self.head_pos[j]
         aim = self._fit_aim(aim_name, head_pos)
         W = role["width"]

@@ -13,7 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
-- **Windows:** the rig editor's new **Roles** tab lets you assign fixture roles. Roles do not change the show yet: **Room** fixtures still respond to the show and blackout.
+- **Windows:** the rig editor's **Roles** tab lets you assign fixture roles and configure mover range, speed, phase and supporting movement styles for the rig. Assigned mover roles take priority over physical groups in ordinary shows; fixtures on **Default** keep their existing group behavior. Some special movements and shows retain their own timing. Other role behavior is still to come: **Room** fixtures still respond to the show and blackout.
 - **Mac:** a new **Songs** page browses your folders, favourite folders and **VirtualDJ** lists, and shows what is already prepared and each song's genre.
 - **Mac:** prepare songs before the gig: analyse the audio and separate the instruments of selected songs, a folder or a VirtualDJ list, without making a light show.
 - **Mac:** double-click a song to fix its sections on a waveform: change their types (with new **Verse 2**, **Instrumental 2** and **Middle**), drag boundaries, split, merge and rename, with undo. Right-click a section for the menu, press **S** to split while listening and ⌘S to save.
@@ -92,7 +92,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
-- **Windows:** la nueva pestaña **Roles** del editor de rigs te permite asignar roles a las luces. Los roles aún no cambian el show: las luces de **Sala** siguen respondiendo al show y al apagón.
+- **Windows:** la pestaña **Roles** del editor de rigs te permite asignar roles a las luces y configurar el alcance, la velocidad, la fase y los estilos de apoyo de las cabezas móviles del rig. En shows normales, los roles de cabezas móviles tienen prioridad sobre los grupos físicos; las luces en **Predeterminado** conservan el comportamiento de sus grupos. Algunos movimientos y shows especiales mantienen su propio ritmo. Los demás comportamientos llegarán después: las luces de **Sala** siguen respondiendo al show y al apagón.
 - **Mac:** la nueva página **Canciones** explora tus carpetas, carpetas favoritas y listas de **VirtualDJ**, y muestra lo que ya está preparado y el género de cada canción.
 - **Mac:** prepara canciones antes del evento: analiza el audio y separa los instrumentos de las canciones seleccionadas, de una carpeta o de una lista de VirtualDJ, sin crear un show de luces.
 - **Mac:** haz doble clic en una canción para corregir sus secciones sobre la forma de onda: cambia sus tipos (con **Verso 2**, **Instrumental 2** y **Parte central**), arrastra límites, divide, une y renombra, con deshacer. Haz clic derecho en una sección para ver el menú, presiona **S** para dividir mientras escuchas y ⌘S para guardar.

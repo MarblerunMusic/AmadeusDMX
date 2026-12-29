@@ -557,7 +557,7 @@ public struct RigDocument: Equatable {
 
     /// What belongs to the rig rather than the set, and a fixture's fields that say where it is
     /// (amadeus/rig/store.py: RIG_KEYS, PLACEMENT_KEYS).
-    public static let rigKeys = ["stage", "trusses", "zones", "screen"]
+    public static let rigKeys = ["stage", "trusses", "zones", "screen", "mover_roles"]
     public static let placementKeys = ["x", "y_m", "z_m", "mount", "rot_deg", "aim", "truss", "truss_pos_m", "truss_lift", "truss_side",
                                        "mount_roll_deg", "reverse", "width", "group", "bar_aim", "dj_spot", "lighting_role"]
     public static let unplacedKey = "_unplaced"

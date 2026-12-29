@@ -73,6 +73,24 @@ def test_fixture_role_belongs_to_the_rig_and_survives_remount(config):
     assert next(f for f in show.load()["fixtures"] if f["id"] == fixture_id)["lighting_role"] == "primary_mover"
 
 
+def test_mover_role_settings_belong_to_the_rig_and_survive_an_older_client(config):
+    old_style(config, "showcase")
+    show = store.Selection(rig="showcase", set="showcase")
+    merged = show.load()
+    merged["mover_roles"] = {"secondary_mover": {"range": 0.6, "speed": 0.8, "phase": 2, "style": "mirror"}}
+    show.save(merged)
+    assert "mover_roles" not in store.sets.load("showcase")
+    assert show.load()["mover_roles"] == merged["mover_roles"]
+    old_client = show.load()
+    old_client.pop("mover_roles")
+    show.save(old_client)
+    assert show.load()["mover_roles"] == merged["mover_roles"]
+    cleared = show.load()
+    cleared["mover_roles"] = {}
+    show.save(cleared)
+    assert show.load()["mover_roles"] == {}
+
+
 def test_a_set_on_a_new_rig_waits_until_mounted(config):
     old_style(config, "showcase")
     manage.new_rig("club", "club", width=10)

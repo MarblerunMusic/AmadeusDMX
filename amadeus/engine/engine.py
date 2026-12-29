@@ -22,7 +22,7 @@ from amadeus.audio.dembow import boom, breathers, tac
 from amadeus.audio.model import DROP_THRESHOLD, Analysis
 from amadeus.director import Decision
 from amadeus.director.style import style_for
-from amadeus.engine import zones
+from amadeus.engine import mover_roles, zones
 from amadeus.engine.ambience import NAME as AMBIENCE
 from amadeus.engine.ambience import AmbienceMixin
 from amadeus.engine.barrow import BarRowMixin
@@ -225,6 +225,7 @@ class Engine(
         self.camera, self.camera_heads = camera_heads(self.stage, len(self.heads), self.camera_parts)
         self.zones = zones.Zones(rig)  # where beams may (not) go: drawn in the rig editor
         self.head_fx = [(fixtures[e["fixture"]], fxlib.get(fixtures[e["fixture"]]["fixture"])) for e in self.heads]
+        self._init_mover_roles(rig)
         self._init_truss_aims(rig, fixtures)
         self._init_rings(rig, fixtures)
         self._init_groups(rig)
@@ -317,6 +318,36 @@ class Engine(
                         "kind": g["kind"],
                         "gside": g["side"],
                     }
+
+    def _init_mover_roles(self, rig: dict):
+        self.mover_settings = mover_roles.settings(rig)
+        self.mover_layouts = {}
+        self.mover_roles = set()
+        for role in mover_roles.ROLES:
+            ids = [j for j, (f, _) in enumerate(self.head_fx) if f.get("lighting_role") == role]
+            if not ids:
+                continue
+            self.mover_roles.add(role)
+            positions = np.asarray([self.head_pos[j] for j in ids])
+            centre = positions.mean(axis=0)
+            width = float(np.ptp(positions[:, 0]))
+            height = float(np.ptp(positions[:, 2]))
+            column = len(ids) >= 3 and height > max(width, 1.0)
+            for k, j in enumerate(ids):
+                side = 2 * (self.head_pos[j][0] - positions[:, 0].min()) / width - 1 if width > 1e-6 else 0.0
+                vside = 2 * (self.head_pos[j][2] - positions[:, 2].min()) / height - 1 if column else 0.0
+                if column:
+                    side = 1.0 if centre[0] > self.stage["width_m"] / 2 else -1.0
+                self.mover_layouts[j] = {
+                    "idx": k,
+                    "count": len(ids),
+                    "side": side,
+                    "vside": vside,
+                    "centre": centre,
+                    "width": max(width, 1.0),
+                    "phase": 0.0,
+                    "seed": None,
+                }
 
     # ------------------------------------------------------------ public
 

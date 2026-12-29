@@ -637,7 +637,7 @@ public sealed class RigDocument
 
     /// What belongs to the rig rather than the set, and a fixture's fields that say where it is
     /// (amadeus/rig/store.py: RIG_KEYS, PLACEMENT_KEYS).
-    public static readonly string[] RigKeys = ["stage", "trusses", "zones", "screen"];
+    public static readonly string[] RigKeys = ["stage", "trusses", "zones", "screen", "mover_roles"];
     public static readonly string[] PlacementKeys = ["x", "y_m", "z_m", "mount", "rot_deg", "aim", "truss", "truss_pos_m", "truss_lift", "truss_side",
                                                      "mount_roll_deg", "reverse", "width", "group", "bar_aim", "dj_spot", "lighting_role"];
     public const string UnplacedKey = "_unplaced";
@@ -779,6 +779,50 @@ public sealed class RigDocument
         var placed = Fixtures.Where(f => !f.Waiting).Select(f => f.Id).ToHashSet();
         foreach (var id in ids.Where(placed.Contains))
             UpdateRaw(id, o => Put(o, "lighting_role", role == "default" ? null : JSONValue.Of(role)));
+    }
+
+    public bool TryMoverSettings(string role, out MoverRoleSettings settings)
+    {
+        settings = FixtureRoles.MoverDefaults(role);
+        if (!Raw.TryGetValue("mover_roles", out var all)) return true;
+        if (all.Object is not { } roles) return false;
+        if (!roles.TryGetValue(role, out var value)) return true;
+        if (value.Object is not { } obj) return false;
+        double? Number(string key, double fallback) => obj.TryGetValue(key, out var v) ? v.Number : fallback;
+        var range = Number("range", settings.Range);
+        var speed = Number("speed", settings.Speed);
+        var phase = Number("phase", settings.Phase);
+        var style = obj.TryGetValue("style", out var s) ? s.String : settings.Style;
+        if (range is null || speed is null || phase is null || style is null) return false;
+        var parsed = new MoverRoleSettings(range.Value, speed.Value, phase.Value, style);
+        if (!FixtureRoles.Valid(parsed)) return false;
+        settings = parsed;
+        return true;
+    }
+
+    public void SetMoverSettings(string role, MoverRoleSettings settings)
+    {
+        _ = FixtureRoles.MoverDefaults(role);
+        if (!FixtureRoles.Valid(settings)) throw new ArgumentException("Invalid mover settings.", nameof(settings));
+        if (!TryMoverSettings(role, out _)) throw new InvalidOperationException("Invalid saved mover settings.");
+        var roles = Raw.GetValueOrDefault("mover_roles")?.Object is { } all ? new Dictionary<string, JSONValue>(all) : [];
+        var obj = roles.GetValueOrDefault(role)?.Object is { } old ? new Dictionary<string, JSONValue>(old) : [];
+        obj["range"] = JSONValue.Of(settings.Range);
+        obj["speed"] = JSONValue.Of(settings.Speed);
+        obj["phase"] = JSONValue.Of(settings.Phase);
+        obj["style"] = JSONValue.Of(settings.Style);
+        roles[role] = JSONValue.Of(obj);
+        Raw["mover_roles"] = JSONValue.Of(roles);
+    }
+
+    public void ResetMoverSettings(string role)
+    {
+        _ = FixtureRoles.MoverDefaults(role);
+        if (Raw.GetValueOrDefault("mover_roles")?.Object is not { } all)
+            throw new InvalidOperationException("The saved mover roles are not an object.");
+        var roles = new Dictionary<string, JSONValue>(all);
+        roles.Remove(role);
+        Raw["mover_roles"] = JSONValue.Of(roles);
     }
 
     /// Where a row of tilting bars points (amadeus/engine/barrow.py): "audience" low over the floor into the room,

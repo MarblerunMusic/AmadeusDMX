@@ -6,6 +6,13 @@ public sealed class RoleTable(RigEditorModel editor)
     readonly TextBlock _message = UI.Text("", Font.Caption).Foreground(Tint.Orange).Wrap();
     bool _quiet;
     string _shape = "";
+    readonly MoverSelection _mover = new();
+
+    sealed class MoverSelection : Observable
+    {
+        public string Role { get; private set; } = "secondary_mover";
+        public void Select(string role) { Role = role; Changed(nameof(Role)); }
+    }
 
     public FrameworkElement Build()
     {
@@ -16,10 +23,11 @@ public sealed class RoleTable(RigEditorModel editor)
             apply?.Select("");
         });
         var panel = UI.VStack(8,
-            UI.Text(L("Roles are saved with this rig but do not change the show yet. Room fixtures still respond to the show and blackout."),
+            UI.Text(L("Mover roles affect some movements in ordinary shows; other role behavior is not ready yet. Room fixtures still respond to the show and blackout."),
                 Font.Callout).Foreground(Tint.Orange).Wrap(),
             UI.Text(L("Unmounting a fixture removes its role when the rig is saved."), Font.Caption).Secondary().Wrap(),
             UI.Row(L("Apply to selected"), apply),
+            MoverControls(),
             _message,
             _list.Grow()).Padding(12);
         _list.SelectionChanged += (_, _) =>
@@ -31,6 +39,61 @@ public sealed class RoleTable(RigEditorModel editor)
         Refresh();
         return panel;
     }
+
+    FrameworkElement MoverControls()
+    {
+        var picker = UI.Picker(FixtureRoles.Movers, _mover.Role, RoleName, _mover.Select);
+        var fields = EditorUI.Keyed([editor, _mover],
+            () => $"{editor.RigName}\u001f{_mover.Role}\u001f{editor.Doc.TryMoverSettings(_mover.Role, out _)}",
+            MoverFields);
+        var content = UI.VStack(8, UI.Row(L("Mover role"), picker), fields);
+        var scroll = UI.Scroll(content);
+        scroll.MaxHeight = 250;
+        return new Expander { Header = L("Mover role settings"), Content = scroll };
+    }
+
+    UIElement MoverFields()
+    {
+        var role = _mover.Role;
+        if (!editor.Doc.TryMoverSettings(role, out _))
+        {
+            var canReset = editor.Doc.Raw.GetValueOrDefault("mover_roles")?.Object is not null;
+            return UI.VStack(8,
+                UI.Text(L("These saved mover settings are invalid. Reset this role or repair the rig file before editing."))
+                    .Foreground(Tint.Orange).Wrap(),
+                canReset ? UI.Button(L("Reset Mover Role Settings"), () => editor.ResetMoverSettings(role)) : null);
+        }
+        MoverRoleSettings Current()
+        {
+            if (!editor.Doc.TryMoverSettings(role, out var settings))
+                throw new InvalidOperationException("The saved mover settings became invalid.");
+            return settings;
+        }
+        return UI.VStack(8,
+            role == "primary_mover" ? null : EditorUI.Picker(editor, L("Movement style"), FixtureRoles.MovementStyles,
+                () => Current().Style, StyleName, v => editor.SetMoverSettings(role, Current() with { Style = v })),
+            EditorUI.ValueSlider(editor, L("Movement range"), () => Current().Range * 100,
+                v => editor.SetMoverSettings(role, Current() with { Range = v / 100 }), 25, 150, 5, "%"),
+            EditorUI.ValueSlider(editor, L("Movement speed"), () => Current().Speed * 100,
+                v => editor.SetMoverSettings(role, Current() with { Speed = v / 100 }), 25, 200, 5, "%"),
+            EditorUI.ValueSlider(editor, L("Movement phase"), () => Current().Phase,
+                v => editor.SetMoverSettings(role, Current() with { Phase = v }), 0, 8, 0.25, L(" beats")),
+            UI.Text(L("Settings apply to this role across the rig. Changes take effect when the show is loaded."))
+                .Secondary().Wrap(),
+            UI.Text(L("Some special movements and shows keep their own timing. Flowing paths use their own beat clock."))
+                .Secondary().Wrap());
+    }
+
+    static string StyleName(string style) => style switch
+    {
+        "auto" => L("Automatic"),
+        "follow" => L("Follow"),
+        "mirror" => L("Mirror"),
+        "opposite" => L("Opposite"),
+        "complement" => L("Complement"),
+        "independent" => L("Independent"),
+        _ => style,
+    };
 
     void Refresh()
     {

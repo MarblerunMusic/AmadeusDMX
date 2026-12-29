@@ -64,6 +64,9 @@ including manual lighting. The reserved space in the existing song editor is the
   appear; do not add roles to the Sets page. Offer roles even when a fixture cannot perform them, with a warning.
   For mixed multi-selections, apply a role only to compatible fixtures and explain which ones were skipped.
   If a fixture definition is unavailable, keep the saved role and warn that compatibility cannot be checked.
+  Assigned mover roles take priority over physical groups; a fixture on Default continues using the existing
+  grouping and lead behavior. Configure mover range, speed and phase per role on each rig. Secondary and tertiary
+  movement styles can be automatic or chosen by the user.
 - [ ] Agree what the other roles' "self-explanatory" styles mean, how stage spotlights are aimed, how their
   steady look is configured, and what manual-only Room control means for live operation and blackout.
   Agreed: non-moving spotlights use their fixture position and rotation in the 3D rig. A moving fixture assigned a
@@ -97,11 +100,15 @@ including manual lighting. The reserved space in the existing song editor is the
 - [ ] Add persistent, editable fixture-role assignment to the rig workflow with compatibility for existing rigs,
   validation, capability-aware warnings and a migration/default policy agreed in phase 0.
   Windows first slice: assign roles to mounted fixtures in the rig editor and save them with the rig. The roles
-  do not yet change the show, including Room: the editor warns that Room fixtures still respond to the show and
-  blackout. Director behavior and manual Room controls remain to be implemented and tested.
+  now affect some smooth mover paths in ordinary shows; other role behavior is not ready. Room fixtures still respond
+  to the show and blackout. Director behavior and manual Room controls remain to be implemented and tested.
 - [ ] Support primary, secondary and tertiary movers: prominent primary sweeps/circles/figure eights/fans;
   secondary following, mirroring, opposing or complementing with configurable range/speed/phase and occasional
   lead; tertiary slower, smaller, less competitive and optionally independent movement.
+  Windows work so far: role priority, automatic or selected follow/mirror/opposite/complement/independent styles,
+  per-rig range/speed/phase controls and occasional secondary lead in ordinary shows. The movement paths that manage
+  their own blackout, synchronized formations, bar rows and special programs still need role-aware design and
+  validation; Mac controls and real-rig testing remain. Do not mark the full item complete yet.
 - [ ] Support primary, secondary and tertiary washes: dominant stage colour and major transitions; complementary
   or contrasting fill and independent effects; subtler backgrounds and slower atmospheric transitions.
 - [ ] Support primary, secondary and tertiary spotlights: stable primary stage targets, more flexible secondary
