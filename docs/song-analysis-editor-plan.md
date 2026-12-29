@@ -234,18 +234,23 @@ is reported rather than silently ignoring IDs. Files the helper cannot read use 
   folders and saved M3U/M3U8 playlists. Preserve list order and repetitions, show unavailable entries, and allow
   available selections or a whole list to be prepared without modifying VirtualDJ files. Large VirtualDJ lists are
   paged; selection applies to the current page, while the list's context action prepares the whole list.
-- [ ] Research and test VirtualDJ's actual database, folders, playlists and references on the chosen platform,
+- [x] Research and test VirtualDJ's actual database, folders, playlists and references on the chosen platform,
   including external drives, missing files, format/version differences and read permissions. Do not write to or
   alter the DJ application's library.
-  Windows' database and filter-folder XML structures have been checked locally without exposing track names.
-  Dynamic filter evaluation, other VirtualDJ folder variants, old playlist encodings and disconnected-drive
-  discovery remain to be researched and tested.
+  Checked read-only against a VirtualDJ 2026 library without exposing track names. The browser follows VirtualDJ's
+  saved `order` files, shows `.subfolders` under their list's name, lists History (newest first) with `#EXTVDJ`
+  titles, and opens older `.m3u` playlists in the system's ANSI encoding. Filter folders are VirtualDJ's own search
+  language and are deliberately not evaluated; the app says so. A disconnected drive's database is read once it is
+  connected. External-drive databases and subfolders are covered by tests, not by real data.
   [VirtualDJ's transfer guide](https://www.virtualdj.com/wiki/How%20to%20Transfer%20To%20A%20New%20Computer.html)
   documents the home, playlist, folder and external-drive database locations;
   [this format overview](https://mixgoat.com/guides/virtualdj-library-files-explained) describes the XML list shape.
-- [ ] Present available VirtualDJ song lists in the same browser with clear unavailable/unsupported states. Map
+- [x] Present available VirtualDJ song lists in the same browser with clear unavailable/unsupported states. Map
   entries to the same song records as filesystem browsing, avoiding accidental duplicates.
+  Lists and folders share cache status, genre and saved edits for the same file, and preparation queues a repeated
+  song once. Lists still show their repetitions.
 - [ ] Add other DJ library adapters only after their formats and access constraints are verified.
+  Deferred: none is requested yet.
 
 ### 4. Waveform and form editor
 

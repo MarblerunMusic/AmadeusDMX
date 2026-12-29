@@ -703,7 +703,15 @@ public sealed class SongBrowserPage
     static TreeViewNode DJNode(VirtualDJList list, bool source = false)
     {
         var label = !source ? list.Name : list.DriveRoot is { } drive
-            ? L("Drive {0} database", drive) : L(list.Name);
+            ? L("Drive {0} database", drive) : list.Name switch
+            {
+                "Main database" => L("Main database"),
+                "Virtual folders" => L("Virtual folders"),
+                "Playlists" => L("Playlists"),
+                "My Lists" => L("My Lists"),
+                "History" => L("History"),
+                _ => list.Name,
+            };
         var node = new TreeViewNode { Content = new DJList(list, label) };
         if (list.Kind == VirtualDJListKind.Directory)
             node.Children.Add(new TreeViewNode { Content = L("Loading folders…") });

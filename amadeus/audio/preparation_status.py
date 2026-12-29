@@ -23,7 +23,8 @@ class _AnalysisCacheFiles:
     def _list(self) -> set[str]:
         if self.names is None:
             try:
-                self.names = {path.name for path in self.directory.iterdir() if path.name.endswith(".analysis.json")}
+                self.names = {os.path.normcase(path.name) for path in self.directory.iterdir()
+                              if path.name.endswith(".analysis.json")}
             except FileNotFoundError:
                 self.names = set()
         return self.names
@@ -31,14 +32,14 @@ class _AnalysisCacheFiles:
     def has_previous(self, source: Path) -> bool:
         if not self._list():
             return False
-        return any(meta.name in self.names and meta.is_file() and npz.is_file()
+        return any(os.path.normcase(meta.name) in self.names and meta.is_file() and npz.is_file()
                    for npz, meta in analysis.previous_cache_paths(source, self.directory))
 
     def has_changed(self, source: Path) -> bool:
         """Was this path analysed when its file was different?"""
         wanted = os.path.normcase(str(source))
         for name in self._list():
-            if name.removesuffix(".analysis.json").rpartition(".")[0] != source.stem:
+            if name.removesuffix(".analysis.json").rpartition(".")[0] != os.path.normcase(source.stem):
                 continue
             try:
                 info = json.loads((self.directory / name).read_text(encoding="utf-8"))
