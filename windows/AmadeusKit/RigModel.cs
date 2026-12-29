@@ -639,7 +639,7 @@ public sealed class RigDocument
     /// (amadeus/rig/store.py: RIG_KEYS, PLACEMENT_KEYS).
     public static readonly string[] RigKeys = ["stage", "trusses", "zones", "screen"];
     public static readonly string[] PlacementKeys = ["x", "y_m", "z_m", "mount", "rot_deg", "aim", "truss", "truss_pos_m", "truss_lift", "truss_side",
-                                                     "mount_roll_deg", "reverse", "width", "group", "bar_aim", "dj_spot"];
+                                                     "mount_roll_deg", "reverse", "width", "group", "bar_aim", "dj_spot", "lighting_role"];
     public const string UnplacedKey = "_unplaced";
 
     /// Swift's `(v * k).rounded() / k` (halves away from zero).
@@ -741,7 +741,7 @@ public sealed class RigDocument
         }
         // the placement fields the editor doesn't model (reverse, width, group) trade places too
         var other = PlacementKeys.Except(["x", "y_m", "z_m", "mount", "rot_deg", "aim", "truss", "truss_pos_m", "truss_lift", "truss_side",
-                                          "mount_roll_deg"]).ToList();
+                                          "mount_roll_deg", "lighting_role"]).ToList();
         var ra = RawFixture(a);
         var rb = RawFixture(b);
         UpdateRaw(a, o => { foreach (var k in other) Put(o, k, rb.GetValueOrDefault(k)); });
@@ -769,6 +769,16 @@ public sealed class RigDocument
     {
         var n = name?.Trim() ?? "";
         foreach (var id in ids) UpdateRaw(id, o => Put(o, "group", n.Length == 0 ? null : JSONValue.Of(n)));
+    }
+
+    public string LightingRole(string id) => RawFixture(id).GetValueOrDefault("lighting_role")?.String ?? "default";
+
+    public void SetLightingRole(IEnumerable<string> ids, string role)
+    {
+        if (!FixtureRoles.All.Contains(role)) throw new ArgumentException("Unknown fixture role.", nameof(role));
+        var placed = Fixtures.Where(f => !f.Waiting).Select(f => f.Id).ToHashSet();
+        foreach (var id in ids.Where(placed.Contains))
+            UpdateRaw(id, o => Put(o, "lighting_role", role == "default" ? null : JSONValue.Of(role)));
     }
 
     /// Where a row of tilting bars points (amadeus/engine/barrow.py): "audience" low over the floor into the room,

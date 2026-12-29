@@ -85,21 +85,28 @@ public sealed class RigEditorView(AppModel model, RigEditorModel editor)
     /// The right column: a switch at the top between the inspector for what is selected and the group table.
     FrameworkElement RightColumn()
     {
-        string[] panes = ["inspector", "groups"];
-        var pane = Defaults.Standard.String(PaneKey) == "groups" ? "groups" : "inspector";
+        string[] panes = ["inspector", "groups", "roles"];
+        var savedPane = Defaults.Standard.String(PaneKey);
+        var pane = savedPane is not null && panes.Contains(savedPane) ? savedPane : "inspector";
         var body = new ContentControl
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, IsTabStop = false,
         };
-        FrameworkElement? inspector = null, groups = null;  // each built once, kept while the other is shown
-        void Show(string p) => body.Content = p == "groups"
-            ? groups ??= new GroupTable(model, editor).Build()
-            : inspector ??= new EditorInspector(model, editor).Build();
-        var picker = UI.Segmented(panes, pane, p => p == "groups" ? L("Groups") : L("Inspector"), p =>
+        FrameworkElement? inspector = null, groups = null, roles = null;
+        void Show(string p) => body.Content = p switch
+        {
+            "groups" => groups ??= new GroupTable(model, editor).Build(),
+            "roles" => roles ??= new RoleTable(editor).Build(),
+            _ => inspector ??= new EditorInspector(model, editor).Build(),
+        };
+        var picker = UI.Segmented(panes, pane, p => p switch
+        {
+            "groups" => L("Groups"), "roles" => L("Roles"), _ => L("Inspector"),
+        }, p =>
         {
             Defaults.Standard.Set(PaneKey, p);
             Show(p);
-        }).Tooltip(L("The inspector for what is selected, or the groups the show plays the lights in"));
+        }).Tooltip(L("The inspector, physical groups, or fixture roles"));
         picker.Margin = new Thickness(12, 8, 12, 8);
         Show(pane);
         var column = new Grid();

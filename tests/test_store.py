@@ -59,6 +59,20 @@ def test_saving_the_combined_view_changes_nothing(config):
     assert [p.read_text(encoding="utf-8") for p in show.paths] == before
 
 
+def test_fixture_role_belongs_to_the_rig_and_survives_remount(config):
+    old_style(config, "showcase")
+    show = store.Selection(rig="showcase", set="showcase")
+    merged = show.load()
+    fixture = merged["fixtures"][0]
+    fixture["lighting_role"] = "primary_mover"
+    fixture_id = fixture["id"]
+    show.save(merged)
+    assert "lighting_role" not in store.sets.load("showcase")["fixtures"][0]
+    assert store.rigs.load("showcase")["placements"]["showcase"][fixture_id]["lighting_role"] == "primary_mover"
+    manage.mount(show, [fixture_id])
+    assert next(f for f in show.load()["fixtures"] if f["id"] == fixture_id)["lighting_role"] == "primary_mover"
+
+
 def test_a_set_on_a_new_rig_waits_until_mounted(config):
     old_style(config, "showcase")
     manage.new_rig("club", "club", width=10)

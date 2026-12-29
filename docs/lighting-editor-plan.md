@@ -12,8 +12,9 @@ one keep the existing automatic performance behavior. An enabled show arc and li
 show as their reference without changing it on disk.
 
 Keep lighting edits and generated show data separate from disposable caches and from manual song-form and genre
-edits. Never overwrite a user's saved lighting when generating, refreshing, applying a show arc, changing live
-preferences or loading a song. The reserved space in the existing song editor is the intended editor surface.
+edits. Never overwrite a user's saved lighting during automatic refreshes, show-arc adjustments, live preference
+changes or song loading. A user may explicitly confirm that regenerating a show replaces the entire saved show,
+including manual lighting. The reserved space in the existing song editor is the intended editor surface.
 
 ## Existing foundations
 
@@ -32,6 +33,13 @@ preferences or loading a song. The reserved space in the existing song editor is
 - [`tracks.py`](../amadeus/show/tracks.py), [`pipeline.py`](../amadeus/pipeline.py), and
   [`timecode documentation`](timecode.md) cover existing generation, live loading and caches. A cached automatic
   show must not be mistaken for a deliberately pre-programmed show.
+- The Director inspector shows per-phrase choices, including palette, intensity, PAR effects, mover path, formation,
+  aim, colour, beam and other rig-dependent effects; it currently displays rather than edits them. The Night card's
+  Preferences are Movement, Sequencing and Ambience. Other Night controls, such as intensity, named shows and arc
+  controls, are separate from those preferences.
+- Physical light groups are visible and editable in the rig editor's
+  [`GroupTable`](../windows/AmadeusDMX/Rig/Editor/GroupTable.cs); they can be automatic or user-made. The new
+  fixture roles are separate from those physical groups and describe the lights' job rather than their position.
 - The Windows and Mac apps are separate interfaces over the shared engine. Their existing song editors and the
   current Mac port need real-device testing; coordinate feature parity and release notes for each visible change.
 
@@ -41,24 +49,56 @@ preferences or loading a song. The reserved space in the existing song editor is
 
 - [ ] Review the current director controls, Night preferences, rig grouping and generated-show pipeline with the
   user. Agree which controls are lighting decision fields and which are fixture roles; don't conflate the two.
-- [ ] Confirm the first platform and parity plan. Keep existing Windows and Mac behavior intact until the new
-  workflow is available and validated on each.
-- [ ] Agree how fixture roles are assigned, whether a fixture can have more than one, and how roles relate to
+  Agreed direction: provide common controls usable by roles alongside controls specific to particular roles.
+  Map the existing director fields and each role's capabilities before finalizing the editor's exact controls.
+- [x] Confirm the first platform and parity plan: Windows first, then Mac. Keep existing Windows and Mac behavior
+  intact until the new workflow is available and validated on each.
+- [x] Agree how fixture roles are assigned, whether a fixture can have more than one, and how roles relate to
   existing physical groups, fixture capabilities and rigs. Define the behavior for unassigned, missing and
   unsupported fixtures; don't silently change existing rigs.
+  Agreed: one user-visible role per fixture, separate from physical groups. Roles belong to the fixture's placement
+  on a rig, so the same fixture can have different roles at different venues. Fixtures without an assigned role use
+  Default, preserving their existing automatic behavior. Add a Roles tab next to Inspector and Groups in the rig
+  editor: list placed fixtures with address and name on the left and a role dropdown on the right. Allow changing
+  multiple fixtures' roles at once using selection in either the 3D view or the Roles tab. Unplaced fixtures do not
+  appear; do not add roles to the Sets page. Offer roles even when a fixture cannot perform them, with a warning.
+  For mixed multi-selections, apply a role only to compatible fixtures and explain which ones were skipped.
+  If a fixture definition is unavailable, keep the saved role and warn that compatibility cannot be checked.
 - [ ] Agree what the other roles' "self-explanatory" styles mean, how stage spotlights are aimed, how their
   steady look is configured, and what manual-only Room control means for live operation and blackout.
+  Agreed: non-moving spotlights use their fixture position and rotation in the 3D rig. A moving fixture assigned a
+  spotlight role needs a user-selectable aim position. Strobes and blinders are used for large musical hits; Effect
+  and Laser primarily organize fixtures rather than changing their existing behavior. Room is manually controlled
+  and remains on its manual setting when the normal global Blackout button is pressed. Define and clearly label
+  separate emergency/safety behavior before implementation; Room must never bypass relevant safety protections.
+  Primary spotlight colour and brightness are configured in the rig. Manual Room controls belong on both the Show
+  page and the rig editor.
 - [ ] Agree which settings are recorded with a show, when changing them asks for regeneration, and whether
   editor changes apply to one or multiple selected song sections. Preserve the requested song-specific behavior.
+  Agreed settings: Intensity, Movement, Sequencing and Ambience. Edits can apply to multiple selected song sections.
+  Do not include Timecode Show in these settings: its existing Night switch remains separate. Timecode-generated
+  shows are saved separately from user-made shows and used only when Timecode Show is on; they must never overwrite
+  the user's main show.
 - [ ] Define how incomplete drafts behave when a song is played, how to handle changed form boundaries and rigs,
   and how per-song settings interact when two decks overlap. Ask before making consequential UX decisions.
-- [ ] Decide whether filling with the AI director may use an online service, disclose that and any costs, and
+  Agreed: if a saved lighting draft has blanks, play its filled fields and use the offline rules director to fill
+  the missing values. Preserve the saved draft and report failures explicitly. When a song-form
+  boundary moves, its section's lighting follows the section rather than staying at the old timestamp. Both halves
+  of a split inherit the original lighting; merging sections uses the first section's lighting.
+  When decks overlap, each song uses its own settings before the existing volume-weighted lighting mix.
+  For a different rig, use matching saved choices, fill missing values with rules and show a warning; the
+  adaptation must not silently overwrite the original saved show.
+- [x] Decide whether filling with the AI director may use an online service, disclose that and any costs, and
   give a clear error or offer rules when it isn't available; do not describe AI generation as offline by default.
+  Agreed: **Fill with director** uses the existing online AI director's methodology, not an offline model.
 
 ### 1. Fixture roles and director behavior
 
 - [ ] Add persistent, editable fixture-role assignment to the rig workflow with compatibility for existing rigs,
-  validation, capability-aware choices and a migration/default policy agreed in phase 0.
+  validation, capability-aware warnings and a migration/default policy agreed in phase 0.
+  Windows first slice: assign roles to mounted fixtures in the rig editor and save them with the rig. The roles
+  do not yet change the show, including Room: the editor warns that Room fixtures still respond to the show and
+  blackout. Director behavior and manual Room controls remain to be implemented and tested.
 - [ ] Support primary, secondary and tertiary movers: prominent primary sweeps/circles/figure eights/fans;
   secondary following, mirroring, opposing or complementing with configurable range/speed/phase and occasional
   lead; tertiary slower, smaller, less competitive and optionally independent movement.
@@ -88,6 +128,9 @@ preferences or loading a song. The reserved space in the existing song editor is
 - [ ] Build a shared path that resolves a complete saved show to actual lighting decisions and output. Verify the
   complete saved show is available immediately on load, without waiting for show generation; report unavailable
   audio, data or unsupported settings rather than claiming instant playback.
+- [ ] Keep existing Timecode Show generation and storage separate from the user-made show; ensure enabling or
+  regenerating timecode cannot overwrite the user's main show. The Night switch selects the timecode path when on;
+  when off, follow the normal pre-programmed-show/fallback rules.
 
 ### 3. Generate complete shows before the event
 
@@ -96,8 +139,9 @@ preferences or loading a song. The reserved space in the existing song editor is
 - [ ] Use a bounded background queue with progress, per-song errors, cancellation/retry, duplicate handling,
   resource coordination with live performance and explicit prerequisites. A generated show is a deliberate action,
   not an automatic side effect of audio analysis or stem separation.
-- [ ] Keep existing prepared shows safe: explicitly review replacement/merge behavior before regeneration, and
-  preserve manually edited lighting even if the automatic base changes.
+- [ ] Before regenerating an existing show, ask for confirmation that the entire saved show, including manual
+  lighting, will be replaced. If confirmed, replace it; if cancelled or generation fails, preserve the old show.
+  Automatic regeneration and temporary live adjustments must not silently overwrite it.
 - [ ] Test batch and single-song generation, offline rules, missing analysis/models, optional AI availability,
   partial failures, cancellation, changed settings and saving/reopening.
 
@@ -120,7 +164,9 @@ preferences or loading a song. The reserved space in the existing song editor is
 ### 5. Performance playback, arc and settings
 
 - [ ] On loading a song, use its complete compatible pre-programmed show; otherwise retain existing live automatic
-  generation and last-used settings. Never confuse an incomplete draft or ordinary cache with a complete show.
+  generation and last-used settings. For an incomplete saved draft, use its filled values and automatically fill
+  the blanks for playback without silently saving over the draft. Never confuse an ordinary cache with a
+  deliberately pre-programmed show.
 - [ ] Add a performance checkbox above the Night preferences to use each pre-programmed song's own settings. The
   exact saved settings use the saved show without regeneration. Live changes apply to that song only; the next
   pre-programmed song returns to its own settings. A song without a saved show uses the last used settings.
@@ -131,8 +177,8 @@ preferences or loading a song. The reserved space in the existing song editor is
   a pre-programmed song, adjust lighting directions around the saved reference without changing section timing or
   labels and without saving the temporary result. Discard temporary adaptations on unload.
 - [ ] Expose the applicable director controls during live performance. Add a genre selector at the top of the
-  director tab for correcting a song without a pre-programmed show; define persistence and deck scope with the
-  user before implementation.
+  director tab for correcting a song without a pre-programmed show. Give the user a choice whether to remember a
+  live correction for future performances; define deck scope with the user before implementation.
 - [ ] Verify first load, next load, matching/different preferences, toggle behavior, arc on/off, deck overlap,
   unloading, live genre corrections, fallback and restart, including changes while a song is playing.
 

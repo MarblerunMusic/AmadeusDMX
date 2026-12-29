@@ -86,9 +86,12 @@ def mount(show: store.Selection, ids: list[str] | None = None, everything: bool 
     places = automount(merged, ids)
     for f in merged["fixtures"]:
         if f["id"] in places:
+            role = f.get("lighting_role")
             for k in store.PLACEMENT_KEYS:
                 f.pop(k, None)
             f.pop(store.UNPLACED, None)
             f.update(places[f["id"]])
+            if role is not None:
+                f["lighting_role"] = role
     show.save(merged)
     return places

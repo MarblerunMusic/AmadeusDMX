@@ -588,6 +588,22 @@ public class RigEditorTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void FixtureRoleChangeIsUndoable()
+    {
+        using var w = new EditorWorkspace();
+        var e = w.Editor();
+        var id = e.Doc.Fixtures.First(f => !f.Waiting).Id;
+        e.SetLightingRole([id], "primary_mover");
+        Assert.True(e.IsDirty);
+        Assert.Equal("primary_mover", e.Doc.LightingRole(id));
+        e.UndoManager!.Undo();
+        Assert.Equal("default", e.Doc.LightingRole(id));
+        Assert.False(e.IsDirty);
+        e.UndoManager.Redo();
+        Assert.Equal("primary_mover", e.Doc.LightingRole(id));
+    }
+
+    [Fact]
     public void ASliderDragIsOneUndoStep()
     {
         using var w = new EditorWorkspace();
