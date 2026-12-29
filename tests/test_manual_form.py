@@ -392,6 +392,49 @@ def test_offline_preparation_and_saved_edits_reach_real_shows(tmp_path, monkeypa
                    for s in tape.load(show_path)["sections"])
 
 
+def test_saved_choices_reach_a_running_show(tmp_path, monkeypatch):
+    from amadeus.audio import vdj_grid
+    from amadeus.show.tracks import TrackShows
+
+    song = tmp_path / "song.wav"
+    sf.write(song, np.zeros(2205), 22050)
+    monkeypatch.setattr(edits, "DIR", tmp_path / "edits")
+    monkeypatch.setattr(genre, "OVERRIDES", tmp_path / "genres.json")
+    monkeypatch.setattr(vdj_grid, "lighting_enabled", lambda: False)
+    shows = TrackShows({"fixtures": []}, "rules", tmp_path)
+    built = []
+    monkeypatch.setattr(shows.pool, "submit", lambda fn, file, *args: fn(file, *args))
+    monkeypatch.setattr(shows, "_direct", lambda file, done: built.append(file))
+    file, on_deck = str(song), {str(song)}
+    shows._note_choices(file)
+    shows.shows[file] = (SimpleNamespace(duration=0.1), [], None, "rules")
+    shows.set_genre.genre_for(file, "house", "sound")
+
+    def look(loaded, audible=frozenset()):
+        shows.looked = 0.0  # (due again)
+        shows.apply_saved(set(loaded), set(audible))
+
+    look(on_deck)
+    assert not built  # loaded, nothing saved since
+
+    genre.set_track_override(song, "techno")
+    look(on_deck, audible=on_deck)
+    assert not built  # a heard song keeps its show
+    look(on_deck)
+    assert built == [file]
+    assert shows.set_genre.genre_for(file, "techno", "you") == "techno"
+    assert shows.set_genre.recent == ["techno"]
+
+    edits.save(edits.identify(song), edits.SongEdits(0.1, (edits.Section(0.0, 0.1, "drop"),)), scope="shared")
+    look(set())  # off the decks: checked when loaded again
+    assert built == [file]
+    look(on_deck)
+    assert built == [file, file]
+    look(set())
+    look(on_deck)
+    assert built == [file, file]
+
+
 def test_timecode_cache_includes_manual_labels_even_when_the_plan_looks_the_same(monkeypatch):
     a = synthetic_analysis()
     a.path = ""

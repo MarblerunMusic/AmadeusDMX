@@ -32,7 +32,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - **Windows:** the song editor and opened genre picker show an offline estimate of the automatic genre, or say when it is unknown or not yet analysed.
 - **Prechorus** and **Instrumental** are now lighting sections of their own, so those song sections keep their names in the show.
 - **Windows:** older song analyses refresh when needed so you can save edited song sections.
-- **Windows:** choose a song's genre or return it to automatic from **Songs** or the song editor. Identical copies share the choice; restart the show to apply it.
+- **Windows:** choose a song's genre or return it to automatic from **Songs** or the song editor. Identical copies share the choice.
+- **Saved changes apply during a show:** section and genre changes, and new VirtualDJ beatgrids, are used the next time you load the song. No need to restart the show.
 - **Windows:** the song editor follows the playhead while zoomed in. Scrolling or dragging a section boundary pauses following; use *Follow playhead* to turn it back on.
 - **Windows:** Space now plays or pauses a song throughout the editor instead of activating a focused button.
 - **Windows:** fixed a crash that could occur when leaving the song editor.
@@ -100,7 +101,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - **Windows:** el editor de canciones y el selector de género abierto muestran una estimación sin conexión del género automático, o indican si es desconocido o aún no se ha analizado.
 - **Pre-coro** e **Instrumental** ahora son secciones de iluminación propias, así que conservan sus nombres en el show.
 - **Windows:** los análisis anteriores de canciones se actualizan cuando es necesario para que puedas guardar las secciones editadas.
-- **Windows:** elige el género de una canción o vuelve al modo automático desde **Canciones** o el editor. Las copias idénticas comparten la elección; reinicia el show para aplicarla.
+- **Windows:** elige el género de una canción o vuelve al modo automático desde **Canciones** o el editor. Las copias idénticas comparten la elección.
+- **Los cambios guardados se aplican durante un show:** los cambios de secciones y género, y las nuevas cuadrículas de VirtualDJ, se usan la próxima vez que cargas la canción. No hace falta reiniciar el show.
 - **Windows:** el editor de canciones sigue el cursor de reproducción al ampliar. Al desplazarte o arrastrar un límite de sección, deja de seguirlo; usa *Seguir reproducción* para activarlo de nuevo.
 - **Windows:** Espacio ahora reproduce o pausa una canción desde cualquier parte del editor en lugar de activar el botón seleccionado.
 - **Windows:** se corrigió un cierre inesperado que podía ocurrir al salir del editor de canciones.

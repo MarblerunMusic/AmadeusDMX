@@ -922,7 +922,16 @@ class SetGenre:
         self.current: str | None = None
         self.recent: list[str] = []  # the genres of the tracks so far, in order
         self.decided: dict[str, str] = {}  # file → the genre its style follows
+        self.counted: dict[str, str] = {}  # file → its entry in `recent`
         self.lock = threading.Lock()
+
+    def forget(self, file: str):
+        """The track's saved genre changed: decide its style again, without counting the track twice."""
+        with self.lock:
+            self.decided.pop(file, None)
+            genre = self.counted.pop(file, None)
+            if genre is not None:
+                del self.recent[len(self.recent) - 1 - self.recent[::-1].index(genre)]
 
     def genre_for(self, file: str, genre: str, source: str = "") -> str:
         """The genre whose style track `file` gets (decided once per track)."""
@@ -935,6 +944,7 @@ class SetGenre:
                 self.decided[file] = genre
                 return genre
             self.recent.append(genre)
+            self.counted[file] = genre
             if self.current is None or self.recent[-SWITCH_AFTER:] == [genre] * SWITCH_AFTER:
                 if self.current not in (None, genre):
                     print(f"  ⇄ the set is {genre} now (was {self.current})")

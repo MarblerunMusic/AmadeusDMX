@@ -64,8 +64,8 @@ capabilities.
 - [`pipeline.py`](../amadeus/pipeline.py) receives the finished analysis for live, single-track and timecode
   planning. Its plan key includes the section/measurement signature for manually edited forms and the selected
   manual genre; an editor-only custom display name does not change lighting or invalidate a plan.
-  [`show/tracks.py`](../amadeus/show/tracks.py) retains already prepared shows in memory and can replan after stems
-  finish; edits are not a live replacement of an already installed show.
+  [`show/tracks.py`](../amadeus/show/tracks.py) retains prepared shows in memory, can replan after stems finish,
+  and rebuilds a loaded song's show when its saved sections, genre or VirtualDJ grid changed.
 - [`timecode/build.py`](../amadeus/timecode/build.py) uses the same planning path; the
   [`timecode engine`](../amadeus/engine/timecode.py) checks a separate show key before loading or rewriting cues.
   [`tape.py`](../amadeus/timecode/tape.py) identifies a generated show by the original file's embedded ID (or its
@@ -87,9 +87,8 @@ capabilities.
   measurements for its spans. Analysis versions select new audio caches; stem caches do not currently identify every
   model change, so upgrading a model does not itself guarantee that existing stems are regenerated.
 - Planning must use the finished form and genre, with changed inputs invalidating dependent plans and generated
-  cues. An already playing show changes on its next load. For a future lighting editor, preserve any manually edited
-  show when regeneration is needed: keep the original and let the user explicitly choose or reconcile a regenerated
-  version rather than silently overwrite it. This preservation policy is not implemented yet.
+  cues. An already playing show changes on its next load. A future lighting editor must store hand edits in their
+  own layer, separate from the generated show, so that regeneration cannot overwrite them.
 
 ### Planned song identity and recovery
 
@@ -178,11 +177,13 @@ is reported rather than silently ignoring IDs. Files the helper cannot read use 
 - [ ] Check tagged files in VirtualDJ, djay Pro and Mixxx with the user's software (tags, cues and grids kept).
 - [x] Define how detected data and individual manual corrections combine, how to reset to automatic, and how
   reanalysis, stem completion, model upgrades and genre changes preserve user work.
-- [ ] Apply overrides consistently before every relevant live, single-track and timecode planning path. Recompute
+- [x] Apply overrides consistently before every relevant live, single-track and timecode planning path. Recompute
   dependent data and invalidate cached plans/shows when timing, section labels or genre change. Decide how to handle
   an already-generated show without silently losing future hand edits.
-  Generated timecode shows now use content and location identity rather than filename alone; legacy shows are
-  retained, not reassigned. Preserving future hand-edited cues across regeneration remains open.
+  A running show checks a song when it is loaded onto a deck, and after a save once the song is no longer heard.
+  Generated timecode shows use content and location identity rather than filename alone; legacy shows are retained,
+  not reassigned. Decision: future hand-edited cues are stored in their own layer, like section edits, never inside
+  the generated show, so regeneration cannot overwrite them. The lighting editor must follow this.
 - [x] Add focused tests for persistence, precedence, stale caches, missing/moved files and unchanged behavior when
   no overrides exist. Deliver a small vertical slice proving a saved correction affects a real show.
 
