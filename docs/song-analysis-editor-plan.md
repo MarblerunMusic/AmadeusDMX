@@ -24,9 +24,11 @@ capabilities.
   selection are in [`beats.py`](../amadeus/audio/beats.py). This is not yet a user-editable DJ beatgrid.
 - [`form.py`](../amadeus/audio/form.py) distinguishes song and club form. Song phrase parts currently include
   intro, verse, prechorus, chorus, bridge, instrumental, drop and outro. Separately, the director's section
-  vocabulary includes intro, groove, buildup, drop, breakdown, outro, verse, prechorus, chorus, bridge and
-  instrumental. Prechorus and instrumental keep their own names in shows; shared lighting behaviors start from
-  buildup and groove respectively. Song parts and lighting sections remain related but distinct concepts.
+  vocabulary includes intro, groove, buildup, drop, breakdown, outro, verse, verse 2, prechorus, chorus, bridge,
+  middle, instrumental and instrumental 2. Verse 2 and instrumental 2 are intended to feel more intense than
+  their originals but less intense than a chorus; middle is a slow, usually instrumental part a little quieter
+  than a verse. Instrumental is groovy but less full than groove. Lighting also follows the music's actual energy.
+  Song parts and lighting sections remain related but distinct concepts.
 - [`genre.py`](../amadeus/audio/genre.py) defines cinematic, classical, ambient, EDM, chill, house, techno, trance,
   psytrance, hardstyle, hardcore, drum and bass, dubstep, hip-hop, R&B, pop, rock, metal, reggaeton, cumbia,
   afrobeats, amapiano, Latin, disco, funk and jazz. Genre can also be unknown. A per-track manual choice already
@@ -88,16 +90,49 @@ capabilities.
   show when regeneration is needed: keep the original and let the user explicitly choose or reconcile a regenerated
   version rather than silently overwrite it. This preservation policy is not implemented yet.
 
+### Planned song identity and recovery
+
+The user chose automatic embedded IDs during preparation, with a separate fallback when a file cannot be tagged.
+This is a design for future implementation; the current app does not write these tags.
+
+- A versioned Amadeus ID identifies a set of edits, not the audio itself. Store it in a dedicated custom metadata
+  field without changing other tags or the sound. Copies inherit the ID; making a copy independent assigns that
+  file a new ID and copies its selected edits and show without changing the others. Future manual lighting edits
+  must remain independent too. Existing byte-identical copies without IDs should be associated with the same
+  identity when safely recognizable.
+- Keep a durable, versioned local catalog of IDs, known locations, audio fingerprints, edit scopes and references
+  to generated data. A location is a hint, never proof that the file is the same song. Renames, moves, unavailable
+  removable or network drives, and deletion must not delete edits or generated shows. When a file returns, check
+  its identity again. A copy whose embedded ID was stripped can be suggested for recovery, not silently matched.
+- Check the audio separately from the tag and pathname, using a versioned, deterministic audio-content fingerprint
+  that ignores metadata. An ID with mismatched or unverifiable audio must not automatically inherit edits or
+  cached audio; show a conflict and require an explicit user choice. Re-encoded or materially changed audio may
+  need reanalysis and user review of timed edits. A same-path replacement must never inherit the previous song.
+- Before tagging an existing song, migrate or retain its current shared and copy-specific sections, genre choices
+  and references to existing caches and shows. The act of adding a tag must not make its own existing edits
+  disappear. Cache reuse must also validate the audio, analysis/model versions and all relevant settings; an ID
+  alone is insufficient. Preserve manually edited future shows rather than overwriting them on regeneration.
+- Write only when the file is writable and its format supports a verified, non-destructive custom tag. Coordinate
+  concurrent preparation and editing, detect changes made during the operation, preserve unrelated metadata and
+  file attributes, and verify both the new tag and unchanged audio before considering the operation successful.
+  Do not overwrite another process's changes. If safe writing or verification is unavailable, leave the original
+  untouched, retain the separate catalog identity, and clearly report that the file could not be tagged.
+- Unknown versions, duplicate IDs with different audio, corrupt records and ambiguous matches must be reported,
+  not silently resolved. Recovering a candidate must preserve its original record and avoid overwriting existing
+  independent edits. Test format and DJ-software interoperability, cancellation, read-only media, interrupted
+  writes, copies, hard links, changed tags/audio, migrations and concurrent updates before enabling tag writes.
+
 ## Phased checklist
 
 ### 0. Agree the first milestone
 
 - [x] Choose the first app platform: Windows first, then Mac.
-- [ ] Confirm VirtualDJ is the first DJ library; list other desired DJ applications and platforms.
-- [ ] Review the existing sections above with the user and agree on additions and their lighting meaning before
-  building the section picker.
-- [ ] Review the existing genres with the user; agree which additional genres need distinct lighting styles rather
-  than just aliases or display labels.
+- [x] Confirm VirtualDJ is the first DJ library; add djay Pro and Mixxx later, Windows first. Decide on Mac
+  support for those libraries later.
+- [x] Review the existing sections above with the user and agree on additions and their lighting meaning. Add
+  verse 2, instrumental 2 and middle, and make instrumental less full than groove.
+- [x] Review the existing genres with the user. The current selection is sufficient for now; no additions were
+  requested.
 - [x] Decide when edits apply to a playing song: on its next load for the first version.
 - [x] Decide how identical files share edits: share by default, with an independent per-copy override.
 
@@ -119,9 +154,10 @@ capabilities.
   Choose the original location; the original and shared records remain unchanged. Recovery for changed bytes remains open.
 - [x] Trace the existing analysis, genre override, stems and plan/timecode cache paths end to end, including decoded
   audio and existing tracks. The current flow and unresolved identity risks are recorded above.
-- [ ] Design versioned, durable per-track manual edits separately from disposable analysis caches. Define how files
-  moved, renamed, replaced, duplicated, deleted or on removable/network drives are identified and recovered; never
-  silently apply an edit to the wrong recording.
+- [x] Design versioned, durable per-track manual edits separately from disposable analysis caches. The planned ID,
+  catalog, audio verification and recovery policy above covers moved, renamed, replaced, duplicated, deleted and
+  unavailable files; implementing and verifying that design is still needed.
+- [ ] Implement and verify the planned embedded IDs, catalog, audio checks, existing-data migration and recovery.
 - [x] Define how detected data and individual manual corrections combine, how to reset to automatic, and how
   reanalysis, stem completion, model upgrades and genre changes preserve user work.
 - [ ] Apply overrides consistently before every relevant live, single-track and timecode planning path. Recompute
@@ -222,7 +258,7 @@ capabilities.
 - [ ] Complete section editing beyond the Windows features above: create sections outside the analysed form,
   settle full-song coverage and review the section vocabulary and lighting meanings with the user.
   Windows now extends the first and last displayed sections to the track edges; sections can be split and moved
-  freely outside the analysed beatgrid, without inventing beats. The vocabulary review remains open.
+  freely outside the analysed beatgrid, without inventing beats. The section vocabulary has been reviewed.
 - [x] Make edits work even where a musical section boundary does not match an existing computed phrase; preserve
   or recalculate the features and relationships needed by the director rather than merely changing a visual label.
 - [ ] Verify save/reopen, edit plus reanalysis, genre changes, first/last boundaries, and audible alignment on real
@@ -261,13 +297,14 @@ capabilities.
 - [x] On Windows, load genre choices and estimates progressively in the song list without opening each picker.
   Refresh estimates after preparation, keep visible identical copies in sync, and pause background loading while
   a show or preparation is running.
-- [ ] Bring the genre controls to Mac and review any additional genre choices with the user.
+- [ ] Bring the genre controls to Mac. The user considers the current genre selection sufficient for now.
 - [x] Verify the chosen genre is respected by live set-genre behavior and single-track/timecode generation, including
   its effect on song-vs-club form and cached shows, without overwriting manual section edits.
   A deliberately selected named show still takes precedence for lighting style, without changing the saved genre or
   manual sections. Changes to a running show apply on the next load as agreed above.
-- [ ] Add agreed genres in small groups with real lighting behavior, detection/mapping where appropriate,
-  localization and tests; distinguish musical genre from a selectable lighting style or named show.
+- [x] Review additional genre choices with the user; none are requested for now. Future additions need real
+  lighting behavior, detection/mapping where appropriate, localization and tests, and should distinguish musical
+  genre from a selectable lighting style or named show.
 
 ### 7. Finish and validate
 

@@ -13,6 +13,7 @@ import numpy as np
 from amadeus.audio import ramps
 from amadeus.audio.model import Analysis
 from amadeus.director.decision import Decision
+from amadeus.director.vocabulary import section_rank
 
 NAME = "cinematic"
 
@@ -24,6 +25,8 @@ class CinematicDirector:
         p = a.phrases[i]
         loud = np.array([q.loudness_pct for q in a.phrases])
         rank = float(np.mean(loud <= p.loudness_pct))  # 0 = the quietest part of the track, 1 = the loudest
+        contrast = any(q.manual_section in ("verse2", "instrumental2") for q in a.phrases)
+        rank = section_rank(rank, p.manual_section or p.part, contrast)
         pos = p.start / a.duration
         rising = p.loudness_slope_db > 1.5 or (
             i + 1 < len(a.phrases) and a.phrases[i + 1].loudness_pct > p.loudness_pct + 20
@@ -44,7 +47,7 @@ class CinematicDirector:
             section, palette = ramped, "warm" if ramped == "buildup" else "ice"
         if p.manual_section:
             section = p.manual_section
-            palette = {"intro": "ice", "outro": "ice", "breakdown": "ice", "bridge": "ice",
+            palette = {"intro": "ice", "outro": "ice", "breakdown": "ice", "bridge": "ice", "middle": "ice",
                        "drop": "fire"}.get(section, "warm")  # fmt: skip
         return Decision(
             i, p.start, p.end, section, palette,

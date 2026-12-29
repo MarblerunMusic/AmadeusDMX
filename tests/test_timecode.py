@@ -36,6 +36,18 @@ def test_new_section_names_keep_their_timecode_choreography():
     assert parts[3].rank > parts[0].rank
 
 
+def test_song_section_levels_follow_the_requested_order():
+    edges = np.arange(7, dtype=float)
+    names = ["middle", "verse", "verse2", "instrumental", "instrumental2", "chorus"]
+    score = scorelib.Score({}, edges, 6.0)
+    roles = choreo.Roles([], [], [])
+    sections = [(float(i), float(i + 1), name) for i, name in enumerate(names)]
+    parts = choreo.parts(score, roles, sections, edges, np.full(6, 0.6), feel=0.4)
+    rank = {p.name: p.rank for p in parts}
+    assert rank["middle"] < rank["verse"] < rank["verse2"] < rank["chorus"]
+    assert rank["instrumental"] < rank["instrumental2"] < rank["chorus"]
+
+
 def tones(seq, length):
     x = np.zeros(int(length * SR), np.float32)
     for t, d, m in seq:

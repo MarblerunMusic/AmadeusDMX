@@ -273,6 +273,9 @@ class TimecodeMixin(LightshowMixin):
             parts.append(("manual_genre", self.a.genre))
         if getattr(self.a, "lighting_grid_signature", ""):
             parts.append(("lighting_grid", self.a.lighting_grid_signature))
+        if any(p.manual_section in ("instrumental", "instrumental2", "verse2", "middle")
+               or p.part == "instrumental" for p in self.a.phrases):
+            parts.append("songparts2")
         return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:12]
 
     @property

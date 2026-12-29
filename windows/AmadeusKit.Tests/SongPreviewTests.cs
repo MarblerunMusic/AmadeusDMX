@@ -53,7 +53,7 @@ public sealed class SongPreviewTests
     [Fact]
     public void EverySongSectionHasADistinctColor()
     {
-        string[] names = ["intro", "verse", "prechorus", "chorus", "bridge", "instrumental",
+        string[] names = ["intro", "verse", "verse2", "prechorus", "chorus", "bridge", "middle", "instrumental", "instrumental2",
             "drop", "outro", "groove", "buildup", "breakdown"];
         for (var i = 0; i < names.Length; i++)
             for (var j = i + 1; j < names.Length; j++)

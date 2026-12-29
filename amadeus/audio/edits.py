@@ -25,10 +25,13 @@ SECTION_NAMES = frozenset(
     (
         "intro",
         "verse",
+        "verse2",
         "prechorus",
         "chorus",
         "bridge",
         "instrumental",
+        "instrumental2",
+        "middle",
         "drop",
         "outro",
         "groove",

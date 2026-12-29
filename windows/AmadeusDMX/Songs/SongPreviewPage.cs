@@ -68,7 +68,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         _genre.Dirty || _state is { } state && _confirmed is { } saved && !SongFormEditor.SameEdits(state, saved);
 
     static readonly string[] SectionTypes =
-        ["intro", "verse", "prechorus", "chorus", "bridge", "instrumental", "drop", "outro", "groove", "buildup", "breakdown"];
+        ["intro", "verse", "verse2", "prechorus", "chorus", "bridge", "middle", "instrumental", "instrumental2",
+         "drop", "outro", "groove", "buildup", "breakdown"];
 
     public FrameworkElement Build()
     {
@@ -1257,8 +1258,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
 
     static string SectionName(string name) => name switch
     {
-        "intro" => L("Intro"), "verse" => L("Verse"), "prechorus" => L("Prechorus"),
-        "chorus" => L("Chorus"), "bridge" => L("Bridge"), "instrumental" => L("Instrumental"),
+        "intro" => L("Intro"), "verse" => L("Verse"), "verse2" => L("Verse 2"), "prechorus" => L("Prechorus"),
+        "chorus" => L("Chorus"), "bridge" => L("Bridge"), "middle" => L("Middle"),
+        "instrumental" => L("Instrumental"), "instrumental2" => L("Instrumental 2"),
         "drop" => L("Drop"), "outro" => L("Outro"), "groove" => L("Groove"),
         "buildup" => L("Buildup"), "breakdown" => L("Breakdown"), _ => L("Phrase"),
     };

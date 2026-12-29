@@ -22,17 +22,30 @@ SECTIONS = [
     ("outro", "Elements leaving and energy falling: the track ends or is being mixed out."),
     # the parts of a song (a track with verses and choruses: rock, pop, a singer-songwriter, hip-hop)
     ("verse", "A song's verse: the singer tells the story over the band, the quieter sung part between choruses."),
+    ("verse2", "A stronger second verse: more intensity than a verse, but less than a chorus."),
     ("prechorus", "A pre-chorus: a song part that builds anticipation into the chorus without becoming a dance drop."),
     ("chorus", "A song's chorus: the hook everybody sings, the big, open part (bigger than a verse, not a drop)."),
     ("bridge", "A song's bridge: the one part unlike the others, late in the song, before the last chorus."),
-    ("instrumental", "An instrumental passage: the instruments or melody lead without singing; follow its energy."),
+    ("instrumental", "An instrumental passage: groovy, but less full than the main groove."),
+    ("instrumental2", "A stronger instrumental passage: more intense than instrumental, but less than a chorus."),
+    ("middle", "A slow middle passage, usually without vocals, slightly quieter than a verse."),
 ]
-SONG_SECTIONS = ("verse", "prechorus", "chorus", "bridge", "instrumental")
+SONG_SECTIONS = ("verse", "verse2", "prechorus", "chorus", "bridge", "instrumental", "instrumental2", "middle")
 
 
 def section_family(section: str) -> str:
     """Existing lighting behaviors shared by the new song sections."""
-    return {"prechorus": "buildup", "instrumental": "groove"}.get(section, section)
+    return {"prechorus": "buildup", "instrumental": "groove", "instrumental2": "groove",
+            "verse2": "verse", "middle": "bridge"}.get(section, section)
+
+
+def section_rank(rank: float, section: str, contrast: bool = False) -> float:
+    """Gently shape a phrase's relative loudness for its song-section feel."""
+    bias = {"verse2": 0.04, "instrumental": -0.07, "instrumental2": -0.02, "middle": -0.08}
+    if contrast:
+        bias["chorus"] = 0.08
+    return max(0.0, min(1.0, rank + bias.get(section, 0.0)))
+
 
 PALETTES = {  # value: (description, RGB colours 0..1). Colour 0 = base, colour 2 = accent.
     "warm": (

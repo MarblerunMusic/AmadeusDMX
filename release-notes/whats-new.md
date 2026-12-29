@@ -13,6 +13,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** choose **Verse 2**, **Instrumental 2** and **Middle** in the song editor for their own lighting feel.
+- **Instrumental** sections now have a groovy lighting feel that's less full than a groove.
 - **Windows:** the song editor shows and snaps to a supported **VirtualDJ** beatgrid, which also times the lights by default. Switch lighting back to Amadeus analysis in *Settings › Integrations*. Fluid grids fall back to Amadeus for now.
 - **Windows:** edit song sections all the way to the beginning and end of the waveform. Outside the analysed beatgrid, split and move sections freely.
 - Saved sections near the beginning or end of a song now change the lights only over their chosen intervals.
@@ -77,6 +79,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** elige **Verso 2**, **Instrumental 2** y **Parte central** en el editor de canciones para darles su propio estilo de iluminación.
+- Las secciones **Instrumental** ahora tienen un estilo rítmico de iluminación menos intenso que una sección de ritmo.
 - **Windows:** el editor de canciones muestra y se ajusta a una cuadrícula de pulsos compatible de **VirtualDJ**, que también marca el ritmo de las luces por defecto. Vuelve al análisis de Amadeus en *Configuración › Integraciones*. Por ahora, las cuadrículas fluidas usan el análisis de Amadeus.
 - **Windows:** edita secciones hasta el principio y el final de la forma de onda. Fuera de la cuadrícula de pulsos analizada, divide y mueve secciones libremente.
 - Las secciones guardadas cerca del principio o del final de una canción ahora cambian las luces solo durante los intervalos elegidos.

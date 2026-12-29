@@ -96,6 +96,9 @@ def _sections_key(a) -> str:
     if any(p.manual_section in ("prechorus", "instrumental") or p.part in ("prechorus", "instrumental")
            for p in a.phrases):
         key += "-songparts1"
+    if any(p.manual_section in ("instrumental", "instrumental2", "verse2", "middle")
+           or p.part == "instrumental" for p in a.phrases):
+        key += "-songparts2"
     if getattr(a, "genre_source", "") == "you":
         key += f"-g{a.genre}"
     if getattr(a, "lighting_grid_signature", ""):
