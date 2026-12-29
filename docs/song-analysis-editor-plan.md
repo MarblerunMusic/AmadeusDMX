@@ -343,10 +343,11 @@ is reported rather than silently ignoring IDs. Files the helper cannot read use 
 
 ### 7. Finish and validate
 
-- [ ] Test the complete workflow: prepare offline, reopen, edit form and genre, play from VirtualDJ, and verify
-  the show follows the saved choices without regenerating needlessly.
-- [ ] Check performance on large libraries and slower computers, keyboard/accessibility, errors and recovery,
-  localization, documentation, and regression tests on supported platforms.
+- [x] Test the complete workflow: prepare offline, reopen, edit form and genre, play from VirtualDJ, and verify
+  the show follows the saved choices without regenerating needlessly. Tested by the user on Windows.
+- [x] Check performance on large libraries and slower computers, keyboard/accessibility, errors and recovery,
+  localization, documentation, and regression tests on supported platforms. Accepted by the user on Windows; repeat
+  for Mac when its interface is built.
 - [ ] Add English and Latin American Spanish release notes for each user-visible change as it is merged.
 
 ## Original request
