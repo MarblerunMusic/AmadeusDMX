@@ -51,6 +51,13 @@ public static class SongFormEditor
         return nearest;
     }
 
+    public static double SnapOrFree(double[] beats, double time, double start, double end)
+    {
+        if (beats.Length > 0 && time >= beats[0] && time <= beats[^1]
+            && NearestBeat(beats, time, start, end) is { } beat) return beat;
+        return Math.Clamp(time, start, end);
+    }
+
     public static SongFormState Label(SongFormState state, SongPreviewSection[] automatic, double duration,
         int[] selected, string?[] names)
     {
@@ -67,8 +74,9 @@ public static class SongFormEditor
         return State(automatic, edits, duration, state.Labels);
     }
 
+    /// Cuts each selected section at <paramref name="at"/> (snapped to a beat), or in half.
     public static SongFormState Split(SongFormState state, SongPreviewSection[] automatic, double duration,
-        double[] beats, int[] selected)
+        double[] beats, int[] selected, double? at = null)
     {
         if (selected.Length == 0) throw new InvalidOperationException("Select sections.");
         var edits = state.Edits;
@@ -79,8 +87,8 @@ public static class SongFormEditor
             var start = Math.Max(0, section.Start);
             var end = Math.Min(duration, section.End);
             if (string.IsNullOrEmpty(section.Name)) throw new InvalidOperationException("Choose a section type first.");
-            var middle = NearestBeat(beats, (start + end) / 2, start + MinLength, end - MinLength)
-                ?? throw new InvalidOperationException("There is no beat inside this section to split on.");
+            if (end - start < 2 * MinLength) throw new InvalidOperationException("A section must be at least 0.1 seconds long.");
+            var middle = SnapOrFree(beats, at ?? (start + end) / 2, start + MinLength, end - MinLength);
             edits = Replace(edits, start, end,
                 [new SongEditInterval(start, middle, section.Name), new SongEditInterval(middle, end, section.Name)]);
             labels = ReplaceLabels(labels, start, end, section.Label is { } text

@@ -68,6 +68,8 @@ if (-not $NoBuild) {
 
     # Amadeus DMX: the engine and its Python beside the exe
     $dmx = Join-Path $Out 'AmadeusDMX'
+    dotnet publish (Join-Path $Here 'AmadeusTags\AmadeusTags.csproj') -c Release -r win-x64 --self-contained `
+        -o (Join-Path $dmx 'tags') --nologo -v quiet
     if ($Release) { & (Join-Path $Here 'bundle-engine.ps1') $dmx }
     $feed = $Apps[0].Feed
     Write-Host "Built $dmx\AmadeusDMX.exe ($Version$(if ($Release) { ', engine inside' })$(if ($Release -and $feed) { ", updates from $feed" }))"

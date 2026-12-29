@@ -68,13 +68,20 @@ section.
 
 ## The file
 
-`config/shows/<track>.<set-on-rig>.timecode.json` (`amadeus/timecode/tape.py`): what the show was written from
+`config/shows/<track>.<track-identity>.<set-on-rig>.timecode.json` (`amadeus/timecode/tape.py`): what the show was written from
 (`score`, `roles`, the plan's `sections`, and every bar's layers in `bars`), the base's `fades` (per wash family: its lights and key
 points `[time, level, r, g, b]`), the `cues` (each: `t` seconds, `ids` the lights, `lv` level, `hold`, `rel`
 release, `c` colour, `lane`), the heads' `moves` (time, picture, moved to in the dark or not) and the
 `pictures`. Its `key` covers what it was written for (the track's sections, the rig's lights and where they
 hang, the flash limits): when that changes the show is written again. With `--bake`, the `.dmx.npz` beside it has
 every frame's DMX per universe (`u1`, `u2`, …) at the rig's Art-Net rate (`fps`).
+
+The track identity includes the original file's content and location, including when a decoded copy is used.
+Same-named songs and independently edited copies therefore have separate shows; moving a file or changing its
+bytes causes a new show to be written. Older shows without this identity remain untouched, but are not automatically
+reused because their filename alone cannot identify the original recording. A new show is generated on first use.
+Show-key changes can still rewrite the current generated show, so preserving future hand-edited cues on regeneration
+requires a separate design.
 
 ## Measuring it
 

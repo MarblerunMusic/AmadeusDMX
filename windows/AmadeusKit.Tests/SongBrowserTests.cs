@@ -71,4 +71,68 @@ public sealed class SongBrowserTests
         Assert.ThrowsAny<IOException>(() => store.Add([], t.Root));
         Assert.Equal("", File.ReadAllText(Path.Combine(t.Root, "not-a-directory")));
     }
+
+    [Fact]
+    public void PreparationStatusAcceptsSpecificCacheProblemsAndRejectsUnknownOnes()
+    {
+        const string json = """[{"path":"song.wav","analysis":"stale","stems":"incomplete","error":null}]""";
+        var result = Assert.Single(SongPreparationStatuses.Parse(json, ["song.wav"]));
+        Assert.Equal("stale", result.Analysis);
+        Assert.Equal("incomplete", result.Stems);
+        Assert.Throws<System.Text.Json.JsonException>(() =>
+            SongPreparationStatuses.Parse(json.Replace("incomplete", "unknown"), ["song.wav"]));
+        Assert.Throws<System.Text.Json.JsonException>(() => SongPreparationStatuses.Parse(json, ["other.wav"]));
+    }
+
+    [Fact]
+    public void PreparationStorageValidatesPathsSizesAndUnavailableSpace()
+    {
+        const string json = """{"files":[{"path":"song.wav","stem_bytes":123,"error":null}],"free_bytes":456,"free_error":null}""";
+        var estimate = SongStorageEstimate.Parse(json, ["song.wav"]);
+        Assert.Equal(123, Assert.Single(estimate.Files).StemBytes);
+        Assert.Equal(456, estimate.FreeBytes);
+        Assert.Throws<System.Text.Json.JsonException>(() => SongStorageEstimate.Parse(json, ["other.wav"]));
+        Assert.Throws<System.Text.Json.JsonException>(() => SongStorageEstimate.Parse(json.Replace("123", "-1"), ["song.wav"]));
+        Assert.Throws<System.Text.Json.JsonException>(() => SongStorageEstimate.Parse(json.Replace("456", "null"), ["song.wav"]));
+        Assert.Throws<System.Text.Json.JsonException>(() => SongStorageEstimate.Parse(json.Replace(@",""stem_bytes"":123", ""), ["song.wav"]));
+        var unavailable = json.Replace("456", "null").Replace(@"""free_error"":null", @"""free_error"":""disk unavailable""");
+        Assert.Equal("disk unavailable", SongStorageEstimate.Parse(unavailable, ["song.wav"]).FreeError);
+    }
+
+    [Fact]
+    public async Task PreparationStorageReadsARealFileWithoutCreatingACache()
+    {
+        var root = EditorWorkspace.RepoRoot;
+        var python = Environment.GetEnvironmentVariable("AMADEUS_TEST_PYTHON") ?? Workspace.VenvPython(root);
+        if (!File.Exists(python)) return;
+        using var temp = new TempWorkspace();
+        var song = Path.Combine(temp.Root, "song.wav");
+        using (var writer = new BinaryWriter(File.Create(song)))
+        {
+            writer.Write("RIFF"u8); writer.Write(36 + 16000); writer.Write("WAVEfmt "u8);
+            writer.Write(16); writer.Write((short)1); writer.Write((short)1);
+            writer.Write(8000); writer.Write(16000); writer.Write((short)2); writer.Write((short)16);
+            writer.Write("data"u8); writer.Write(16000); writer.Write(new byte[16000]);
+        }
+        var workspace = new Workspace(root, temp.Root, python);
+        var estimate = await SongStorageEstimate.Read(workspace, [song], CancellationToken.None);
+        Assert.Equal(176400, Assert.Single(estimate.Files).StemBytes);
+        Assert.True(estimate.FreeBytes > 0);
+        Assert.False(Directory.Exists(Path.Combine(temp.Root, ".cache")));
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => SongStorageEstimate.Read(workspace, [song], cancelled.Token));
+    }
+
+    [Fact]
+    public void PreparationStorageTotalsExcludeCachedAndUnrequestedRetrySteps()
+    {
+        var estimate = new SongStorageEstimate(
+            [new("cached.wav", 0, null), new("new.wav", 1200, null), new("unknown.wav", null, null)], 5000, null);
+        Assert.Equal((1200m, 1), estimate.InstrumentTotals());
+        Assert.Equal((0m, 1), estimate.InstrumentTotals(
+            new HashSet<string>(["cached.wav", "unknown.wav"], StringComparer.OrdinalIgnoreCase)));
+        Assert.Equal((0m, 0), estimate.InstrumentTotals(new HashSet<string>()));
+    }
 }

@@ -48,7 +48,8 @@ public sealed record SongPreviewData(
     [property: JsonPropertyName("bars")] int[] Bars,
     [property: JsonPropertyName("form")] string Form,
     [property: JsonPropertyName("error")] string? Error,
-    [property: JsonPropertyName("snapshot")] SongEditSnapshot? Snapshot);
+    [property: JsonPropertyName("snapshot")] SongEditSnapshot? Snapshot,
+    [property: JsonPropertyName("grid_status")] string GridStatus = "missing");
 
 public enum SongSectionOperation { Split, Move, Merge }
 
@@ -60,7 +61,8 @@ public sealed record SongEditResult(
 public sealed record SongScopeResult(
     [property: JsonPropertyName("ok")] bool Ok,
     [property: JsonPropertyName("sections")] SongPreviewSection[] Sections,
-    [property: JsonPropertyName("saved")] SongLoadedEdits? Saved);
+    [property: JsonPropertyName("saved")] SongLoadedEdits? Saved,
+    [property: JsonPropertyName("content")] string? Content = null);
 
 public sealed record SongRecoveryCandidate(
     [property: JsonPropertyName("location")] string Location,
@@ -166,7 +168,7 @@ public static class SongPreview
         if (!result.Ok || result.Sections is null
             || result.Sections.Any(s => s is null || !double.IsFinite(s.Start) || !double.IsFinite(s.End)
                 || s.Start >= s.End || s.Name is null || s.Label is { Length: > 200 })
-            || !ValidSnapshot(snapshot with { Saved = result.Saved })
+            || !ValidSnapshot(snapshot with { Content = result.Content ?? snapshot.Content, Saved = result.Saved })
             || (result.Saved?.Scope ?? "shared") != scope)
             throw new JsonException("Invalid section scope response.");
         return result;
@@ -258,6 +260,7 @@ public static class SongPreview
             || data.Bars.Any(b => b < 0 || b >= data.Beats.Length)
             || data.Bars.Zip(data.Bars.Skip(1), (a, b) => a >= b).Any(invalid => invalid)
             || data.Form is not ("missing" or "ready" or "error")
+            || data.GridStatus is not ("virtualdj" or "virtualdj_fluid" or "missing" or "unsupported" or "stale" or "invalid" or "ambiguous" or "error")
             || data.Form == "ready" && !ValidSnapshot(data.Snapshot)
             || data.Sections.Concat(data.Automatic).Any(s => s is null || !double.IsFinite(s.Start) || !double.IsFinite(s.End)
                 || s.Start >= s.End || s.Name is null || s.Label is { Length: > 200 }))

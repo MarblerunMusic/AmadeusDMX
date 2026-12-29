@@ -46,6 +46,7 @@ import numpy as np
 
 from amadeus.audio import form as formlib
 from amadeus.audio import notes as notelib
+from amadeus.audio import song_identity
 from amadeus.audio import stems as stemlib
 from amadeus.audio.genre import BEATLESS, CINEMATIC_GROOVE
 from amadeus.director.lightshow import ranks
@@ -248,7 +249,8 @@ class TimecodeMixin(LightshowMixin):
         parts = [
             PROGRAM_VERSION,
             scorelib.VERSION,
-            str(self.a.path),
+            # (a tagged song keeps its show when it is moved or its tags are edited)
+            song_identity.cache_token(getattr(self.a, "original_path", "") or self.a.path) or str(self.a.path),
             # (a track played from a DJ deck is written first from the whole mix, again once it is separated)
             bool(self.a.path and Path(self.a.path).exists() and stemlib.separated(self.a.path)),
             notelib.available(),  # written without the note model: again once it is there
@@ -271,6 +273,11 @@ class TimecodeMixin(LightshowMixin):
             parts.append(plan_signature(self.a))
         if getattr(self.a, "genre_source", "") == "you":
             parts.append(("manual_genre", self.a.genre))
+        if getattr(self.a, "lighting_grid_signature", ""):
+            parts.append(("lighting_grid", self.a.lighting_grid_signature))
+        if any(p.manual_section in ("instrumental", "instrumental2", "verse2", "middle")
+               or p.part == "instrumental" for p in self.a.phrases):
+            parts.append("songparts2")
         return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:12]
 
     @property
@@ -321,7 +328,8 @@ class TimecodeMixin(LightshowMixin):
             return super()._cine_events()
         self._cine_pictures()  # (the moves name them: made before the cinematic program would)
         key = self.tc_key()
-        path = tape.path_for(self.a.path, self.rig)
+        original = getattr(self.a, "original_path", "")
+        path = tape.path_for(original or self.a.path, self.rig, require_file=bool(original))
         saved = None if self.tc_rebuild else tape.load(path, key)
         self.tc_from = "saved" if saved is not None else "written"
         if saved is None:

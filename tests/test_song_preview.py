@@ -248,6 +248,34 @@ def boundary_track(tmp_path, monkeypatch):
     return song, tmp_path
 
 
+@pytest.mark.parametrize("edge", ["start", "before", "first", "last", "after", "end"])
+def test_preview_and_saved_edits_cover_the_song_edges(boundary_track, edge):
+    song, cache = boundary_track
+    a = synthetic_analysis()
+    first, last = a.phrases[0], a.phrases[-1]
+    intervals = {
+        "start": (0.0, 0.2),
+        "before": (0.1, 0.2),
+        "first": (first.start, first.end),
+        "last": (last.start, last.end),
+        "after": (a.duration - 0.2, a.duration - 0.1),
+        "end": (a.duration - 0.2, a.duration),
+    }
+    start, end = intervals[edge]
+    preview = song_preview.preview(song, cache)
+    assert preview["sections"][0]["start"] == 0
+    assert preview["sections"][-1]["end"] == a.duration
+    changed = [{"start": start, "end": end, "name": "prechorus"}]
+    saved = song_section_edit.replace(song, preview["snapshot"], preview["sections"], changed, cache)
+    reopened = song_preview.preview(song, cache)
+    assert saved["sections"] == reopened["sections"]
+    assert reopened["sections"][0]["start"] == 0
+    assert reopened["sections"][-1]["end"] == a.duration
+    assert [(row["start"], row["end"]) for row in reopened["sections"] if row["manual"]] == [(start, end)]
+    assert all(left["end"] == right["start"]
+               for left, right in zip(reopened["sections"], reopened["sections"][1:]))
+
+
 def test_scope_switch_preserves_copy_until_explicitly_returned_to_shared(boundary_track):
     song, cache = boundary_track
     duplicate = song.with_name("duplicate.wav")

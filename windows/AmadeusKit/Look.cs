@@ -46,7 +46,7 @@ public static class Palettes
 
 public static class Sections
 {
-    public static readonly string[] Order = ["intro", "groove", "buildup", "drop", "breakdown", "outro", "verse", "prechorus", "chorus", "bridge", "instrumental"];
+    public static readonly string[] Order = ["intro", "groove", "buildup", "drop", "breakdown", "outro", "verse", "verse2", "prechorus", "chorus", "bridge", "instrumental", "instrumental2", "middle"];
 
     public static readonly IReadOnlyDictionary<string, Vector3> Colors = new Dictionary<string, Vector3>
     {
@@ -54,6 +54,8 @@ public static class Sections
         ["drop"] = new(0.847f, 0.271f, 0.310f), ["breakdown"] = new(0.424f, 0.333f, 0.722f), ["outro"] = new(0.290f, 0.322f, 0.376f),
         ["verse"] = new(0.310f, 0.498f, 0.659f), ["chorus"] = new(0.816f, 0.439f, 0.227f), ["bridge"] = new(0.541f, 0.373f, 0.627f),
         ["prechorus"] = new(0.75f, 0.70f, 0.10f), ["instrumental"] = new(0.50f, 0.72f, 0.24f),
+        ["verse2"] = new(0.26f, 0.53f, 0.98f), ["instrumental2"] = new(0.28f, 0.85f, 0.53f),
+        ["middle"] = new(0.48f, 0.50f, 0.27f),
     };
 
     public static Vector3 Color(string s) => Colors.GetValueOrDefault(s, new Vector3(0.4f, 0.4f, 0.45f));

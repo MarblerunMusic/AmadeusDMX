@@ -9,7 +9,8 @@ public enum SongAnalysisState { Queued, Running, Complete, Failed, Cancelled }
 public enum SongPreparationKind { Audio, Instruments, ModelDownload }
 
 public sealed record SongAnalysisItem(string Path, SongAnalysisState State, string? Error = null,
-    SongPreparationKind Kind = SongPreparationKind.Audio, SongPreparationProgress? Progress = null);
+    SongPreparationKind Kind = SongPreparationKind.Audio, SongPreparationProgress? Progress = null,
+    bool Untagged = false);
 
 public sealed record SongPreparationProgress(string Stage, int? Percent);
 
@@ -41,6 +42,7 @@ public sealed class SongAnalysisQueue
     public bool WasStopped { get; private set; }
     public bool StopRequested { get { lock (_gate) return _stopRequested; } }
     public string? StopError { get; private set; }
+    public bool CanRetry => !IsRunning && _items.Any(item => item.State is SongAnalysisState.Failed or SongAnalysisState.Cancelled);
 
     public void Start(Workspace workspace, IEnumerable<string> paths, IEnumerable<SongPreparationKind>? kinds = null)
     {
@@ -54,6 +56,26 @@ public sealed class SongAnalysisQueue
 
     public void DownloadModel(Workspace workspace) =>
         StartItems(workspace, [new SongAnalysisItem("", SongAnalysisState.Queued, Kind: SongPreparationKind.ModelDownload)]);
+
+    public void RetryUnfinished()
+    {
+        Workspace workspace;
+        lock (_gate)
+        {
+            if (!CanRetry || Workspace is not { } current)
+                throw new InvalidOperationException("There are no unfinished preparation steps to retry.");
+            workspace = current;
+            for (var i = 0; i < _items.Count; i++)
+                if (_items[i].State is SongAnalysisState.Failed or SongAnalysisState.Cancelled)
+                    _items[i] = _items[i] with { State = SongAnalysisState.Queued, Error = null, Progress = null };
+            _stopRequested = false;
+            StopError = null;
+            WasStopped = false;
+            IsRunning = true;
+        }
+        Changed?.Invoke();
+        _ = Run(workspace);
+    }
 
     void StartItems(Workspace workspace, IEnumerable<SongAnalysisItem> items)
     {
@@ -84,6 +106,7 @@ public sealed class SongAnalysisQueue
                 lock (_gate)
                 {
                     if (_stopRequested) break;
+                    if (_items[index].State != SongAnalysisState.Queued) continue;
                     job = _start(workspace, _items[index].Path, _items[index].Kind);
                     _job = job;
                 }
@@ -99,6 +122,11 @@ public sealed class SongAnalysisQueue
                         {
                             if (!ReferenceEquals(_job, runningJob) || _items[jobIndex].State != SongAnalysisState.Running)
                                 return;
+                            if (progress.Stage == "untagged")
+                            {
+                                _items[jobIndex] = _items[jobIndex] with { Untagged = true };
+                                return;
+                            }
                             if (_items[jobIndex].Progress == progress) return;
                             _items[jobIndex] = _items[jobIndex] with { Progress = progress };
                         }
@@ -224,7 +252,7 @@ internal sealed class SongAnalysisProcess : ISongAnalysisJob
         var parts = line.Split(' ');
         if (parts.Length != 3 || parts[0] != "AMADEUS_PREPARATION") return false;
         var numeric = parts[1] is "audio_scan" or "instruments";
-        if (!numeric && parts[1] is not ("audio_loading" or "audio_finishing" or "instruments_loading"
+        if (!numeric && parts[1] is not ("untagged" or "audio_loading" or "audio_finishing" or "instruments_loading"
             or "instruments_finishing" or "instruments_restart")) return false;
         if (!numeric)
         {

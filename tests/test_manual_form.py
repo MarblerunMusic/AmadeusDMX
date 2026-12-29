@@ -10,7 +10,7 @@ import soundfile as sf
 
 from amadeus import pipeline, system
 from amadeus.audio import analysis, edits, form, genre, halftime, ramps, stems
-from amadeus.director import RuleDirector, direct
+from amadeus.director import RuleDirector, direct, lightshow
 from amadeus.director.cinematic import CinematicDirector
 from amadeus.director.lightshow import LightshowDirector
 from amadeus.director.llm import OpenAIDirector
@@ -18,6 +18,7 @@ from amadeus.director.prompt import build_prompt
 from amadeus.director.style import Style, style_for
 from amadeus.director.timecode import TimecodeDirector
 from amadeus.engine import Engine
+from amadeus.engine.cinematic import CinematicMixin
 from amadeus.engine.timecode import TimecodeMixin
 from amadeus.rig.loader import load_rig
 from tests.synthetic import synthetic_analysis
@@ -71,6 +72,34 @@ def test_saved_section_follows_exact_boundaries_through_planning(cached_track, d
     decision = next(d for d in plan if d.start == start)
     assert (decision.start, decision.end, decision.section) == (start, end, "breakdown")
     assert automatic.phrases[2].start == phrase.start  # the cached, automatic analysis wasn't modified
+
+
+@pytest.mark.parametrize("edge", ["start", "before", "first", "last", "after", "end"])
+def test_saved_sections_respect_track_edges_through_planning(cached_track, edge):
+    source, automatic = cached_track
+    first, last = automatic.phrases[0], automatic.phrases[-1]
+    intervals = {
+        "start": (0.0, 0.2),
+        "before": (0.1, 0.2),
+        "first": (first.start, first.end),
+        "last": (last.start, last.end),
+        "after": (automatic.duration - 0.2, automatic.duration - 0.1),
+        "end": (automatic.duration - 0.2, automatic.duration),
+    }
+    start, end = intervals[edge]
+    edits.save(edits.identify(source), edits.SongEdits(
+        automatic.duration, (edits.Section(start, end, "prechorus"),)
+    ), scope="shared")
+    a = analysis.analyze(source, cache_dir=source.parent, verbose=False)
+    rig = load_rig("tests/sets/small.json")
+    for director in (RuleDirector(), TimecodeDirector()):
+        engine = Engine(a, direct(a, director, verbose=False), rig, real_output=False)
+        if start > 0:
+            assert engine.decision_at(start - 0.01)[1].section != "prechorus"
+        assert engine.decision_at(start)[1].section == "prechorus"
+        assert engine.decision_at(end - 0.01)[1].section == "prechorus"
+        if end < automatic.duration:
+            assert engine.decision_at(end)[1].section != "prechorus"
 
 
 def test_label_changes_get_a_new_plan_and_removing_edits_restores_automatic(cached_track):
@@ -136,7 +165,7 @@ def test_a_manual_boundary_is_not_moved_earlier_by_an_automatic_pickup():
     assert a.phrases[2].pickup_beats == 0
 
 
-@pytest.mark.parametrize("section", ["verse", "prechorus", "instrumental"])
+@pytest.mark.parametrize("section", ["verse", "verse2", "prechorus", "instrumental", "instrumental2", "middle"])
 def test_model_cannot_override_the_users_section(monkeypatch, section):
     a = synthetic_analysis()
     p = a.phrases[2]
@@ -151,7 +180,7 @@ def test_model_cannot_override_the_users_section(monkeypatch, section):
     assert plan[2].section == section
 
 
-@pytest.mark.parametrize("section", ["prechorus", "instrumental"])
+@pytest.mark.parametrize("section", ["prechorus", "instrumental", "verse2", "instrumental2", "middle"])
 def test_song_sections_reach_directors_and_engine_with_exact_boundaries(cached_track, section):
     source, automatic = cached_track
     phrase = automatic.phrases[2]
@@ -160,7 +189,8 @@ def test_song_sections_reach_directors_and_engine_with_exact_boundaries(cached_t
         automatic.duration, (edits.Section(start, end, section),)
     ), scope="shared")
     a = analysis.analyze(source, cache_dir=source.parent, verbose=False)
-    assert "-songparts1" in pipeline._sections_key(a)
+    expected = "-songparts1" if section in ("prechorus", "instrumental") else "-songparts2"
+    assert expected in pipeline._sections_key(a)
     for director in (RuleDirector(), RuleDirector(style=style_for("hardstyle")),
                      TimecodeDirector(), LightshowDirector(), CinematicDirector()):
         plan = direct(a, director, verbose=False)
@@ -208,7 +238,41 @@ def test_new_song_parts_invalidate_only_affected_plan_keys():
     a.phrases[2].part = "prechorus"
     assert pipeline._sections_key(a) == old_key + "-songparts1"
     a.phrases[2].part = "instrumental"
-    assert pipeline._sections_key(a) == old_key + "-songparts1"
+    assert pipeline._sections_key(a) == old_key + "-songparts1-songparts2"
+
+
+def test_instrumental_and_second_sections_have_distinct_rule_lighting():
+    a = synthetic_analysis()
+    phrase = a.phrases[2]
+    phrase.loudness_pct = 90
+    phrase.drop_score = a.phrases[3].drop_score = 0
+    decisions = {}
+    for section in ("instrumental", "instrumental2", "verse2", "middle"):
+        phrase.manual_section = section
+        decisions[section] = RuleDirector().decide(a, 2, [])
+    assert decisions["instrumental"].intensity < decisions["instrumental2"].intensity
+    assert decisions["middle"].intensity < decisions["verse2"].intensity
+    assert decisions["instrumental"].par_base != "full"
+    assert decisions["middle"].movement in ("sweep", "circle", "nod")
+
+
+def test_song_sections_shape_lightshow_and_cinematic_orchestration():
+    a = synthetic_analysis()
+    phrase = a.phrases[2]
+    phrase.loudness_pct = sorted(p.loudness_pct for p in a.phrases)[len(a.phrases) // 2]
+    engine = CinematicMixin()
+    engine.a, engine.cine_sections = a, []
+    lightshow_ranks, cinematic_ranks = {}, {}
+    a.phrases[0].manual_section = "verse2"
+    for section in ("middle", "verse", "verse2", "instrumental", "instrumental2", "chorus"):
+        phrase.manual_section = section
+        lightshow_ranks[section] = lightshow.ranks(a)[2]
+        cinematic_ranks[section] = engine._orchestrate(2)["rank"]
+    for ranks in (lightshow_ranks, cinematic_ranks):
+        assert ranks["middle"] < ranks["verse"] < ranks["verse2"] < ranks["chorus"]
+        assert ranks["instrumental"] < ranks["instrumental2"] < ranks["chorus"]
+    phrase.manual_section = "middle"
+    assert CinematicDirector().decide(a, 2, []).palette == "ice"
 
 
 def test_drop_at_track_start_can_be_described_to_the_model():
@@ -232,6 +296,143 @@ def test_the_engine_switches_at_the_manually_chosen_boundary(cached_track):
     assert engine.decision_at(start - 0.001)[1].section != "breakdown"
     assert engine.decision_at(start)[1].section == "breakdown"
     assert engine.decision_at(end)[1].section != "breakdown"
+
+
+def test_offline_preparation_and_saved_edits_reach_real_shows(tmp_path, monkeypatch):
+    from amadeus.audio import hits, instruments, notes
+    from amadeus.show.tracks import TrackShows
+    from amadeus.timecode import build, tape
+
+    song = tmp_path / "song.wav"
+    sr = 22050
+    t = np.arange(sr * 20) / sr
+    sf.write(song, 0.5 * np.sin(2 * np.pi * 100 * t) * np.exp(-((t % 0.5) / 0.08)), sr)
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(pipeline, "CACHE", cache)
+    monkeypatch.setattr(edits, "DIR", tmp_path / "edits")
+    monkeypatch.setattr(genre, "OVERRIDES", tmp_path / "genres.json")
+    monkeypatch.setattr(stems, "STEMS_DIR", tmp_path / "stems")
+    monkeypatch.setattr(instruments, "MODELS", tmp_path / "no-models")
+    monkeypatch.setattr(instruments, "OLD_MODELS", tmp_path / "no-old-models")
+    monkeypatch.setattr(tape, "DIR", tmp_path / "shows")
+    monkeypatch.setattr(notes, "available", lambda: False)
+    monkeypatch.setattr(halftime, "heard", lambda a: False)
+    monkeypatch.setattr(genre, "from_model", lambda *args: pytest.fail("unexpected online genre lookup"))
+    load_hits = hits.load_or_detect
+    monkeypatch.setattr(hits, "load_or_detect", lambda path: load_hits(path, cache))
+
+    automatic = analysis.analyze(song, cache_dir=cache, verbose=False, cache_only=True)
+    genre.set_track_override(song, "techno")
+    start, end = 2.0, 7.0
+    track = edits.identify(song)
+    rig = load_rig("tests/sets/small.json")
+    legacy = tape.DIR / f"song.{tape.rig_id(rig)}.timecode.json"
+    legacy.parent.mkdir()
+    legacy.write_text('{"legacy":true}', encoding="utf-8")
+
+    for label in ("instrumental", "prechorus"):
+        edits.save(track, edits.SongEdits(automatic.duration, (edits.Section(start, end, label),)), scope="copy")
+        for director in ("rules", "timecode"):
+            a, plan = pipeline.get_plan(song, director, False, rig=rig)
+            assert (a.genre, a.genre_source) == ("techno", "you")
+            engine = Engine(a, plan, rig, real_output=False)
+            assert engine.decision_at(start)[1].section == label
+            assert engine.decision_at(end)[1].section != label
+            if director == "timecode":
+                assert any(s["name"] == label and s["start"] == start for s in engine.tc_tape["sections"])
+                assert tape.load(tape.path_for(song, rig))["key"] == engine.tc_tape["key"]
+
+    previous_key = engine.tc_tape["key"]
+    genre.set_track_override(song, "house")
+    analysis.analyze(song, cache_dir=cache, verbose=False, cache_only=True, _refresh=True)
+    npz, metadata = analysis.cache_paths(song, cache)
+    assert not any(p.manual_section for p in analysis._load(npz, metadata).phrases)
+    a, plan = pipeline.get_plan(song, "timecode", False, rig=rig)
+    updated = Engine(a, plan, rig, real_output=False)
+    assert (a.genre, a.genre_source) == ("house", "you")
+    assert updated.decision_at(start)[1].section == "prechorus"
+    assert updated.tc_tape["key"] != previous_key
+
+    genre.set_track_override(song, "rock")
+    shows = TrackShows(rig, "rules", cache, real_output=False)
+    monkeypatch.setattr(shows.repertoire, "apply", lambda file, style, plan, director: plan)
+    shows.set_genre.genre_for("previous.wav", "techno", "you")
+    live, live_plan = pipeline.get_plan(song, "rules", False, rig=rig, style_genre=shows._style_genre(str(song)))
+    assert (live.genre, live.genre_source, live.form, live.style) == ("rock", "you", "song", "rock")
+    shows._install(str(song), live, live_plan, "rules")
+    assert shows.shows[str(song)][2].decision_at(start)[1].section == "prechorus"
+    shows.named = "prydz-tomorrow"
+    named, named_plan = pipeline.get_plan(song, "rules", False, rig=rig, style_genre=shows._style_genre(str(song)))
+    assert (named.genre, named.form, named.style) == ("rock", "song", "prydz-tomorrow")
+    assert Engine(named, named_plan, rig, real_output=False).decision_at(start)[1].section == "prechorus"
+
+    monkeypatch.setattr(pipeline, "separate_now", lambda wav: None)
+    show_path = build.run(song, "tests/sets/small.json", quiet=True)
+    single, _ = pipeline.get_plan(song, "timecode", False, rig=rig)
+    assert (single.genre, single.form) == ("rock", "song")
+    assert any(s["name"] == "prechorus" and s["start"] == start for s in tape.load(show_path)["sections"])
+    assert tape.load(show_path)["key"] != updated.tc_tape["key"]
+
+    genre.set_track_override(song, "house")
+    edits.use_shared(track)
+    restored, _ = pipeline.get_plan(song, "rules", False, rig=rig)
+    assert restored.genre == "house"
+    assert not any(p.manual_section for p in restored.phrases)
+    assert edits.load_file(song) is None
+    assert legacy.read_text(encoding="utf-8") == '{"legacy":true}'
+
+    for edge_start, edge_end in ((0.0, 0.2), (automatic.duration - 0.2, automatic.duration)):
+        edits.save(track, edits.SongEdits(
+            automatic.duration, (edits.Section(edge_start, edge_end, "prechorus"),)
+        ), scope="copy")
+        a, plan = pipeline.get_plan(song, "timecode", False, rig=rig)
+        engine = Engine(a, plan, rig, real_output=False)
+        assert engine.decision_at((edge_start + edge_end) / 2)[1].section == "prechorus"
+        assert any(s["name"] == "prechorus" and s["start"] == edge_start and s["end"] == edge_end
+                   for s in tape.load(show_path)["sections"])
+
+
+def test_saved_choices_reach_a_running_show(tmp_path, monkeypatch):
+    from amadeus.audio import vdj_grid
+    from amadeus.show.tracks import TrackShows
+
+    song = tmp_path / "song.wav"
+    sf.write(song, np.zeros(2205), 22050)
+    monkeypatch.setattr(edits, "DIR", tmp_path / "edits")
+    monkeypatch.setattr(genre, "OVERRIDES", tmp_path / "genres.json")
+    monkeypatch.setattr(vdj_grid, "lighting_enabled", lambda: False)
+    shows = TrackShows({"fixtures": []}, "rules", tmp_path)
+    built = []
+    monkeypatch.setattr(shows.pool, "submit", lambda fn, file, *args: fn(file, *args))
+    monkeypatch.setattr(shows, "_direct", lambda file, done: built.append(file))
+    file, on_deck = str(song), {str(song)}
+    shows._note_choices(file)
+    shows.shows[file] = (SimpleNamespace(duration=0.1), [], None, "rules")
+    shows.set_genre.genre_for(file, "house", "sound")
+
+    def look(loaded, audible=frozenset()):
+        shows.looked = 0.0  # (due again)
+        shows.apply_saved(set(loaded), set(audible))
+
+    look(on_deck)
+    assert not built  # loaded, nothing saved since
+
+    genre.set_track_override(song, "techno")
+    look(on_deck, audible=on_deck)
+    assert not built  # a heard song keeps its show
+    look(on_deck)
+    assert built == [file]
+    assert shows.set_genre.genre_for(file, "techno", "you") == "techno"
+    assert shows.set_genre.recent == ["techno"]
+
+    edits.save(edits.identify(song), edits.SongEdits(0.1, (edits.Section(0.0, 0.1, "drop"),)), scope="shared")
+    look(set())  # off the decks: checked when loaded again
+    assert built == [file]
+    look(on_deck)
+    assert built == [file, file]
+    look(set())
+    look(on_deck)
+    assert built == [file, file]
 
 
 def test_timecode_cache_includes_manual_labels_even_when_the_plan_looks_the_same(monkeypatch):

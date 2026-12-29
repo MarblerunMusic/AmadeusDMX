@@ -1,5 +1,6 @@
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -111,10 +112,13 @@ def test_worker_uses_cache_only(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", ["prepare_analysis", str(tmp_path / "song.wav")])
     monkeypatch.setattr(prepare_analysis.system, "lower_priority", lambda: None)
     monkeypatch.setattr(prepare_analysis, "analyze", lambda *a, **k: calls.append((a, k)))
+    monkeypatch.setattr(prepare_analysis.song_identity, "tag_for_preparation",
+                        lambda path: calls.append(("tag", path)))
     prepare_analysis.main()
     assert calls == [
+        ("tag", str(tmp_path / "song.wav")),
         ((str(tmp_path / "song.wav"), prepare_analysis.paths.CACHE),
-         {"verbose": False, "cache_only": True, "progress": prepare_analysis.report})
+         {"verbose": False, "cache_only": True, "progress": prepare_analysis.report}),
     ]
 
 
@@ -133,3 +137,6 @@ def test_worker_prepares_a_real_file_in_its_data_folder(tmp_path):
     npz, meta = analysis.cache_paths(song, data / ".cache")
     assert npz.is_file() and meta.is_file()
     assert analysis._load(npz, meta).duration == pytest.approx(20)
+    if sys.platform == "win32":
+        with sqlite3.connect(data / "config" / "song-identities.sqlite3") as db:
+            assert db.execute("SELECT path FROM locations").fetchone() == (str(song.resolve()),)

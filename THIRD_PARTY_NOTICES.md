@@ -71,3 +71,5 @@ MilkDrop-style visuals in the web visualiser. License texts: `licenses/butterchu
   (GPL-3.0-or-later, it wraps Ableton Link), which a checkout run from source may install for Ableton Link
   (`pip install aalink`). Windows decodes M4A with its own Media Foundation, so no FFmpeg is shipped
   unless the Windows build is given one (`FFMPEG_EXE`): then that build's license applies (use an LGPL build).
+- **TagLibSharp2** (MIT, © 2025–2026 Stephen Shaw and contributors, https://github.com/decriptor/TagLibSharp2):
+  the Windows song-tagging helper uses it to read and write audio metadata. License text: `licenses/taglibsharp2-MIT.txt`.

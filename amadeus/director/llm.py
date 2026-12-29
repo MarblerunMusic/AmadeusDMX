@@ -22,12 +22,13 @@ from amadeus.director.decision import (
     Decision,
 )
 from amadeus.director.prompt import build_prompt, questions_for, shuffled_for_track, synth_riff
-from amadeus.director.rules import PART_SECTION, PER_BEAT, RuleDirector
+from amadeus.director.rules import PART_SECTION, PER_BEAT, RuleDirector, shape_song_section
 from amadeus.director.style import Style
 from amadeus.director.vocabulary import SONG_SECTIONS, VOICED
 
-CLUB_SECTION = {"verse": "groove", "prechorus": "buildup", "chorus": "groove", "bridge": "breakdown",
-                "instrumental": "groove"}  # song parts in a club track
+CLUB_SECTION = {"verse": "groove", "verse2": "groove", "prechorus": "buildup", "chorus": "groove",
+                "bridge": "breakdown", "instrumental": "groove", "instrumental2": "groove",
+                "middle": "breakdown"}  # song parts in a club track
 
 MODEL = "gpt-6-luna"
 
@@ -277,6 +278,7 @@ class OpenAIDirector:
             guarded = True
         if self.style and self.style.no_arc:  # …unless the genre's show keeps its size (hardstyle's climaxes)
             self.style.enforce(d, sum(1 for h in history if h.section == d.section))
+        shape_song_section(d)
         if guarded:
             d.source += "+guard"
         return d

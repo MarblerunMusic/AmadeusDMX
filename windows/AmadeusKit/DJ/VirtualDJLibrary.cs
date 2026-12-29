@@ -1,10 +1,13 @@
+using System.Globalization;
+using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 
 namespace AmadeusKit.DJ;
 
 public enum VirtualDJListKind { Directory, VirtualFolder, Playlist, Database }
-public enum VirtualDJTrackState { Ready, Missing, Unavailable, Unsupported, Unresolved }
+public enum VirtualDJTrackState { Ready, Missing, Disconnected, Unavailable, Unsupported, Unresolved }
 
 public sealed record VirtualDJList(string Name, string Path, VirtualDJListKind Kind, string? DriveRoot = null);
 public sealed record VirtualDJTrack(string Name, string Reference, string? Path, VirtualDJTrackState State, string? Error = null);
@@ -18,7 +21,8 @@ public static class VirtualDJLibrary
         var result = new List<VirtualDJList>();
         var database = System.IO.Path.Combine(home, "database.xml");
         if (File.Exists(database)) result.Add(new("Main database", database, VirtualDJListKind.Database));
-        foreach (var (name, folder) in new[] { ("Virtual folders", "Folders"), ("Playlists", "Playlists"), ("My Lists", "MyLists") })
+        foreach (var (name, folder) in new[] { ("Virtual folders", "Folders"), ("Playlists", "Playlists"),
+            ("My Lists", "MyLists"), ("History", "History") })
         {
             var path = System.IO.Path.Combine(home, folder);
             if (Directory.Exists(path)) result.Add(new(name, path, VirtualDJListKind.Directory));
@@ -32,10 +36,11 @@ public static class VirtualDJLibrary
         return result;
     }
 
+    /// VirtualDJ's own order where it keeps one, then by name. History sessions are newest first.
     public static List<VirtualDJList> Children(string directory)
     {
         var folders = Directory.EnumerateDirectories(directory)
-            .Select(path => new VirtualDJList(System.IO.Path.GetFileName(path), path, VirtualDJListKind.Directory));
+            .Select(path => new VirtualDJList(FolderName(path), path, VirtualDJListKind.Directory));
         var lists = Directory.EnumerateFiles(directory).Select(path => (path, ext: System.IO.Path.GetExtension(path)))
             .Where(item => item.ext.Equals(".vdjfolder", StringComparison.OrdinalIgnoreCase)
                 || item.ext.Equals(".m3u", StringComparison.OrdinalIgnoreCase)
@@ -43,8 +48,32 @@ public static class VirtualDJLibrary
             .Select(item => new VirtualDJList(System.IO.Path.GetFileNameWithoutExtension(item.path), item.path,
                 item.ext.Equals(".vdjfolder", StringComparison.OrdinalIgnoreCase)
                     ? VirtualDJListKind.VirtualFolder : VirtualDJListKind.Playlist));
-        return folders.Concat(lists).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+        var items = folders.Concat(lists);
+        if (System.IO.Path.GetFileName(directory).Equals("History", StringComparison.OrdinalIgnoreCase))
+            return items.OrderByDescending(item => item.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var order = SavedOrder(directory);
+        return items.OrderBy(item => order.GetValueOrDefault(item.Name, int.MaxValue))
+            .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(item => item.Path, StringComparer.Ordinal).ToList();
+    }
+
+    static string FolderName(string path)
+    {
+        var name = System.IO.Path.GetFileName(path);
+        return name.EndsWith(".subfolders", StringComparison.OrdinalIgnoreCase) ? name[..^".subfolders".Length] : name;
+    }
+
+    static Dictionary<string, int> SavedOrder(string directory)
+    {
+        var order = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var file = System.IO.Path.Combine(directory, "order");
+        try
+        {
+            if (File.Exists(file))
+                foreach (var name in File.ReadLines(file)) order.TryAdd(name.Trim(), order.Count);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        return order;
     }
 
     public static VirtualDJContents Read(VirtualDJList list) => list.Kind switch
@@ -94,8 +123,7 @@ public static class VirtualDJLibrary
 
     static VirtualDJContents ReadPlaylist(VirtualDJList list)
     {
-        using var stream = new FileStream(list.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: true);
+        using var reader = new StringReader(PlaylistText(list.Path));
         var tracks = new List<VirtualDJTrack>();
         string? title = null;
         while (reader.ReadLine() is { } line)
@@ -107,6 +135,8 @@ public static class VirtualDJLibrary
                 var comma = line.IndexOf(',');
                 title = comma < 0 ? null : line[(comma + 1)..].Trim();
             }
+            else if (line.StartsWith("#EXTVDJ:", StringComparison.OrdinalIgnoreCase))
+                title = DisplayTitle(Field(line, "artist"), Field(line, "title")) ?? title;
             else if (!line.StartsWith('#'))
             {
                 tracks.Add(Track(line, title, list, relativePlaylist: true));
@@ -114,6 +144,32 @@ public static class VirtualDJLibrary
             }
         }
         return new VirtualDJContents(tracks);
+    }
+
+    /// `.m3u` files from older programs can use the system's ANSI code page; `.m3u8` is always UTF-8.
+    static string PlaylistText(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var bytes = new MemoryStream();
+        stream.CopyTo(bytes);
+        try
+        {
+            bytes.Position = 0;
+            using var reader = new StreamReader(bytes, new UTF8Encoding(false, true),
+                detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+            return reader.ReadToEnd();
+        }
+        catch (DecoderFallbackException) when (path.EndsWith(".m3u", StringComparison.OrdinalIgnoreCase))
+        {
+            var ansi = CodePagesEncodingProvider.Instance.GetEncoding(CultureInfo.CurrentCulture.TextInfo.ANSICodePage);
+            return (ansi ?? Encoding.Latin1).GetString(bytes.ToArray());
+        }
+    }
+
+    static string? Field(string line, string name)
+    {
+        var match = Regex.Match(line, $"<{name}>(.*?)</{name}>", RegexOptions.IgnoreCase);
+        return match.Success ? WebUtility.HtmlDecode(match.Groups[1].Value) : null;
     }
 
     static string? DisplayTitle(string? artist, string? title)
@@ -155,7 +211,10 @@ public static class VirtualDJLibrary
             }
             catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
             {
-                return new VirtualDJTrack(name, reference, path, VirtualDJTrackState.Missing);
+                var drive = System.IO.Path.GetPathRoot(path);
+                return new VirtualDJTrack(name, reference, path, Directory.Exists(drive)
+                    ? VirtualDJTrackState.Missing : VirtualDJTrackState.Disconnected,
+                    Directory.Exists(drive) ? null : drive);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {

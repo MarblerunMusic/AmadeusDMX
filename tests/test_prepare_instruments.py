@@ -17,6 +17,8 @@ def _song(tmp_path, monkeypatch):
     song = tmp_path / "song.wav"
     sf.write(song, np.zeros(8000), 8000)
     monkeypatch.setattr(stems, "STEMS_DIR", tmp_path / "stems")
+    monkeypatch.setattr(prepare_instruments.song_identity, "CATALOG", tmp_path / "ids.sqlite3")
+    monkeypatch.setattr(prepare_instruments.song_identity.paths, "CONFIG", tmp_path / "config")
     return song
 
 
@@ -89,6 +91,8 @@ def test_offline_preparation_writes_reusable_stems_and_notes(tmp_path, monkeypat
     monkeypatch.setattr(prepare_instruments.system, "lower_priority", lambda: None)
     prepare_instruments.main()
     assert stems.cache_complete(song)
+    if sys.platform == "win32":
+        assert prepare_instruments.song_identity.CATALOG.is_file()
     assert stems._separator.callback is None
     assert "AMADEUS_PREPARATION instruments 50" in capsys.readouterr().out
     assert stems.load_notes(song) is not None

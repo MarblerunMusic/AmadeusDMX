@@ -14,7 +14,7 @@ import numpy as np
 import soundfile as sf
 
 from amadeus import paths, system
-from amadeus.audio import analysis, edits, halftime
+from amadeus.audio import analysis, edits, halftime, vdj_grid
 from amadeus.director.rules import phrase_section
 
 MAX_PEAKS = 16384
@@ -60,6 +60,7 @@ def prepared_form(
         if not npz.is_file() or not metadata.is_file():
             raise ValueError("The half-time analysis cache is missing. Prepare the song again.")
         a = analysis._load(npz, metadata)
+    a.path = str(source)
     if a.centroid is None or a.tempo_ramps is None:
         a = analysis.analyze(original, cache_dir, verbose=False, tempo=tempo, _refresh=True, cache_only=True)
     return analysis._finish(a, source, original, cache_dir, False, tempo, offline_preview=True,
@@ -85,6 +86,11 @@ def section_rows(a, saved: edits.LoadedEdits | None = None) -> list[dict]:
         else:
             sections.append(row)
         previous_edit = edit_index
+    sections = [{**row, "start": max(0.0, row["start"]), "end": min(a.duration, row["end"])}
+                for row in sections if row["end"] > 0 and row["start"] < a.duration]
+    if sections:
+        sections[0]["start"] = 0.0
+        sections[-1]["end"] = a.duration
     labels = saved.edits.labels if saved is not None else ()
     result = []
     for row in sections:
@@ -125,6 +131,7 @@ def preview(path: str | Path, cache_dir: Path = paths.CACHE) -> dict:
     before = original.stat()
     source = analysis.readable_audio(original, cache_dir)
     duration, peaks = waveform(source)
+    imported = vdj_grid.find(original, duration)
     sections, automatic, beats, bars = [], [], [], []
     state, error, snapshot = "missing", None, None
     npz, metadata = analysis.cache_paths(source, cache_dir)
@@ -161,12 +168,15 @@ def preview(path: str | Path, cache_dir: Path = paths.CACHE) -> dict:
         except (OSError, ValueError, KeyError, TypeError, EOFError, zipfile.BadZipFile) as exc:
             state, error = "error", str(exc)
             sections, automatic, beats, bars = [], [], [], []
+    if imported.grid is not None:
+        grid_beats, grid_bars = imported.grid.times(duration)
+        beats, bars = grid_beats.tolist(), grid_bars.tolist()
     after = original.stat()
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
         raise OSError("The audio file changed while opening it.")
     return {"source": str(source.resolve()), "duration": duration, "peaks": peaks,
             "sections": sections, "automatic": automatic, "beats": beats, "bars": bars,
-            "form": state, "error": error, "snapshot": snapshot}
+            "form": state, "error": error, "snapshot": snapshot, "grid_status": imported.status}
 
 
 def main() -> None:

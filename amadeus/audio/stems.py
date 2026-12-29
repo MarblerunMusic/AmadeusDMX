@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from amadeus import paths, system
+from amadeus.audio import song_identity
 
 # Once the model is on disk, load it offline: no internet check at a gig (and no Hub warning). This must be
 # set before the Hugging Face library is imported (Demucs imports it), so it happens when this module loads.
@@ -70,9 +71,10 @@ def device(torch) -> str:
     return "cpu"
 
 
-def _key(path: Path) -> str:
+def _key(path: Path, token: str | None = None) -> str:
     st = path.stat()
-    return hashlib.sha1(f"{path.resolve()}|{st.st_size}|{st.st_mtime}|htdemucs".encode()).hexdigest()[:12]
+    source = f"amadeus:{token}" if token else f"{path.resolve()}|{st.st_size}|{st.st_mtime}"
+    return hashlib.sha1(f"{source}|htdemucs".encode()).hexdigest()[:12]
 
 
 def stems(path: str | Path, verbose: bool = True, *, offline: bool = False,
@@ -220,7 +222,10 @@ IN_DIR = 45  # characters for the files in a track's folder (also while they are
 
 
 def _dir(path: Path) -> Path:
-    return system.fit(STEMS_DIR, path.stem, f".{_key(path)}", name_room=5, path_room=IN_DIR)
+    token = song_identity.cache_token(path)
+    tail = f".{_key(path, token)}"
+    folder = system.fit(STEMS_DIR, path.stem, tail, name_room=5, path_room=IN_DIR)
+    return song_identity.follow(folder, tail) if token else folder
 
 
 def separated(path: str | Path) -> bool:

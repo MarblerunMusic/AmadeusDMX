@@ -45,6 +45,7 @@ import math
 
 import numpy as np
 
+from amadeus.director.vocabulary import section_rank
 from amadeus.dmx import flashlimit
 from amadeus.engine import motion
 from amadeus.engine.state import State
@@ -247,6 +248,9 @@ class CinematicMixin:
         p = self.a.phrases[i] if i < len(self.a.phrases) else None
         loud = np.array([q.loudness_pct for q in self.a.phrases]) if self.a.phrases else np.zeros(1)
         rank = float(np.mean(loud <= p.loudness_pct)) if p is not None else 0.5
+        if p is not None:
+            contrast = any(q.manual_section in ("verse2", "instrumental2") for q in self.a.phrases)
+            rank = section_rank(rank, p.manual_section or p.part, contrast)
         n = len(self.cine_sections)
         used: set[int] = set()
         parts: dict[str, tuple] = {}

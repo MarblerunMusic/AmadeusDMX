@@ -13,22 +13,37 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** in the song editor, right-click a section and choose *Split here*, or press **S** while listening to split at the playhead. That makes it quick to add new sections.
+- **Windows:** **Songs** now shows your **VirtualDJ** *History*, keeps your lists in VirtualDJ's order, names subfolders properly and opens older playlists with accented names.
+- **Windows:** **Songs** now says on each row why a song is unavailable, including a drive that isn't connected, and flags files it can't open and preparation that's out of date.
+- **Windows:** preparing a supported song adds an Amadeus ID to the music file. Your section edits, genre, analysis, instruments and shows follow that ID when you move, rename or retag the song. An independent copy gets its own ID; songs prepared earlier may need preparing again.
+- **Windows:** choose **Verse 2**, **Instrumental 2** and **Middle** in the song editor for their own lighting feel.
+- **Instrumental** sections now have a groovy lighting feel that's less full than a groove.
+- **Windows:** the song editor shows and snaps to a supported **VirtualDJ** beatgrid, including fluid (variable-tempo) ones, which also times the lights by default. Switch lighting back to Amadeus analysis in *Settings › Integrations*.
+- **Windows:** edit song sections all the way to the beginning and end of the waveform. Outside the analysed beatgrid, split and move sections freely.
+- Saved sections near the beginning or end of a song now change the lights only over their chosen intervals.
+- **Windows:** before preparing or retrying songs, see an estimate of instrument-cache space and available space, with warnings when information is missing.
+- Generated timecode shows for different songs with the same filename no longer overwrite one another. Existing shows are kept, and a new show is generated on first use.
+- **Windows:** **Songs** now flags incomplete preparation caches and older analysis versions so you know when to prepare them again.
+- **Windows:** see preparation progress beside each song, review all preparation errors and retry only failed or stopped steps.
 - **Windows:** recover a song's independent section edits after moving or renaming an identical file, without removing the original edits.
 - **Windows:** the sidebar shows song preparation, audio-reading and instrument-separation progress, plus song loading and saving activity.
 - **Windows:** pressing Ctrl+S in the song editor shows when saving finishes, or explains if it failed.
-- **Windows:** in the song editor, make a copy's section edits independent or return to the shared sections. Independent edits stay at the file's current location.
+- **Windows:** in the song editor, make a copy's section edits independent or return to the shared sections.
+- **Windows:** the **VirtualDJ** beatgrid keeps being used after Amadeus adds its ID to a song.
 - **Windows:** **Songs** now loads each song's genre in the list as it becomes available, refreshes estimates after preparation and keeps identical copies in sync. Background loading pauses during a show or preparation.
 - **Windows:** the song editor and opened genre picker show an offline estimate of the automatic genre, or say when it is unknown or not yet analysed.
 - **Prechorus** and **Instrumental** are now lighting sections of their own, so those song sections keep their names in the show.
 - **Windows:** older song analyses refresh when needed so you can save edited song sections.
-- **Windows:** choose a song's genre or return it to automatic from **Songs** or the song editor. Identical copies share the choice; restart the show to apply it.
+- **Windows:** choose a song's genre or return it to automatic from **Songs** or the song editor. Identical copies share the choice.
+- **Saved changes apply during a show:** section and genre changes, and new VirtualDJ beatgrids, are used the next time you load the song. No need to restart the show.
 - **Windows:** the song editor follows the playhead while zoomed in. Scrolling or dragging a section boundary pauses following; use *Follow playhead* to turn it back on.
 - **Windows:** Space now plays or pauses a song throughout the editor instead of activating a focused button.
 - **Windows:** fixed a crash that could occur when leaving the song editor.
 - **Windows:** save song-section edits with Ctrl+S, or choose whether to save when leaving the editor. Ctrl+scroll zooms the waveform; drag it to seek, use Space to play or pause and Shift+Space to return to the start.
 - **Windows:** coloured lines on the waveform mark song-section changes, making them easier to see alongside the beatgrid.
 - **Windows:** edit song sections from their right-click menu: change types, add custom display names, split, merge, analyse selected audio again or reset to the original analysis. Shift-click selects a range, and Ctrl+Z / Ctrl+Y undo and redo changes.
-- **Windows:** drag song-section boundaries to move them, snapped to the analysed beatgrid. Beat and bar lines appear on the waveform as you zoom; edits apply the next time the song loads.
+- **Windows:** drag song-section boundaries to move them, snapping to available analysed beats. Beat and bar lines appear on the waveform as you zoom; edits apply the next time the song loads.
 - **Windows:** double-click a song on **Songs** to preview its waveform, listen and seek, and zoom in on its analysed sections, shown with their names and colours. Labels are an offline preview and may differ from the live show.
 - **Windows:** browse **VirtualDJ** databases, virtual folders and saved playlists on the **Songs** page, and prepare available tracks without changing your VirtualDJ library. Missing and unsupported tracks remain visible.
 - **Windows:** prepare audio analysis and separated instruments offline for selected songs or all songs directly in a folder. Download the instrument model once while online; no light show is generated.
@@ -70,22 +85,37 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** en el editor de canciones, haz clic derecho en una sección y elige *Dividir aquí*, o presiona **S** mientras escuchas para dividir en el cabezal de reproducción. Así agregas secciones nuevas rápidamente.
+- **Windows:** **Canciones** ahora muestra tu *Historial* de **VirtualDJ**, mantiene tus listas en el orden de VirtualDJ, nombra bien las subcarpetas y abre listas antiguas con nombres acentuados.
+- **Windows:** **Canciones** ahora indica en cada fila por qué una canción no está disponible, incluso si la unidad no está conectada, y marca los archivos que no puede abrir y las preparaciones desactualizadas.
+- **Windows:** preparar una canción compatible agrega un ID de Amadeus al archivo de música. Tus cambios de secciones, el género, el análisis, los instrumentos y los shows siguen ese ID si mueves, renombras o cambias las etiquetas de la canción. Una copia independiente recibe su propio ID; las canciones preparadas antes pueden necesitar prepararse de nuevo.
+- **Windows:** elige **Verso 2**, **Instrumental 2** y **Parte central** en el editor de canciones para darles su propio estilo de iluminación.
+- Las secciones **Instrumental** ahora tienen un estilo rítmico de iluminación menos intenso que una sección de ritmo.
+- **Windows:** el editor de canciones muestra y se ajusta a una cuadrícula de pulsos compatible de **VirtualDJ**, incluidas las fluidas (tempo variable), que también marca el ritmo de las luces por defecto. Vuelve al análisis de Amadeus en *Configuración › Integraciones*.
+- **Windows:** edita secciones hasta el principio y el final de la forma de onda. Fuera de la cuadrícula de pulsos analizada, divide y mueve secciones libremente.
+- Las secciones guardadas cerca del principio o del final de una canción ahora cambian las luces solo durante los intervalos elegidos.
+- **Windows:** antes de preparar canciones o reintentar su preparación, consulta una estimación del espacio para la caché de instrumentos y del espacio disponible, con avisos cuando falte información.
+- Los shows de timecode generados para canciones distintas con el mismo nombre de archivo ya no se sobrescriben. Los shows existentes se conservan y se genera uno nuevo al usarlos por primera vez.
+- **Windows:** **Canciones** ahora señala las cachés de preparación incompletas y las versiones anteriores del análisis para que sepas cuándo preparar de nuevo.
+- **Windows:** ve el progreso de preparación junto a cada canción, revisa todos los errores y reintenta solo los pasos fallidos o detenidos.
 - **Windows:** recupera los cambios independientes de secciones de una canción después de mover o renombrar un archivo idéntico, sin eliminar los cambios originales.
 - **Windows:** la barra lateral muestra el progreso de preparación de canciones, lectura de audio y separación de instrumentos, además de la carga y el guardado de canciones.
 - **Windows:** al presionar Ctrl+S en el editor de canciones, verás cuándo termina el guardado o por qué falló.
-- **Windows:** en el editor de canciones, haz independientes los cambios de secciones de una copia o vuelve a las secciones compartidas. Los cambios independientes permanecen en la ubicación actual del archivo.
+- **Windows:** en el editor de canciones, haz independientes los cambios de secciones de una copia o vuelve a las secciones compartidas.
+- **Windows:** la cuadrícula de pulsos de **VirtualDJ** se sigue usando después de que Amadeus agrega su ID a una canción.
 - **Windows:** **Canciones** ahora carga el género de cada canción en la lista a medida que está disponible, actualiza las estimaciones después de prepararlas y mantiene sincronizadas las copias idénticas. La carga en segundo plano se pausa durante un show o la preparación.
 - **Windows:** el editor de canciones y el selector de género abierto muestran una estimación sin conexión del género automático, o indican si es desconocido o aún no se ha analizado.
 - **Pre-coro** e **Instrumental** ahora son secciones de iluminación propias, así que conservan sus nombres en el show.
 - **Windows:** los análisis anteriores de canciones se actualizan cuando es necesario para que puedas guardar las secciones editadas.
-- **Windows:** elige el género de una canción o vuelve al modo automático desde **Canciones** o el editor. Las copias idénticas comparten la elección; reinicia el show para aplicarla.
+- **Windows:** elige el género de una canción o vuelve al modo automático desde **Canciones** o el editor. Las copias idénticas comparten la elección.
+- **Los cambios guardados se aplican durante un show:** los cambios de secciones y género, y las nuevas cuadrículas de VirtualDJ, se usan la próxima vez que cargas la canción. No hace falta reiniciar el show.
 - **Windows:** el editor de canciones sigue el cursor de reproducción al ampliar. Al desplazarte o arrastrar un límite de sección, deja de seguirlo; usa *Seguir reproducción* para activarlo de nuevo.
 - **Windows:** Espacio ahora reproduce o pausa una canción desde cualquier parte del editor en lugar de activar el botón seleccionado.
 - **Windows:** se corrigió un cierre inesperado que podía ocurrir al salir del editor de canciones.
 - **Windows:** guarda los cambios de las secciones con Ctrl+S o elige si quieres guardarlos al salir del editor. Ctrl+rueda amplía la forma de onda; arrástrala para cambiar de posición, usa Espacio para reproducir o pausar y Mayús+Espacio para volver al inicio.
 - **Windows:** las líneas de colores en la forma de onda marcan los cambios de sección junto a la cuadrícula de pulsos.
 - **Windows:** edita secciones de canciones desde el menú de clic derecho: cambia tipos, agrega nombres personalizados, divide, une, vuelve a analizar el audio seleccionado o restablece el análisis original. Con Mayús y clic seleccionas un rango; Ctrl+Z / Ctrl+Y deshacen y rehacen cambios.
-- **Windows:** arrastra los límites de las secciones para moverlos y ajustarlos a la cuadrícula de pulsos analizada. Las líneas de pulsos y compases aparecen en la forma de onda al ampliar; los cambios se aplican la próxima vez que se cargue la canción.
+- **Windows:** arrastra los límites de las secciones para moverlos y ajustarlos a los pulsos analizados disponibles. Las líneas de pulsos y compases aparecen en la forma de onda al ampliar; los cambios se aplican la próxima vez que se cargue la canción.
 - **Windows:** haz doble clic en una canción de **Canciones** para ver su forma de onda, escucharla, cambiar de posición y ampliar sus secciones analizadas, con sus nombres y colores. Las etiquetas son una vista previa sin conexión y pueden diferir del show en vivo.
 - **Windows:** explora bases de datos, carpetas virtuales y listas guardadas de **VirtualDJ** en la página **Canciones**, y prepara los tracks disponibles sin cambiar tu biblioteca de VirtualDJ. Los tracks faltantes o incompatibles siguen visibles.
 - **Windows:** prepara sin conexión el análisis de audio y los instrumentos separados de las canciones seleccionadas o de todas las canciones directamente dentro de una carpeta. Descarga el modelo de instrumentos una vez mientras estás conectado; no se genera un show de luces.

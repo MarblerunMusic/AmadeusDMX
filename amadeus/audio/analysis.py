@@ -16,7 +16,7 @@ import numpy as np
 import soundfile as sf
 
 from amadeus import paths, system
-from amadeus.audio import halftime, hardcore, hardstyle, ramps, sound
+from amadeus.audio import halftime, hardcore, hardstyle, ramps, song_identity, sound
 from amadeus.audio.beats import (
     attack_offset,
     beat_kicks,
@@ -50,14 +50,32 @@ ANALYSIS_VERSION = 53
 HARD_AGREE = 0.5  # a hard track takes the one-tempo grid when this share of the tracker's beats is on it
 
 
-def cache_paths(path: Path, cache_dir: Path, tempo: str | None = None):
-    st = path.stat()
+def _source_key(st, resolved: Path, token: str | None) -> str:
+    return f"amadeus:{token}" if token else f"{resolved}|{st.st_size}|{st.st_mtime}"
+
+
+def _cache_paths(path: Path, cache_dir: Path, tempo: str | None, version: int, st, resolved: Path):
+    token = song_identity.cache_token(path)
     key = hashlib.sha1(
-        f"{path.resolve()}|{st.st_size}|{st.st_mtime}|{ANALYSIS_VERSION}|{tempo or ''}".encode()
+        f"{_source_key(st, resolved, token)}|{version}|{tempo or ''}".encode()
     ).hexdigest()[:12]
     tail = f".{key}.analysis"
     base = system.fit(cache_dir, path.stem, tail, name_room=5, path_room=5)
-    return Path(f"{base}.npz"), Path(f"{base}.json")
+    meta = Path(f"{base}.json")
+    if token:
+        meta = song_identity.follow(meta, f"{tail}.json")
+    return meta.with_suffix(".npz"), meta
+
+
+def cache_paths(path: Path, cache_dir: Path, tempo: str | None = None):
+    return _cache_paths(path, cache_dir, tempo, ANALYSIS_VERSION, path.stat(), path.resolve())
+
+
+def previous_cache_paths(path: Path, cache_dir: Path):
+    """Earlier analysis versions for the same path and current file metadata."""
+    st, resolved = path.stat(), path.resolve()
+    for version in range(ANALYSIS_VERSION - 1, 0, -1):
+        yield _cache_paths(path, cache_dir, None, version, st, resolved)
 
 
 FFMPEG_PLACES = ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg")  # Homebrew (Apple Silicon, Intel)
@@ -65,9 +83,11 @@ AFCONVERT = "/usr/bin/afconvert"  # macOS's own: MP4/AAC, ALAC, CAF, … (not We
 
 
 def decoded_cache_path(path: Path, cache_dir: Path) -> Path:
-    st = path.stat()
-    key = hashlib.sha1(f"{path.resolve()}|{st.st_size}|{st.st_mtime}".encode()).hexdigest()[:8]
-    return system.fit(cache_dir, path.stem, f".{key}.decoded.wav", path_room=10)
+    token = song_identity.cache_token(path)
+    key = hashlib.sha1(_source_key(path.stat(), path.resolve(), token).encode()).hexdigest()[:8]
+    tail = f".{key}.decoded.wav"
+    out = system.fit(cache_dir, path.stem, tail, path_room=10)
+    return song_identity.follow(out, tail) if token else out
 
 
 def ffmpeg() -> str | None:
@@ -198,6 +218,7 @@ def analyze(
     npz_path, json_path = cache_paths(path, cache_dir, tempo)
     if not _refresh and npz_path.exists() and json_path.exists():
         a = _load(npz_path, json_path)
+        a.path = str(path)  # (a tagged song may have moved since it was analysed)
         if not tempo and halftime.heard(a):  # the separated drums play half time: the grid at half the tempo
             return analyze(original, cache_dir, verbose, tempo="half", cache_only=cache_only, progress=progress)
         return a if cache_only else _finish(a, path, original, cache_dir, verbose, tempo)

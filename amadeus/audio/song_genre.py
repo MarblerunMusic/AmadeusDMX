@@ -44,8 +44,18 @@ def _estimate(path: Path) -> tuple[str | None, str, str | None]:
         song = form.facts(a, source, cache_only=True)
         call = genre.detect(a, ask_model=False, song=song, use_override=False, cache_only=True)
         return (call.genre, "detected", None) if call.genre else (None, "unknown", None)
-    except (OSError, ValueError, RuntimeError, EOFError, KeyError, IndexError, TypeError, OverflowError,
-            zipfile.BadZipFile, zlib.error) as error:
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+        EOFError,
+        KeyError,
+        IndexError,
+        TypeError,
+        OverflowError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ) as error:
         return None, "error", str(error) or "Invalid cached audio analysis."
 
 
@@ -55,8 +65,16 @@ def read(path: str | Path) -> dict:
     estimate, estimate_state, estimate_error = _estimate(track.path)
     if edits.identify(track.path) != track:
         raise ValueError(f"Song changed while reading its genre: {track.path}")
-    return {"content": track.content, "choice": choice, "source": source, "genres": list(genre.GENRES),
-            "estimate": estimate, "estimate_state": estimate_state, "estimate_error": estimate_error}
+    return {
+        "content": track.content,
+        "identity": edits.storage_content(track),
+        "choice": choice,
+        "source": source,
+        "genres": list(genre.GENRES),
+        "estimate": estimate,
+        "estimate_state": estimate_state,
+        "estimate_error": estimate_error,
+    }
 
 
 def change(path: str | Path, choice: str | None, expected: dict) -> dict:

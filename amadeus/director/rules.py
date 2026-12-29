@@ -85,6 +85,11 @@ RULE_LOOKS = {
         ("dim", "pulse", "backbeat", "steady", "pendulum", "mirror", "stage", "accent", "steady"),
         ("dim", "none", "bars", "breathe", "knot", "fan", "stage", "base", "steady"),
     ],
+    "verse2": [
+        ("dim", "pulse", "backbeat", "pulse", "sweep", "mirror", "stage", "accent", "steady"),
+        ("dim", "alternate", "kick", "steady", "circle", "fan", "stage", "base", "steady"),
+        ("dim", "pulse", "backbeat", "steady", "swing", "mirror", "stage", "white", "steady"),
+    ],
     "prechorus": [
         ("dim", "pulse", "backbeat", "pulse", "sweep", "fan", "sky", "accent", "rise"),
         ("fade", "chase", "kick", "steady", "nod", "wave", "stage", "base", "rise"),
@@ -106,8 +111,18 @@ RULE_LOOKS = {
     ],
     "instrumental": [
         ("dim", "pulse", "accents", "steady", "figure8", "mirror", "stage", "accent", "steady"),
-        ("full", "pulse", "kick", "steady", "circle", "fan", "crowd", "base", "steady"),
-        ("dim", "alternate", "backbeat", "pulse", "sweep", "wave", "stage", "sides", "steady"),
+        ("dim", "pulse", "kick", "steady", "circle", "fan", "stage", "base", "steady"),
+        ("dim", "alternate", "backbeat", "steady", "sweep", "wave", "stage", "sides", "steady"),
+    ],
+    "instrumental2": [
+        ("dim", "pulse", "kick", "pulse", "figure8", "mirror", "stage", "accent", "steady"),
+        ("dim", "alternate", "backbeat", "pulse", "sweep", "fan", "crowd", "base", "steady"),
+        ("dim", "pulse", "accents", "steady", "swing", "wave", "stage", "white", "steady"),
+    ],
+    "middle": [
+        ("dim", "none", "bars", "breathe", "sweep", "mirror", "stage", "base", "steady"),
+        ("fade", "none", "accents", "breathe", "circle", "fan", "stage", "accent", "steady"),
+        ("dim", "none", "bars", "steady", "nod", "sync", "stage", "base", "steady"),
     ],
 }
 
@@ -330,6 +345,18 @@ def apply_groups(d: Decision, groups: list[dict] | None, n_before: int):
 TRACK_OFFSETS = True  # (the tests switch it off: their synthetic track's phrases were picked for the lists' order)
 
 
+def shape_song_section(d: Decision) -> None:
+    """Keep the user's quieter song sections distinct from a full groove or chorus."""
+    if d.section in ("instrumental", "middle"):
+        d.intensity = min(d.intensity, 1)
+        if d.par_base == "full":
+            d.par_base = "dim"
+    elif d.section in ("verse2", "instrumental2"):
+        d.intensity = min(2, max(1, d.intensity))
+        if d.par_base == "full":
+            d.par_base = "dim"
+
+
 def track_offset(a: Analysis, key: str) -> int:
     """Where a track starts in a section's list of looks: its own place, from its name (the same track, the same
     plan). Every track starting at the top, a night played the first few looks of each list over and over and never
@@ -416,8 +443,10 @@ class RuleDirector:
         intensity = 3 if section == "drop" else min(3, int(p.loudness_pct / 25))
         if section == "chorus":  # the song opens up, without a drop's impact (the arc saves 3 for the last chorus)
             intensity = 2
-        elif section == "verse":
+        elif section in ("verse", "verse2", "instrumental2"):
             intensity = min(intensity, 2)
+        elif section in ("instrumental", "middle"):
+            intensity = min(intensity, 1)
         fxs = RULE_BEAM_FX[section_family(section)]
         fx, style = fxs[(n_before + track_offset(a, f"{section}:fx")) % len(fxs)]
         head_trigger = "kick" if look[2] in ("synth", "eighths") else "same"  # layer: heads hold the pulse
@@ -455,5 +484,6 @@ class RuleDirector:
         apply_arc(d, arc, self.lasers, self.groups)
         if self.style and self.style.no_arc:
             self.style.enforce(d, n_before)
+        shape_song_section(d)
         d.wall_cells = wall_cells_for(d, n_before, last)  # after the arc: it sets the intensity
         return d

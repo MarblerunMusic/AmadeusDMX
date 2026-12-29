@@ -1,7 +1,7 @@
 """Durable manual song sections, shared by identical files unless a copy has its own edits.
 
 Sections are sparse: gaps remain automatic. Copy-specific edits are snapshots bound to a file's location;
-shared edits follow byte-identical copies.
+shared edits follow embedded song IDs, or byte-identical copies without an ID.
 """
 
 from __future__ import annotations
@@ -25,10 +25,13 @@ SECTION_NAMES = frozenset(
     (
         "intro",
         "verse",
+        "verse2",
         "prechorus",
         "chorus",
         "bridge",
         "instrumental",
+        "instrumental2",
+        "middle",
         "drop",
         "outro",
         "groove",
@@ -70,6 +73,8 @@ class Track:
     path: Path
     content: str
     location: str
+    song_id: str | None = None
+    parent: str | None = None  # set for an independent copy: the ID it was separated from
 
 
 @dataclass(frozen=True)
@@ -126,9 +131,12 @@ def _identity(track: str | Path) -> tuple[str, str]:
 
 def identify(track: str | Path) -> Track:
     """Take a snapshot of the file identity before displaying or editing its sections."""
+    from amadeus.audio import song_identity
+
     path = Path(track).resolve(strict=True)
     content, location = _identity(path)
-    return Track(path, content, location)
+    song_id = song_identity.embedded_id(path, content)
+    return Track(path, content, location, song_id, song_identity.parent_of(song_id) if song_id else None)
 
 
 def _check(track: Track) -> None:
@@ -142,21 +150,37 @@ def _paths(directory: Path, content: str, location: str) -> tuple[Path, Path]:
     return shared, directory / "copies" / f"{copy_id}.json"
 
 
+def storage_content(track: Track) -> str:
+    """Keep the saved identity separate from the byte-based revision snapshot."""
+    if track.song_id is None:
+        return track.content
+    return hashlib.sha256(f"amadeus-song-id:{track.song_id}".encode("ascii")).hexdigest()
+
+
+def storage_keys(track: Track) -> tuple[str, ...]:
+    key = storage_content(track)
+    return (key,) if key == track.content else (key, track.content)
+
+
 def _guard(track: Track, directory: Path | None):
     if len(track.content) != 64 or any(c not in "0123456789abcdef" for c in track.content):
         raise ValueError("Invalid song identity")
     root = DIR if directory is None else Path(directory)
-    return system.file_guard(root / "locks" / f"{track.content}.guard")
+    return system.file_guard(root / "locks" / f"{storage_content(track)}.guard")
 
 
-def _read(path: Path, track: Track, scope: str) -> SongEdits:
+def _read(path: Path, track: Track, scope: str, *, content: str | None = None) -> SongEdits:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or set(data) not in (
         {"version", "content", "location", "duration", "sections"},
         {"version", "content", "location", "duration", "sections", "labels"},
     ):
         raise ValueError(f"Invalid song edits: {path}")
-    if type(data["version"]) is not int or data["version"] != VERSION or data["content"] != track.content:
+    if (
+        type(data["version"]) is not int
+        or data["version"] != VERSION
+        or data["content"] != (storage_content(track) if content is None else content)
+    ):
         raise ValueError(f"Unsupported or mismatched song edits: {path}")
     location = data["location"]
     if (scope == "shared" and location is not None) or (
@@ -188,17 +212,26 @@ def load(track: Track, directory: Path | None = None) -> LoadedEdits | None:
 
 
 def load_file(track: str | Path, directory: Path | None = None) -> LoadedEdits | None:
-    """Identify a file and load its edits in one pass over the audio."""
+    """Identify a file and load its edits."""
     return _load(identify(track), directory)
 
 
 def _load(track: Track, directory: Path | None) -> LoadedEdits | None:
-    shared, copy = _paths(DIR if directory is None else Path(directory), track.content, track.location)
-    for path, scope in ((copy, "copy"), (shared, "shared")):
+    root = DIR if directory is None else Path(directory)
+    if track.parent:  # an independent copy: its own ID's record, wherever the file is
+        content = storage_content(track)
         try:
-            return LoadedEdits(_read(path, track, scope), scope)
+            return LoadedEdits(_read(_paths(root, content, track.location)[0], track, "shared"), "copy")
         except FileNotFoundError:
-            continue
+            return None
+    for scope in ("copy", "shared"):
+        for content in storage_keys(track):
+            paths = _paths(root, content, track.location)
+            path = paths[1 if scope == "copy" else 0]
+            try:
+                return LoadedEdits(_read(path, track, scope, content=content), scope)
+            except FileNotFoundError:
+                continue
     return None
 
 
@@ -213,11 +246,14 @@ def save(track: Track, edits: SongEdits, *, scope: str, directory: Path | None =
 
 
 def _save(track: Track, edits: SongEdits, scope: str, directory: Path | None) -> None:
-    shared, copy = _paths(DIR if directory is None else Path(directory), track.content, track.location)
+    content = storage_content(track)
+    shared, copy = _paths(DIR if directory is None else Path(directory), content, track.location)
+    if track.parent:  # its own ID is what makes it independent
+        scope = "shared"
     path = shared if scope == "shared" else copy
     data = {
         "version": VERSION,
-        "content": track.content,
+        "content": content,
         "location": None if scope == "shared" else str(track.path),
         "duration": edits.duration,
         "sections": [{"start": s.start, "end": s.end, "name": s.name} for s in edits.sections],
@@ -232,8 +268,9 @@ def use_shared(track: Track, directory: Path | None = None) -> None:
     """Discard this location's independent snapshot and return it to the shared edits."""
     with _guard(track, directory):
         _check(track)
-        _, copy = _paths(DIR if directory is None else Path(directory), track.content, track.location)
-        copy.unlink(missing_ok=True)
+        root = DIR if directory is None else Path(directory)
+        for content in storage_keys(track):
+            _paths(root, content, track.location)[1].unlink(missing_ok=True)
 
 
 def change_scope(
@@ -244,8 +281,14 @@ def change_scope(
     *,
     directory: Path | None = None,
     validate: Callable[[LoadedEdits | None], None] | None = None,
+    on_fork: Callable[[Track, Track], None] | None = None,
 ) -> LoadedEdits | None:
-    """Make an independent snapshot or discard it in favour of the current shared edits."""
+    """Make an independent snapshot or discard it in favour of the current shared edits.
+
+    A file with a song ID gets its own ID (and gives it back to share again), rewriting its tag;
+    `on_fork` copies what else belongs to the song before that."""
+    from amadeus.audio import song_identity
+
     if scope not in ("copy", "shared"):
         raise ValueError(f"Unknown song edit scope: {scope!r}")
     _validate(SongEdits(duration, ()))
@@ -256,14 +299,22 @@ def change_scope(
             raise ValueError("Song sections changed since opening. Reopen the song and try again.")
         if (scope == "copy") == (current is not None and current.scope == "copy"):
             raise ValueError("Song sections already use this scope.")
-        shared, copy = _paths(DIR if directory is None else Path(directory), track.content, track.location)
+        root = DIR if directory is None else Path(directory)
         if scope == "copy":
             result = LoadedEdits(current.edits if current else SongEdits(duration, ()), "copy")
+        elif track.parent:
+            parent = track.parent
+            result = _load(Track(track.path, track.content, track.location, parent,
+                                 song_identity.parent_of(parent)), directory)
         else:
-            try:
-                result = LoadedEdits(_read(shared, track, "shared"), "shared")
-            except FileNotFoundError:
-                result = None
+            result = None
+            for content in storage_keys(track):
+                shared = _paths(root, content, track.location)[0]
+                try:
+                    result = LoadedEdits(_read(shared, track, "shared", content=content), "shared")
+                    break
+                except FileNotFoundError:
+                    continue
         if result is not None:
             _validate(result.edits)
             if abs(result.edits.duration - duration) > 0.1:
@@ -271,10 +322,21 @@ def change_scope(
         if validate is not None:
             validate(result)
         _check(track)
-        if scope == "copy":
+        if scope == "copy" and track.song_id:
+            new_id = song_identity.add_fork(track.song_id)
+            fork = Track(track.path, track.content, track.location, new_id, track.song_id)
+            # Saved under the new ID first: a failure leaves the file and the shared edits as they were.
+            _save(fork, result.edits, "copy", directory)
+            if on_fork is not None:
+                on_fork(track, fork)
+            song_identity.set_id(track, new_id)
+        elif scope == "copy":
             _save(track, result.edits, "copy", directory)
+        elif track.parent:
+            song_identity.set_id(track, track.parent)
         else:
-            copy.unlink()
+            for content in storage_keys(track):
+                _paths(root, content, track.location)[1].unlink(missing_ok=True)
         return result
 
 
@@ -290,7 +352,7 @@ def _recovery_track(content: str, location: str) -> Track:
 def recovery_candidates(
     track: Track, expected: LoadedEdits | None, *, directory: Path | None = None,
 ) -> tuple[list[RecoveryCandidate], int]:
-    """Find independent edits for the same bytes; report records that could not be checked."""
+    """Find independent edits for the same saved identity; report records that could not be checked."""
     root = DIR if directory is None else Path(directory)
     candidates = []
     unreadable = 0
@@ -317,7 +379,7 @@ def recovery_candidates(
                 if path != _paths(root, source.content, source.location)[1]:
                     raise ValueError("Mismatched song edit record")
                 saved = _read(path, source, "copy")
-                if source.content == track.content and source.location != track.location:
+                if source.content == storage_content(track) and source.location != track.location:
                     candidates.append(RecoveryCandidate(str(source.path), saved))
             except (OSError, ValueError, TypeError, KeyError):
                 unreadable += 1
@@ -332,7 +394,7 @@ def recover_copy(
     """Copy a selected independent record to a new location without overwriting either record."""
     _validate(SongEdits(duration, ()))
     _validate(candidate.edits)
-    source = _recovery_track(track.content, candidate.location)
+    source = _recovery_track(storage_content(track), candidate.location)
     if source.location == track.location:
         raise ValueError("Choose a different original song location.")
     root = DIR if directory is None else Path(directory)
@@ -463,9 +525,9 @@ def apply(analysis: Analysis, edits: SongEdits, *, vocal=None) -> None:
     # The engine uses the first and last phrase outside the analysed grid, too.
     first, last = phrases[0], phrases[-1]
     phrases = list(phrases)
-    if edits.sections[0].start < first.start:
+    if first.start > 0 and edits.sections[0].start <= first.start:
         phrases[0] = replace(first, start=0.0)
-    if edits.sections[-1].end > last.end:
+    if last.end < analysis.duration and edits.sections[-1].end >= last.end:
         phrases[-1] = replace(phrases[-1], end=analysis.duration)
 
     boundaries = sorted({t for section in edits.sections for t in (section.start, section.end)})

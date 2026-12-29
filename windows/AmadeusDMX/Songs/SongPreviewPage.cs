@@ -27,7 +27,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     readonly TextBlock _status = UI.Text(L("Opening song… Older analyses may need a one-time refresh."), Font.Callout).Secondary().Wrap();
     readonly TextBlock _playbackError = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly SongGenrePicker _genre = new();
-    readonly TextBlock _editStatus = UI.Text(L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press Ctrl+S to save."), Font.Caption).Secondary().Wrap();
+    readonly TextBlock _editStatus = UI.Text(L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press S to split at the playhead and Ctrl+S to save."), Font.Caption).Secondary().Wrap();
     readonly TextBlock _scopeStatus = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly List<(int Index, Button Button)> _sectionButtons = [];
     Button? _back, _scopeButton, _recoverButton;
@@ -68,7 +68,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         _genre.Dirty || _state is { } state && _confirmed is { } saved && !SongFormEditor.SameEdits(state, saved);
 
     static readonly string[] SectionTypes =
-        ["intro", "verse", "prechorus", "chorus", "bridge", "instrumental", "drop", "outro", "groove", "buildup", "breakdown"];
+        ["intro", "verse", "verse2", "prechorus", "chorus", "bridge", "middle", "instrumental", "instrumental2",
+         "drop", "outro", "groove", "buildup", "breakdown"];
 
     public FrameworkElement Build()
     {
@@ -210,6 +211,14 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             if (!_leaving && !_analysing && !_processing) _ = SaveWithDialog();
         };
         layout.KeyboardAccelerators.Add(save);
+        var split = new KeyboardAccelerator { Key = VirtualKey.S };
+        split.Invoked += (_, e) =>
+        {
+            if (!PlaybackShortcutAvailable()) return;
+            e.Handled = true;
+            SplitAtPlayhead();
+        };
+        layout.KeyboardAccelerators.Add(split);
         var play = new KeyboardAccelerator { Key = VirtualKey.Space };
         play.Invoked += (_, e) => PlaybackWithoutFocus(e, start: false);
         var start = new KeyboardAccelerator { Key = VirtualKey.Space, Modifiers = VirtualKeyModifiers.Shift };
@@ -386,9 +395,19 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             {
                 "missing" => L("Audio analysis is not cached. Prepare this song to see its phrases."),
                 "error" => L("Could not read the song form: {0}", result.Error ?? ""),
-                _ => L("Offline section preview uses rules and may differ from the live show.")
-                    + " " + L("The beatgrid is estimated from analysis."),
+                _ => L("Offline section preview uses rules and may differ from the live show."),
             };
+            _status.Text += " " + (result.GridStatus switch
+            {
+                "virtualdj" => L("Waveform beatgrid: VirtualDJ."),
+                "missing" => L("Waveform beatgrid: Amadeus analysis (no VirtualDJ grid found)."),
+                "virtualdj_fluid" => L("Waveform beatgrid: VirtualDJ (variable tempo)."),
+                "unsupported" => L("Waveform beatgrid: Amadeus analysis (this VirtualDJ grid is not supported yet)."),
+                "stale" => L("Waveform beatgrid: Amadeus analysis (the VirtualDJ file details do not match)."),
+                "ambiguous" => L("Waveform beatgrid: Amadeus analysis (multiple VirtualDJ entries match)."),
+                "invalid" => L("Waveform beatgrid: Amadeus analysis (the VirtualDJ grid is invalid)."),
+                _ => L("Waveform beatgrid: Amadeus analysis (the VirtualDJ database could not be read)."),
+            });
             Draw();
         }
         catch (OperationCanceledException) when (_cancellation.IsCancellationRequested) { }
@@ -468,14 +487,15 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             cell.ContextRequested += (_, e) =>
             {
                 if (!_selected.Contains(index)) SelectSection(index, false);
-                var menu = SectionMenu();
+                var positioned = e.TryGetPosition(cell, out var where);
+                var menu = SectionMenu(positioned ? start + where.X / w * (end - start) : null);
                 _openMenu = menu;
                 menu.Closed += (_, _) =>
                 {
                     if (ReferenceEquals(_openMenu, menu)) _openMenu = null;
                     if (_redrawAfterMenu) { _redrawAfterMenu = false; Draw(); }
                 };
-                if (e.TryGetPosition(cell, out var where)) menu.ShowAt(cell, where);
+                if (positioned) menu.ShowAt(cell, where);
                 else menu.ShowAt(cell);
                 e.Handled = true;
             };
@@ -508,7 +528,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             {
                 Width = 12, Height = sectionHeight, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             };
-            handle.Tooltip(L("Drag to move this boundary; affected section types become manual."));
+            handle.Tooltip(L("Drag to move this boundary; affected section types become manual. It snaps to available beats and moves freely outside the grid."));
             Canvas.SetLeft(handle, displayed[i].End / data.Duration * width - 6);
             Canvas.SetTop(handle, sectionTop);
             handle.PointerPressed += (_, e) => BeginDrag(index, handle, e);
@@ -547,17 +567,20 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         }
     }
 
-    MenuFlyout SectionMenu()
+    MenuFlyout SectionMenu(double? pointed)
     {
         var auto = UI.Item(L("Auto analysis"), () => _ = AutoAnalyse());
         var merge = UI.Item(L("Merge"), () => Edit((state, data, selected) =>
             SongFormEditor.Merge(state, data.Automatic, data.Snapshot!.Duration, selected)));
+        var splitHere = UI.Item(L("Split here"), () => Edit((state, data, selected) =>
+            SongFormEditor.Split(state, data.Automatic, data.Snapshot!.Duration, data.Beats, selected, pointed)));
         var menu = UI.Menu(
             auto,
             UI.Item(L("Reset to original analysis"), () => Edit((state, data, selected) =>
                 SongFormEditor.Label(state, data.Automatic, data.Snapshot!.Duration, selected, new string?[selected.Length]))),
             new MenuFlyoutSeparator { Margin = new Thickness(0, 5, 0, 5) },
-            UI.Item(L("Split"), () => Edit((state, data, selected) =>
+            splitHere,
+            UI.Item(L("Split in half"), () => Edit((state, data, selected) =>
                 SongFormEditor.Split(state, data.Automatic, data.Snapshot!.Duration, data.Beats, selected))),
             UI.Item(L("Rename…"), () => _ = Rename()),
             merge,
@@ -572,7 +595,22 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         foreach (var item in menu.Items.OfType<MenuFlyoutItem>()) item.IsEnabled = !_processing && !_leaving && !_analysing && _selected.Count > 0;
         auto.IsEnabled = !_processing && !_leaving && !_analysing && _selected.Count > 0;
         merge.IsEnabled = !_processing && !_leaving && !_analysing && _selected.Count > 1;
+        splitHere.IsEnabled = splitHere.IsEnabled && pointed is not null && _selected.Count == 1;
         return menu;
+    }
+
+    void SplitAtPlayhead()
+    {
+        if (_player is not { } player || _data is not { } data || _state is not { } state) return;
+        var time = player.PlaybackSession.Position.TotalSeconds;
+        var index = Array.FindIndex(state.Sections, section => section.Start < time && time < section.End);
+        if (index < 0)
+        {
+            _editStatus.Text = L("Move the playhead inside a section to split it.");
+            return;
+        }
+        Edit((current, loaded, _) => SongFormEditor.Split(current, loaded.Automatic, loaded.Snapshot!.Duration,
+            data.Beats, [index], time));
     }
 
     async Task Rename()
@@ -651,7 +689,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         if (_recoverButton is not null)
             _recoverButton.IsEnabled = _snapshot is not null && !independent && !_processing && !_analysing && !_leaving;
         _scopeStatus.Text = _snapshot is null ? "" : independent
-            ? L("Section edits are independent. Moving or renaming this file will stop using them.")
+            ? L("This file has its own choices, separate from identical copies.")
             : L("Section edits are shared with identical copies.");
         _scopeButton.Tooltip(independent
             ? L("Return to the shared sections, discarding this copy's independent edits.")
@@ -679,10 +717,17 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _editStatus.Text = L("Save or undo your section changes before using shared sections.");
             return false;
         }
+        if (_genre.Dirty)
+        {
+            _editStatus.Text = L("Save your genre change before changing section sharing.");
+            return false;
+        }
         _processing = true;
         _genre.Control.IsEnabled = false;
         UpdateScope();
         var attempted = false;
+        var released = false;
+        var position = TimeSpan.Zero;
         int? activity = null;
         try
         {
@@ -691,16 +736,26 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 if (_timeline.XamlRoot is not { } root)
                     throw new InvalidOperationException(L("Could not open the confirmation dialog."));
                 if (!await Dialogs.Confirm(root, L("Use shared sections?"),
-                    L("This permanently removes the independent section edits for this file. It will use the current shared edits, or automatic sections if none exist."),
+                    L("This discards this file's own choices. It will use the shared choices, or automatic ones if none exist."),
                     L("Use shared sections"), destructive: true)) return false;
             }
             if (workspace != model.Workspace)
                 throw new InvalidOperationException(L("The workspace changed. Return to songs and open this track again."));
             attempted = true;
             activity = model.BeginSongActivity(L("Saving section sharing…"));
+            // The file's ID is rewritten, which needs playback to let go of it.
+            if (_player is { Source: MediaSource source } playing)
+            {
+                position = playing.PlaybackSession.Position;
+                playing.Pause();
+                playing.Source = null;
+                source.Dispose();
+                released = true;
+            }
             var result = await SongPreview.ChangeScope(workspace, path, snapshot, confirmed.Sections, target, _cancellation.Token);
-            _snapshot = snapshot with { Saved = result.Saved };
+            _snapshot = snapshot with { Content = result.Content ?? snapshot.Content, Saved = result.Saved };
             _data = _data with { Snapshot = _snapshot };
+            _genre.Placeholder(L("Genre…"));
             _confirmed = new SongFormState(result.Sections, result.Saved?.Edits.Sections ?? [],
                 result.Saved?.Edits.Labels ?? []);
             if (!dirty || target == "shared") _state = _confirmed;
@@ -739,8 +794,21 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _processing = false;
             if (!_closed)
             {
+                if (released && _player is { } player && _data is { } data)
+                {
+                    try
+                    {
+                        player.Source = MediaSource.CreateFromUri(new Uri(data.Source));
+                        player.PlaybackSession.Position = position;
+                    }
+                    catch (Exception e) when (e is ArgumentException or UriFormatException or IOException or COMException)
+                    {
+                        _playbackError.Text = L("Could not play this song: {0}", e.Message);
+                    }
+                }
                 _genre.Control.IsEnabled = !_genreLoading;
                 UpdateScope();
+                _ = LoadGenre();
                 if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
             }
             else { _cancellation.Cancel(); _cancellation.Dispose(); }
@@ -962,7 +1030,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             if (_saveFailed)
             {
                 _saveFailed = false;
-                _editStatus.Text = L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press Ctrl+S to save.");
+                _editStatus.Text = L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press S to split at the playhead and Ctrl+S to save.");
             }
             return true;
         }
@@ -1098,11 +1166,6 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         if (_analysing || _processing || _leaving || _snapshot is null || _state is null || _data is null
             || !e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed) return;
         SetFollow(false);
-        if (_data.Beats.Length == 0)
-        {
-            _editStatus.Text = L("This song has no analysed beats to snap to.");
-            return;
-        }
         if (!handle.CapturePointer(e.Pointer)) return;
         _dragIndex = index;
         _dragPosition = _state.Sections[index].End;
@@ -1126,15 +1189,16 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             return;
         }
         var tolerance = 8 / _timeline.Width * data.Duration;
-        double? snapped = Math.Abs(time - start) <= tolerance && Math.Abs(time - start) <= Math.Abs(time - end) ? start
-            : Math.Abs(time - end) <= tolerance ? end
-            : SongFormEditor.NearestBeat(data.Beats, time, start + 0.1, end - 0.1);
-        if (snapped is null)
+        double snapped;
+        if (Math.Abs(time - start) <= tolerance && Math.Abs(time - start) <= Math.Abs(time - end)) snapped = start;
+        else if (Math.Abs(time - end) <= tolerance) snapped = end;
+        else if (end - start < 0.2)
         {
-            _editStatus.Text = L("No beat is available inside these sections.");
+            _editStatus.Text = L("A section must be at least 0.1 seconds long.");
             return;
         }
-        _dragPosition = snapped.Value;
+        else snapped = SongFormEditor.SnapOrFree(data.Beats, time, start + 0.1, end - 0.1);
+        _dragPosition = snapped;
         Canvas.SetLeft(_dragMarker, _dragPosition / data.Duration * _timeline.Width);
         e.Handled = true;
     }
@@ -1251,8 +1315,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
 
     static string SectionName(string name) => name switch
     {
-        "intro" => L("Intro"), "verse" => L("Verse"), "prechorus" => L("Prechorus"),
-        "chorus" => L("Chorus"), "bridge" => L("Bridge"), "instrumental" => L("Instrumental"),
+        "intro" => L("Intro"), "verse" => L("Verse"), "verse2" => L("Verse 2"), "prechorus" => L("Prechorus"),
+        "chorus" => L("Chorus"), "bridge" => L("Bridge"), "middle" => L("Middle"),
+        "instrumental" => L("Instrumental"), "instrumental2" => L("Instrumental 2"),
         "drop" => L("Drop"), "outro" => L("Outro"), "groove" => L("Groove"),
         "buildup" => L("Buildup"), "breakdown" => L("Breakdown"), _ => L("Phrase"),
     };

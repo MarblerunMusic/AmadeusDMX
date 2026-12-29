@@ -70,6 +70,18 @@ public sealed class VirtualDJLibraryTests
     }
 
     [Fact]
+    public void ATrackOnADriveThatIsNotConnectedSaysSo()
+    {
+        using var t = new TempWorkspace();
+        var used = DriveInfo.GetDrives().Select(d => char.ToUpperInvariant(d.Name[0])).ToHashSet();
+        var drive = Enumerable.Range('D', 23).Select(c => (char)c).First(c => !used.Contains(c)) + @":\";
+        t.Write("my list.vdjfolder", $"""<VirtualFolder><song path="{drive}gone.mp3" /></VirtualFolder>""");
+        var track = Assert.Single(VirtualDJLibrary.Read(new("my list", Path.Combine(t.Root, "my list.vdjfolder"),
+            VirtualDJListKind.VirtualFolder)).Tracks);
+        Assert.Equal((VirtualDJTrackState.Disconnected, drive), (track.State, track.Error));
+    }
+
+    [Fact]
     public void DatabaseReadsTagsAndDoesNotInterpretFilterFolders()
     {
         using var t = new TempWorkspace();
@@ -116,9 +128,44 @@ public sealed class VirtualDJLibraryTests
         t.Write("broken-filter.vdjfolder", "<FilterFolder><incomplete");
         Assert.ThrowsAny<System.Xml.XmlException>(() =>
             VirtualDJLibrary.Read(new("bad", Path.Combine(t.Root, "broken-filter.vdjfolder"), VirtualDJListKind.VirtualFolder)));
-        File.WriteAllBytes(Path.Combine(t.Root, "bad.m3u"), [0xff, 0x80, 0x80]);
+        File.WriteAllBytes(Path.Combine(t.Root, "bad.m3u8"), [(byte)'a', 0x80, 0x80]);
         Assert.Throws<DecoderFallbackException>(() =>
-            VirtualDJLibrary.Read(new("bad", Path.Combine(t.Root, "bad.m3u"), VirtualDJListKind.Playlist)));
+            VirtualDJLibrary.Read(new("bad", Path.Combine(t.Root, "bad.m3u8"), VirtualDJListKind.Playlist)));
+    }
+
+    [Fact]
+    public void OlderPlaylistsInTheSystemsEncodingStillOpen()
+    {
+        using var t = new TempWorkspace();
+        File.WriteAllBytes(Path.Combine(t.Root, "old.m3u"), [.. "caf"u8, 0xE9, .. ".mp3"u8]);
+        var track = Assert.Single(VirtualDJLibrary.Read(
+            new("old", Path.Combine(t.Root, "old.m3u"), VirtualDJListKind.Playlist)).Tracks);
+        Assert.EndsWith(".mp3", track.Path);
+        Assert.StartsWith("caf", track.Name);
+        Assert.DoesNotContain('\uFFFD', track.Name);
+    }
+
+    [Fact]
+    public void HistoryIsNewestFirstAndNamesItsSongs()
+    {
+        using var t = new TempWorkspace();
+        t.Write(Path.Combine("History", "2026-01-01.m3u"),
+            "#EXTVDJ:<time>21:00</time><artist>Me &amp; You</artist><title>Song</title>\ntrack.mp3\n");
+        t.Write(Path.Combine("History", "2026-02-01.m3u"), "");
+        var lists = VirtualDJLibrary.Children(Path.Combine(t.Root, "History"));
+        Assert.Equal(["2026-02-01", "2026-01-01"], lists.Select(list => list.Name));
+        Assert.Equal("Me & You - Song", Assert.Single(VirtualDJLibrary.Read(lists[1]).Tracks).Name);
+    }
+
+    [Fact]
+    public void ListsFollowVirtualDJsSavedOrderAndSubfolderNames()
+    {
+        using var t = new TempWorkspace();
+        t.Write("a.vdjfolder", "");
+        t.Write("b.vdjfolder", "");
+        t.Write(Path.Combine("c.subfolders", "d.vdjfolder"), "");
+        t.Write("order", "c\r\nb\r\n");
+        Assert.Equal(["c", "b", "a"], VirtualDJLibrary.Children(t.Root).Select(list => list.Name));
     }
 
     [Fact]

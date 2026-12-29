@@ -345,6 +345,8 @@ async def run(
                 heard.sort(key=lambda d: -d.vol)
                 on_deck = [d.file for d in listener.decks.values() if d.file] if alive else []
                 shows.pool.prefer((d.file for d in heard if d.file), on_deck)
+                if alive:  # newly saved sections and genres, without restarting the show
+                    shows.apply_saved(set(on_deck), {d.file for d in heard if d.file})
                 if fetcher := getattr(listener, "fetcher", None):
                     fetcher.prefer(d.title for d in heard)
 

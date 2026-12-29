@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 
 from amadeus import paths, system
-from amadeus.audio import stems
+from amadeus.audio import song_identity, stems
 from amadeus.audio.analysis import readable_audio
 from amadeus.audio.preparation_progress import report
 
@@ -14,6 +14,8 @@ def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Expected one audio file")
     system.lower_priority()
+    if song_identity.tag_for_preparation(sys.argv[1]) is None:
+        report("untagged")
     report("instruments_loading")
     source = readable_audio(sys.argv[1], paths.CACHE)
     try:

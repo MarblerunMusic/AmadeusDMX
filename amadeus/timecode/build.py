@@ -26,7 +26,8 @@ def run(wav: Path, show, tempo: str | None = None, rebuild: bool = False, bake: 
     finally:
         program.TimecodeMixin.tc_rebuild = False
     s = e.tc_tape
-    path = tape.path_for(a.path, rig)
+    original = getattr(a, "original_path", "")
+    path = tape.path_for(original or a.path, rig, require_file=bool(original))
     tape.save(path, s)
     if not quiet:
         report(s)

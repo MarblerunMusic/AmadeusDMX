@@ -143,7 +143,7 @@ def plan_with(monkeypatch, tmp_path, decisions, cached=None):
     if cached is not None:
         (tmp_path / "plan.json").write_text("[]")
         monkeypatch.setattr(pipeline, "load_plan", lambda path: cached)
-    a = SimpleNamespace(genre="house", style="", phrases=[])
+    a = SimpleNamespace(genre="house", style="", phrases=[], duration=1)
     monkeypatch.setattr(pipeline, "analyze", lambda *args, **kw: a)
     monkeypatch.setattr(pipeline, "theme_of", lambda wav: None)
     monkeypatch.setattr(pipeline, "_sections_key", lambda a: "")

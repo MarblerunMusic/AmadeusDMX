@@ -77,6 +77,10 @@ BIAS = {
     "chorus": 0.05,
     "verse": -0.03,
     "bridge": -0.05,
+    "verse2": 0.01,
+    "instrumental": -0.07,
+    "instrumental2": -0.02,
+    "middle": -0.08,
 }  # what the section's name adds
 BUILD_RISE = 0.15  # a section named a build rises through itself by this
 QUIET = 0.3  # below this energy: no chase
@@ -368,6 +372,7 @@ def parts(
     audible = np.ones(len(edges) - 1, bool) if audible is None else np.asarray(audible, bool)
     n = len(edges) - 1
     starts = [a for a, _, _ in sections]
+    has_custom_parts = any(name in ("verse2", "instrumental2", "middle") for _, _, name in sections)
 
     def section_of(t):
         k = max(0, int(np.searchsorted(starts, t + 1e-3, side="right")) - 1)
@@ -382,7 +387,10 @@ def parts(
         names.append(name)
         first_of_section.append(abs(edges[b] - a_) < 1e-3 or b == 0)
         rise = BUILD_RISE * (edges[b] - a_) / max(z_ - a_, 1e-6) if kind == "buildup" else 0.0
-        e[b] = float(np.clip(energy[b] + (BIAS.get(kind, 0.0) + rise if named and not calm else 0.0), 0, 1))
+        bias = BIAS.get(name, BIAS.get(kind, 0.0))
+        use_bias = named or name in ("verse2", "instrumental", "instrumental2", "middle") \
+            or has_custom_parts and name in ("verse", "chorus")
+        e[b] = float(np.clip(energy[b] + (bias + rise if not calm and use_bias else 0.0), 0, 1))
     # landings: where the energy jumps; the biggest jumps first, kept apart (a stop-start passage's small jumps
     # don't take the place of the slam after its silence)
     jumps = []

@@ -1,4 +1,4 @@
-"""A timecode show on disk: `config/shows/<track>.<rig>.timecode.json`, the cues of one song on one set and rig.
+"""A timecode show on disk: `config/shows/<track>.<identity>.<rig>.timecode.json`.
 
 The file holds what the show was written from (the score's lanes, the casting, the sections and who plays in
 each) and the cues themselves: per cue its time, its lights, level, hold, release, colour and the lane it plays;
@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -30,10 +32,40 @@ def rig_id(rig: dict) -> str:
     return hashlib.sha1(json.dumps(ids).encode()).hexdigest()[:8]
 
 
-def path_for(track: str | Path, rig: dict) -> Path:
+def path_for(track: str | Path, rig: dict, *, require_file: bool = False) -> Path:
+    from amadeus.audio import edits, song_identity
+
+    song_id = None
+    if not track:
+        key = "missing:"
+    else:
+        track = Path(track)
+        try:
+            identity = edits.identify(track)
+            song_id = identity.song_id
+            key = f"id:{song_id}" if song_id else f"{identity.content}:{identity.location}"
+        except FileNotFoundError:
+            if require_file:
+                raise
+            key = f"missing:{os.path.normcase(str(track.resolve()))}"
     stem = Path(track).name.split(".decoded")[0].removesuffix(".wav")
     stem = re.sub(r"\.[0-9a-f]{8}$", "", stem)  # (a decoded copy's name carries its source's hash)
-    return system.fit(DIR, stem, f".{rig_id(rig)}.timecode.json", name_room=5, path_room=5)  # (.dmx.npz)
+    tail = f".{_track_id(key)}.{rig_id(rig)}.timecode.json"
+    path = system.fit(DIR, stem, tail, name_room=5, path_room=5)  # (.dmx.npz)
+    return song_identity.follow(path, tail) if song_id else path
+
+
+def _track_id(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+
+
+def copy_shows(song_id: str, new_id: str) -> None:
+    """Give an independent copy its own copy of the song's saved shows."""
+    old, new = f".{_track_id(f'id:{song_id}')}.", f".{_track_id(f'id:{new_id}')}."
+    for show in DIR.glob(f"*{old}*.timecode.json"):
+        target = show.with_name(show.name.replace(old, new))
+        if not target.exists():
+            shutil.copy2(show, target)
 
 
 def load(path: Path, key: str | None = None) -> dict | None:

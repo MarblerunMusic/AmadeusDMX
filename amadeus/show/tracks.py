@@ -6,7 +6,8 @@ import threading
 import time
 from pathlib import Path
 
-from amadeus import aikey
+from amadeus import aikey, paths, system
+from amadeus.audio import edits, genre, vdj_grid
 from amadeus.director.cinematic import NAME as CINEMATIC
 from amadeus.director.style import SetGenre
 from amadeus.director.timecode import NAME as SHOW_PIECE
@@ -18,6 +19,31 @@ MOVES = ("calm", "moderate", "as directed")
 WRITING_S = 1.0  # a show takes longer than this to write: its deck and the log say so
 SLOW_S = 60.0  # a show still being written after this long: the log says what may help
 RETRY_S = 30.0  # a track that couldn't be prepared is tried again this much later (not for every packet)
+LOOK_S = 1.0  # how often a running show looks for newly saved sections and genres
+
+
+def _saved_stamp() -> tuple:
+    """Changes whenever a section edit, genre choice or the beatgrid setting is saved (cheap: no file is read)."""
+    saved = (edits.DIR / "shared", edits.DIR / "copies", genre.OVERRIDES, paths.CONFIG / "beatgrid.json")
+    return tuple(p.stat().st_mtime_ns if p.exists() else None for p in saved)
+
+
+def _saved_choices(file: str) -> tuple | None:
+    """The genre and sections saved for this song (None: they can't be read; preparing it reports why)."""
+    try:
+        saved = edits.load_file(file) if edits.DIR.exists() else None
+        return genre.track_override(file), saved.edits.sections if saved else None
+    except Exception:  # noqa: BLE001 - a bad record must never stop the show
+        return None
+
+
+def _grid_changed(file: str, a) -> bool:
+    """Is VirtualDJ's beatgrid for this song no longer the one its show was built with?"""
+    grid = None
+    if system.WINDOWS and vdj_grid.lighting_enabled():
+        grid = vdj_grid.find(Path(file), a.duration).grid
+    used = getattr(a, "lighting_grid_signature", "")
+    return used != (vdj_grid.signature(*grid.times(a.duration)) if grid else "")
 
 
 class GiveWay(Exception):
@@ -48,6 +74,10 @@ class TrackShows:
         self.directed: dict[str, list] = {}  # file → the director's plan, before calming
         self.lightshow = False  # the operator's timecode show: every track written as one
         self.named = ""  # the DJ's named show (director/style.py, NAMED): every track lit in it
+        self.choices: dict[str, tuple | None] = {}  # file → the saved genre and sections its show was built with
+        self.loaded: set[str] = set()  # the files on the decks at the last look
+        self.unchecked: set[str] = set()  # loaded files whose saved choices may have changed
+        self.stamp, self.looked = _saved_stamp(), time.monotonic()
         from amadeus.show import looklog
         from amadeus.show.repertoire import Repertoire
 
@@ -164,6 +194,50 @@ class TrackShows:
                 self.pool.submit(self._build, file, False)
         return show
 
+    def apply_saved(self, loaded: set[str], audible: set[str]):
+        """Use newly saved sections, genres and beatgrids without restarting: a song is checked when it is loaded
+        onto a deck, and, when something is saved, once it isn't heard. Changed shows are built in the background."""
+        new, self.loaded = loaded - self.loaded, set(loaded)
+        now = time.monotonic()
+        if now - self.looked >= LOOK_S:
+            self.looked = now
+            stamp = _saved_stamp()
+            if stamp != self.stamp:
+                self.stamp = stamp
+                self.unchecked |= loaded
+        self.unchecked &= loaded
+        for file in new | (self.unchecked - audible):
+            with self.lock:
+                if file in self.pending:  # (looked at again when its build is done)
+                    self.unchecked.add(file)
+                    continue
+                self.unchecked.discard(file)
+                if file not in self.shows:  # (built from what is saved now)
+                    continue
+                self.pending.add(file)
+            self.pool.submit(self._recheck, file)
+
+    def _recheck(self, file: str):
+        self._step_of(file, self._refresh)
+
+    def _refresh(self, file: str) -> None:
+        with self.lock:
+            show = self.shows.get(file)
+        if show is None or (self.choices.get(file) == _saved_choices(file) and not _grid_changed(file, show[0])):
+            return
+        print(f"  ⇄ {Path(file).name}: its saved sections, genre or beatgrid changed", flush=True)
+        self._again(file)
+
+    def _note_choices(self, file: str):
+        choices = _saved_choices(file)
+        if file in self.choices and self.choices[file] != choices:
+            self.set_genre.forget(file)
+        self.choices[file] = choices
+
+    def _again(self, file: str) -> None:
+        self._note_choices(file)
+        self._direct(file, None)
+
     def retrain(self, file: str) -> bool:
         """The song was trained on the pads or its feel dialled: its show is written again from the same plan, in
         the background (the old one keeps playing until the new one is ready, then fades over)."""
@@ -219,7 +293,7 @@ class TrackShows:
         if first:
             self._step_of(file, self._first_show)
         else:
-            self._step_of(file, self._direct, None)
+            self._step_of(file, self._again)
 
     def _step_of(self, file: str, fn, *args):
         """One step of preparing a track; it returns the next: (which, function, its arguments), or None when done."""
@@ -257,6 +331,7 @@ class TrackShows:
 
     def _first_show(self, file: str) -> tuple:
         self._step(file, analysis="running")
+        self._note_choices(file)
         done = self._quick(file)
         if self.wall_only:
             self._step(file, stems="n/a")

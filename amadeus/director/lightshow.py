@@ -20,6 +20,7 @@ import numpy as np
 from amadeus.audio import ramps
 from amadeus.audio.model import Analysis
 from amadeus.director.decision import Decision
+from amadeus.director.vocabulary import section_rank
 
 NAME = "lightshow"
 JOINS_FROM = 0.3  # a phrase at least this loud (its rank in the track) brings more sections in…
@@ -32,7 +33,11 @@ START_SHARE = 0.5  # a phrase starts with this share of the sections it may use,
 def ranks(a: Analysis) -> np.ndarray:
     """Per phrase, how loud it is against the rest of the track: 0 the quietest, 1 the loudest."""
     loud = np.array([q.loudness_pct for q in a.phrases]) if a.phrases else np.zeros(0)
-    return np.array([float(np.mean(loud <= v)) for v in loud])
+    ranks = np.array([float(np.mean(loud <= v)) for v in loud])
+    contrast = any(p.manual_section in ("verse2", "instrumental2") for p in a.phrases)
+    for i, phrase in enumerate(a.phrases):
+        ranks[i] = section_rank(ranks[i], phrase.manual_section or phrase.part, contrast)
+    return ranks
 
 
 def builds(a: Analysis) -> np.ndarray:
@@ -100,7 +105,7 @@ class LightshowDirector:
             section, palette = ramped, "warm" if ramped == "buildup" else "ice"
         if p.manual_section:
             section = p.manual_section
-            palette = {"intro": "cool", "outro": "ice", "breakdown": "ice", "bridge": "ice",
+            palette = {"intro": "cool", "outro": "ice", "breakdown": "ice", "bridge": "ice", "middle": "ice",
                        "drop": "fire"}.get(section, "warm")  # fmt: skip
         return Decision(
             i, p.start, p.end, section, palette,

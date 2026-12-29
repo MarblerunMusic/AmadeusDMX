@@ -36,6 +36,20 @@ public sealed class TempWorkspace : IDisposable
 public class WorkspaceTests
 {
     [Fact]
+    public void LightingBeatgridDefaultsToVirtualDJAndPersistsTheChoice()
+    {
+        using var t = new TempWorkspace();
+        var ws = t.Ws;
+        Assert.True(ws.UseVirtualDJBeatgrid());
+        ws.SetVirtualDJBeatgrid(false);
+        Assert.False(t.Ws.UseVirtualDJBeatgrid());
+        ws.SetVirtualDJBeatgrid(true);
+        Assert.True(t.Ws.UseVirtualDJBeatgrid());
+        t.Write(Path.Combine("config", "beatgrid.json"), """{"lighting":"invalid"}""");
+        Assert.Throws<System.Text.Json.JsonException>(() => ws.UseVirtualDJBeatgrid());
+    }
+
+    [Fact]
     public void TheConfigStampChangesWhenASetOrRigIsWrittenElsewhere()
     {
         using var t = new TempWorkspace();
