@@ -27,7 +27,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     readonly TextBlock _status = UI.Text(L("Opening song… Older analyses may need a one-time refresh."), Font.Callout).Secondary().Wrap();
     readonly TextBlock _playbackError = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly SongGenrePicker _genre = new();
-    readonly TextBlock _editStatus = UI.Text(L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press Ctrl+S to save."), Font.Caption).Secondary().Wrap();
+    readonly TextBlock _editStatus = UI.Text(L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press S to split at the playhead and Ctrl+S to save."), Font.Caption).Secondary().Wrap();
     readonly TextBlock _scopeStatus = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly List<(int Index, Button Button)> _sectionButtons = [];
     Button? _back, _scopeButton, _recoverButton;
@@ -211,6 +211,14 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             if (!_leaving && !_analysing && !_processing) _ = SaveWithDialog();
         };
         layout.KeyboardAccelerators.Add(save);
+        var split = new KeyboardAccelerator { Key = VirtualKey.S };
+        split.Invoked += (_, e) =>
+        {
+            if (!PlaybackShortcutAvailable()) return;
+            e.Handled = true;
+            SplitAtPlayhead();
+        };
+        layout.KeyboardAccelerators.Add(split);
         var play = new KeyboardAccelerator { Key = VirtualKey.Space };
         play.Invoked += (_, e) => PlaybackWithoutFocus(e, start: false);
         var start = new KeyboardAccelerator { Key = VirtualKey.Space, Modifiers = VirtualKeyModifiers.Shift };
@@ -479,14 +487,15 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             cell.ContextRequested += (_, e) =>
             {
                 if (!_selected.Contains(index)) SelectSection(index, false);
-                var menu = SectionMenu();
+                var positioned = e.TryGetPosition(cell, out var where);
+                var menu = SectionMenu(positioned ? start + where.X / w * (end - start) : null);
                 _openMenu = menu;
                 menu.Closed += (_, _) =>
                 {
                     if (ReferenceEquals(_openMenu, menu)) _openMenu = null;
                     if (_redrawAfterMenu) { _redrawAfterMenu = false; Draw(); }
                 };
-                if (e.TryGetPosition(cell, out var where)) menu.ShowAt(cell, where);
+                if (positioned) menu.ShowAt(cell, where);
                 else menu.ShowAt(cell);
                 e.Handled = true;
             };
@@ -558,17 +567,20 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         }
     }
 
-    MenuFlyout SectionMenu()
+    MenuFlyout SectionMenu(double? pointed)
     {
         var auto = UI.Item(L("Auto analysis"), () => _ = AutoAnalyse());
         var merge = UI.Item(L("Merge"), () => Edit((state, data, selected) =>
             SongFormEditor.Merge(state, data.Automatic, data.Snapshot!.Duration, selected)));
+        var splitHere = UI.Item(L("Split here"), () => Edit((state, data, selected) =>
+            SongFormEditor.Split(state, data.Automatic, data.Snapshot!.Duration, data.Beats, selected, pointed)));
         var menu = UI.Menu(
             auto,
             UI.Item(L("Reset to original analysis"), () => Edit((state, data, selected) =>
                 SongFormEditor.Label(state, data.Automatic, data.Snapshot!.Duration, selected, new string?[selected.Length]))),
             new MenuFlyoutSeparator { Margin = new Thickness(0, 5, 0, 5) },
-            UI.Item(L("Split"), () => Edit((state, data, selected) =>
+            splitHere,
+            UI.Item(L("Split in half"), () => Edit((state, data, selected) =>
                 SongFormEditor.Split(state, data.Automatic, data.Snapshot!.Duration, data.Beats, selected))),
             UI.Item(L("Rename…"), () => _ = Rename()),
             merge,
@@ -583,7 +595,22 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         foreach (var item in menu.Items.OfType<MenuFlyoutItem>()) item.IsEnabled = !_processing && !_leaving && !_analysing && _selected.Count > 0;
         auto.IsEnabled = !_processing && !_leaving && !_analysing && _selected.Count > 0;
         merge.IsEnabled = !_processing && !_leaving && !_analysing && _selected.Count > 1;
+        splitHere.IsEnabled = splitHere.IsEnabled && pointed is not null && _selected.Count == 1;
         return menu;
+    }
+
+    void SplitAtPlayhead()
+    {
+        if (_player is not { } player || _data is not { } data || _state is not { } state) return;
+        var time = player.PlaybackSession.Position.TotalSeconds;
+        var index = Array.FindIndex(state.Sections, section => section.Start < time && time < section.End);
+        if (index < 0)
+        {
+            _editStatus.Text = L("Move the playhead inside a section to split it.");
+            return;
+        }
+        Edit((current, loaded, _) => SongFormEditor.Split(current, loaded.Automatic, loaded.Snapshot!.Duration,
+            data.Beats, [index], time));
     }
 
     async Task Rename()
@@ -1003,7 +1030,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             if (_saveFailed)
             {
                 _saveFailed = false;
-                _editStatus.Text = L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press Ctrl+S to save.");
+                _editStatus.Text = L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press S to split at the playhead and Ctrl+S to save.");
             }
             return true;
         }

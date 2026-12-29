@@ -280,14 +280,17 @@ is reported rather than silently ignoring IDs. Files the helper cannot read use 
   The attached reference shows a large upper grid with a thin section strip and waveform along the bottom; use it as
   a layout reference, not a requirement to copy another product.
 - [ ] Bring the waveform and form editor, including the reserved lighting-editor area, to Mac.
-- [ ] Complete section editing beyond the Windows features above: create sections outside the analysed form,
+- [x] Complete section editing beyond the Windows features above: create sections outside the analysed form,
   settle full-song coverage and review the section vocabulary and lighting meanings with the user.
-  Windows now extends the first and last displayed sections to the track edges; sections can be split and moved
-  freely outside the analysed beatgrid, without inventing beats. The section vocabulary has been reviewed.
+  Windows extends the first and last displayed sections to the track edges, so the whole song is covered and new
+  sections are made by splitting: *Split here* at the right-clicked point, or **S** at the playhead, snapping to
+  analysed beats and free outside the grid. The section vocabulary has been reviewed.
 - [x] Make edits work even where a musical section boundary does not match an existing computed phrase; preserve
   or recalculate the features and relationships needed by the director rather than merely changing a visual label.
 - [ ] Verify save/reopen, edit plus reanalysis, genre changes, first/last boundaries, and audible alignment on real
   tracks. Prove the corrected structure is reflected in the live and timecode paths.
+  Automated tests cover save/reopen, reanalysis, genre changes, first/last boundaries and both show paths on
+  generated audio. Listening on real tracks remains, by the user.
 
 ### 5. DJ beatgrids
 

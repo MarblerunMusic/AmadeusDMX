@@ -13,6 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** in the song editor, right-click a section and choose *Split here*, or press **S** while listening to split at the playhead. That makes it quick to add new sections.
 - **Windows:** **Songs** now shows your **VirtualDJ** *History*, keeps your lists in VirtualDJ's order, names subfolders properly and opens older playlists with accented names.
 - **Windows:** **Songs** now says on each row why a song is unavailable, including a drive that isn't connected, and flags files it can't open and preparation that's out of date.
 - **Windows:** preparing a supported song adds an Amadeus ID to the music file. Your section edits, genre, analysis, instruments and shows follow that ID when you move, rename or retag the song. An independent copy gets its own ID; songs prepared earlier may need preparing again.
@@ -84,6 +85,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** en el editor de canciones, haz clic derecho en una sección y elige *Dividir aquí*, o presiona **S** mientras escuchas para dividir en el cabezal de reproducción. Así agregas secciones nuevas rápidamente.
 - **Windows:** **Canciones** ahora muestra tu *Historial* de **VirtualDJ**, mantiene tus listas en el orden de VirtualDJ, nombra bien las subcarpetas y abre listas antiguas con nombres acentuados.
 - **Windows:** **Canciones** ahora indica en cada fila por qué una canción no está disponible, incluso si la unidad no está conectada, y marca los archivos que no puede abrir y las preparaciones desactualizadas.
 - **Windows:** preparar una canción compatible agrega un ID de Amadeus al archivo de música. Tus cambios de secciones, el género, el análisis, los instrumentos y los shows siguen ese ID si mueves, renombras o cambias las etiquetas de la canción. Una copia independiente recibe su propio ID; las canciones preparadas antes pueden necesitar prepararse de nuevo.

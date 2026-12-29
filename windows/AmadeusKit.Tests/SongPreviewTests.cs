@@ -211,6 +211,17 @@ public sealed class SongPreviewTests
     }
 
     [Fact]
+    public void SplittingAtAChosenTimeSnapsToTheNearestBeatThere()
+    {
+        SongPreviewSection[] original = [new(0, 10, "verse", false)];
+        var state = new SongFormState(original, []);
+        double[] beats = [0, 2, 4, 6, 8, 10];
+        Assert.Equal(8, SongFormEditor.Split(state, original, 10, beats, [0], 7.4).Sections[0].End);
+        Assert.Equal(7.4, SongFormEditor.Split(state, original, 10, [], [0], 7.4).Sections[0].End);
+        Assert.Equal(2, SongFormEditor.Split(state, original, 10, beats, [0], 0).Sections[0].End);
+    }
+
+    [Fact]
     public void CustomNamesFollowEditsWithoutChangingSectionTypes()
     {
         SongPreviewSection[] original = [new(0, 4, "intro", false), new(4, 8, "verse", false)];

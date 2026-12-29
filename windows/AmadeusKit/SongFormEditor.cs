@@ -74,8 +74,9 @@ public static class SongFormEditor
         return State(automatic, edits, duration, state.Labels);
     }
 
+    /// Cuts each selected section at <paramref name="at"/> (snapped to a beat), or in half.
     public static SongFormState Split(SongFormState state, SongPreviewSection[] automatic, double duration,
-        double[] beats, int[] selected)
+        double[] beats, int[] selected, double? at = null)
     {
         if (selected.Length == 0) throw new InvalidOperationException("Select sections.");
         var edits = state.Edits;
@@ -87,7 +88,7 @@ public static class SongFormEditor
             var end = Math.Min(duration, section.End);
             if (string.IsNullOrEmpty(section.Name)) throw new InvalidOperationException("Choose a section type first.");
             if (end - start < 2 * MinLength) throw new InvalidOperationException("A section must be at least 0.1 seconds long.");
-            var middle = SnapOrFree(beats, (start + end) / 2, start + MinLength, end - MinLength);
+            var middle = SnapOrFree(beats, at ?? (start + end) / 2, start + MinLength, end - MinLength);
             edits = Replace(edits, start, end,
                 [new SongEditInterval(start, middle, section.Name), new SongEditInterval(middle, end, section.Name)]);
             labels = ReplaceLabels(labels, start, end, section.Label is { } text
