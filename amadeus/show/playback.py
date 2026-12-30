@@ -302,6 +302,7 @@ def prepare(
         "sections": copy.deepcopy(sections),
         "generated": [dataclasses.asdict(d) for d in plan],
         "source_generated": [dataclasses.asdict(d) for d in plan],
+        "source_settings": copy.deepcopy(show_settings),
         "edits": [],
         "provenance": snapshot,
     }
@@ -391,11 +392,11 @@ def resolve(
     saved._validate_settings(target)
     if "source_generated" in show:
         source = read_decisions(show["source_generated"])
-        original = show["settings"]
+        original = show.get("source_settings", show["settings"])
         shaped = arc.shape_plan(source, (2, 1, True, False, original["intensity"], prefs.key(original)))
         if [dataclasses.asdict(d) for d in shaped] != show["generated"]:
             raise ShowNotPlayable("The generated lighting no longer matches its saved source decisions.")
-        if target != original:
+        if target != show["settings"]:
             decisions = arc.shape_plan(source, (2, 1, True, False, target["intensity"], prefs.key(target)))
     elif target != show["settings"]:
         raise ShowNotPlayable("This older show needs regeneration before its settings can be changed temporarily.")
@@ -480,10 +481,20 @@ def adapt(
         source.append(dataclasses.replace(decision, phrase=index, start=phrase.start, end=phrase.end))
     manual = []
     for index, section in enumerate(sections):
-        old = _covering(old_sections, (section["start"] + section["end"]) / 2)
+        overlapping = [
+            old for old, previous in enumerate(old_sections)
+            if previous["start"] < section["end"] and section["start"] < previous["end"]
+        ]
+        matching = [old for old in overlapping if old_sections[old]["name"] == section["name"]] or overlapping
+        # Retained edges identify moves and splits; a merged interval keeps the section at its original start.
+        old = max(matching, key=lambda old: (
+            old_sections[old]["start"] == section["start"], old_sections[old]["end"] == section["end"],
+            min(old_sections[old]["end"], section["end"]) - max(old_sections[old]["start"], section["start"]),
+        )) if matching else _covering(old_sections, (section["start"] + section["end"]) / 2)
         manual += [{**copy.deepcopy(e), "section": index} for e in show["edits"] if e["section"] == old]
     settings = show["settings"]
-    shaped = arc.shape_plan(source, (2, 1, True, False, settings["intensity"], prefs.key(settings)))
+    source_settings = show.get("source_settings", settings)
+    shaped = arc.shape_plan(source, (2, 1, True, False, source_settings["intensity"], prefs.key(source_settings)))
     result = {
         "version": saved.VERSION,
         "kind": "preprogrammed",
@@ -492,6 +503,7 @@ def adapt(
         "sections": copy.deepcopy(sections),
         "generated": [dataclasses.asdict(d) for d in shaped],
         "source_generated": [dataclasses.asdict(d) for d in source],
+        "source_settings": copy.deepcopy(source_settings),
         "edits": manual,
         "provenance": provenance(analysis, audio_path, rig, application, settings),
     }

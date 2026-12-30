@@ -458,6 +458,198 @@ def test_shared_lighting_editor_saves_selected_values_and_preserves_history(show
     assert restored.data["edits"][0]["values"] == {"dynamics": None}
 
 
+def test_rules_fill_changes_only_selected_draft_fields_and_saves_explicitly(show_preparation, monkeypatch):
+    from amadeus.show import edit_song, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    original = prepare_song.generate(
+        song, preview["snapshot"], preview["sections"], settings, opened["rig"], None, cache
+    )
+    editor = edit_song.open_editor(song, preview["snapshot"], None, cache)
+    unsaved = [{"sections": [1], "field": "palette", "inherit": False, "value": "warm"}]
+    monkeypatch.setattr(socket, "socket", lambda *args, **kwargs: pytest.fail("rules fill used the network"))
+    filled = edit_song.fill_editor(song, preview["snapshot"], None, editor["rig"], editor["revision"],
+                                   [0, 2], ["head_light", "movement"], unsaved,
+                                   {**settings, "movement": "beat"}, "rules", cache)
+    assert {(item["sections"][0], item["field"]) for item in filled} == {
+        (section, field) for section in (0, 2) for field in ("head_light", "movement")
+    }
+    assert saved.load(edits.identify(song), editor["rig"], "shared") == original
+    assert saved.history(edits.identify(song), editor["rig"], "shared") == []
+    updated = edit_song.save_editor(song, preview["snapshot"], None, editor["rig"], editor["revision"],
+                                    [*unsaved, *filled], cache)
+    assert updated.data["settings"] == settings
+    assert next(entry for entry in updated.data["edits"] if entry["section"] == 1)["values"] == {"palette": "warm"}
+    assert updated.data["generated"] == original.data["generated"]
+
+
+def test_blank_lighting_draft_uses_rules_without_ai_and_is_playable(show_preparation, monkeypatch):
+    from importlib.metadata import version
+
+    from amadeus.rig import store
+    from amadeus.rig.loader import load_rig
+    from amadeus.show import edit_song, playback, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    monkeypatch.setattr(socket, "socket", lambda *args, **kwargs: pytest.fail("blank draft used the network"))
+    draft = prepare_song.generate(song, preview["snapshot"], preview["sections"], settings, opened["rig"],
+                                  None, cache, director="openai", blank=True)
+    editor = edit_song.open_editor(song, preview["snapshot"], None, cache)
+    assert all(cell["manual"] and cell["value"] is None for section in editor["sections"] for cell in section.values())
+    assert saved.history(edits.identify(song), editor["rig"], "shared") == []
+    a, sections = playback._current_form(song, song, cache, edits.load(edits.identify(song)))
+    plan = playback.resolve(draft.data, a, song, load_rig(store.current()), version("amadeus-dmx"),
+                            current_sections=sections)
+    assert plan and all(d.source.startswith("rules") for d in plan)
+
+
+def test_director_fill_receives_unsaved_guidance_and_only_asks_selected_sections(show_preparation, monkeypatch):
+    from amadeus import aikey
+    from amadeus.director import OpenAIDirector
+    from amadeus.show import edit_song, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    original = prepare_song.generate(
+        song, preview["snapshot"], preview["sections"], settings, opened["rig"], None, cache
+    )
+    editor = edit_song.open_editor(song, preview["snapshot"], None, cache)
+    unsaved = [{"sections": [0], "field": "palette", "inherit": False, "value": "warm"}]
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-real-key")
+    monkeypatch.setattr(aikey, "missing", lambda: False)
+    prompts = []
+
+    def answer(self, prompt):
+        prompts.append(prompt)
+        assert {question["name"] for question in self.questions} == {"palette"}
+        return {"palette": {"type": "choice", "choice": "cool", "confidence": 1, "probabilities": []}}
+
+    monkeypatch.setattr(OpenAIDirector, "_ask", answer)
+    filled = edit_song.fill_editor(song, preview["snapshot"], None, editor["rig"], editor["revision"],
+                                   [0], ["palette"], unsaved, settings, "openai", cache)
+    assert len(prompts) == len(filled) == 1
+    guidance = json.loads(prompts[0].rsplit("\n", 1)[1])
+    assert guidance["fields"] == {"palette": ["warm"]}
+    assert guidance["settings"] == settings
+    assert filled[0]["sections"] == [0] and filled[0]["field"] == "palette"
+    assert saved.load(edits.identify(song), editor["rig"], "shared") == original
+    edit_song.fill_editor(song, preview["snapshot"], None, editor["rig"], editor["revision"],
+                          [0], ["palette"], [{**unsaved[0], "value": None}], settings, "openai", cache)
+    assert json.loads(prompts[-1].rsplit("\n", 1)[1])["fields"] == {"palette": None}
+    monkeypatch.setattr(OpenAIDirector, "_ask", lambda *args: {})
+    with pytest.raises(ValueError, match="did not return all"):
+        edit_song.fill_editor(song, preview["snapshot"], None, editor["rig"], editor["revision"],
+                              [0], ["palette"], unsaved, settings, "openai", cache)
+    assert saved.load(edits.identify(song), editor["rig"], "shared") == original
+
+
+def test_section_fills_reject_stale_or_invalid_requests_without_saving(show_preparation):
+    from amadeus.show import edit_song, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    original = prepare_song.generate(
+        song, preview["snapshot"], preview["sections"], settings, opened["rig"], None, cache
+    )
+    for selected, fields in (([], ["palette"]), ([True], ["palette"]), ([0, 0], ["palette"]), ([0], ["invalid"])):
+        with pytest.raises(ValueError, match="Choose distinct"):
+            edit_song.fill_editor(song, preview["snapshot"], None, opened["rig"], original.revision,
+                                  selected, fields, [], settings, "rules", cache)
+    with pytest.raises(saved.ShowConflict):
+        edit_song.fill_editor(song, preview["snapshot"], None, opened["rig"], "stale",
+                              [0], ["palette"], [], settings, "rules", cache)
+    with pytest.raises(ValueError, match="ambience"):
+        edit_song.fill_editor(song, preview["snapshot"], None, opened["rig"], original.revision,
+                              [0], ["palette"], [], {**settings, "ambience": "on"}, "rules", cache)
+    assert saved.load(edits.identify(song), opened["rig"], "shared") == original
+
+
+def test_keep_show_settings_preserves_source_manual_lighting_and_temporary_changes(show_preparation):
+    from importlib.metadata import version
+
+    from amadeus.rig import store
+    from amadeus.rig.loader import load_rig
+    from amadeus.show import edit_song, playback, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    original = prepare_song.generate(
+        song, preview["snapshot"], preview["sections"], settings, opened["rig"], None, cache
+    )
+    version_two = {key: copy.deepcopy(value) for key, value in original.data.items() if key != "source_settings"}
+    version_two["version"] = 2
+    original = saved.save(edits.identify(song), opened["rig"], "shared", version_two, original.revision)
+    manual = edit_song.save_editor(song, preview["snapshot"], None, opened["rig"], original.revision,
+                                  [{"sections": [0], "field": "head_light", "inherit": False, "value": "off"}], cache)
+    changed = {**settings, "intensity": 5, "movement": "beat"}
+    kept = edit_song.keep_settings(song, preview["snapshot"], None, opened["rig"], manual.revision, changed, cache)
+    assert kept.data["generated"] == manual.data["generated"]
+    assert kept.data["edits"] == manual.data["edits"]
+    assert kept.data["source_settings"] == settings
+    assert kept.data["version"] == saved.VERSION
+    assert edit_song.open_editor(song, preview["snapshot"], None, cache)["settings"] == changed
+    a, sections = playback._current_form(song, song, cache, edits.load(edits.identify(song)))
+    rig = load_rig(store.current())
+    exact = playback.resolve(kept.data, a, song, rig, version("amadeus-dmx"), current_sections=sections)
+    temporary = playback.resolve(kept.data, a, song, rig, version("amadeus-dmx"),
+                                 current_sections=sections, settings=settings)
+    assert exact[0].head_light == temporary[0].head_light == "off"
+    assert saved.history(edits.identify(song), opened["rig"], "shared")[0] == manual
+    with pytest.raises(saved.ShowConflict):
+        edit_song.keep_settings(song, preview["snapshot"], None, opened["rig"], manual.revision, changed, cache)
+    with pytest.raises(ValueError, match="requires regenerating"):
+        edit_song.keep_settings(song, preview["snapshot"], None, opened["rig"], kept.revision,
+                                {**changed, "ambience": "on"}, cache)
+    assert saved.load(edits.identify(song), opened["rig"], "shared") == kept
+
+
+def test_generation_director_can_be_chosen_without_changing_the_rig(show_preparation, monkeypatch):
+    from amadeus import pipeline
+    from amadeus.show import prepare_song
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    original = pipeline.get_plan
+    calls = []
+
+    def plan(path, director, *args, **kwargs):
+        calls.append(director)
+        a, decisions = original(path, "rules", True, **kwargs)
+        for decision in decisions:
+            decision.source = director
+        return a, decisions
+
+    monkeypatch.setattr(pipeline, "get_plan", plan)
+    prepare_song.generate(song, preview["snapshot"], preview["sections"], settings, opened["rig"], None, cache,
+                          director="openai")
+    assert calls == ["openai"]
+    with pytest.raises(ValueError, match="Choose rules"):
+        prepare_song.generate(song, preview["snapshot"], preview["sections"], settings, opened["rig"],
+                              prepare_song.inspect(song, preview["snapshot"], cache)["revision"], cache, director="bad")
+
+
+def test_lighting_controls_follow_head_mode_capabilities(show_preparation, monkeypatch):
+    from amadeus.rig import store
+    from amadeus.show import edit_song, prepare_song
+
+    song, cache, preview, settings = show_preparation
+    document = json.loads((Path(__file__).parent / "sets" / "small.json").read_text())
+    for fixture in document["fixtures"][:2]:
+        fixture["fixture"] = "martin/mac-aura"
+        fixture.pop("mode")
+    rig_file = cache / "wash-heads.json"
+    rig_file.write_text(json.dumps(document))
+    monkeypatch.setattr(store, "current", lambda: store.Selection(file=rig_file))
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    prepare_song.generate(song, preview["snapshot"], preview["sections"], settings, opened["rig"], None, cache)
+    editor = edit_song.open_editor(song, preview["snapshot"], None, cache)
+    fields = {field["name"] for field in editor["fields"]}
+    assert "movement" in fields and "head_color" in fields
+    assert not fields & {"gobo_style", "beam_fx"}
+
+
 def test_shared_lighting_editor_saves_beam_group_wall_and_smoke_choices(show_preparation, monkeypatch):
     from importlib.metadata import version
 
@@ -495,13 +687,16 @@ def test_shared_lighting_editor_saves_beam_group_wall_and_smoke_choices(show_pre
     }
     operations = [{"sections": [0], "field": name, "inherit": False, "value": value}
                   for name, value in values.items()]
-    updated = edit_song.save_editor(song, preview["snapshot"], None, editor["rig"], editor["revision"], operations, cache)
+    updated = edit_song.save_editor(song, preview["snapshot"], None, editor["rig"], editor["revision"],
+                                   operations, cache)
     reopened = edit_song.open_editor(song, preview["snapshot"], None, cache)
     assert {name: reopened["sections"][0][name]["value"] for name in values} == values
     loaded_rig = load_rig(selection)
     analysis, sections = playback._current_form(song, song, cache, edits.load(edits.identify(song)))
-    before = playback.resolve(original.data, analysis, song, loaded_rig, version("amadeus-dmx"), current_sections=sections)
-    after = playback.resolve(updated.data, analysis, song, loaded_rig, version("amadeus-dmx"), current_sections=sections)
+    before = playback.resolve(original.data, analysis, song, loaded_rig, version("amadeus-dmx"),
+                              current_sections=sections)
+    after = playback.resolve(updated.data, analysis, song, loaded_rig, version("amadeus-dmx"),
+                             current_sections=sections)
     mapping = playback._validate_timeline(analysis, sections, after, playback._rig_features(loaded_rig)[2])
     assert all(all(getattr(after[index], name) == value for name, value in values.items()) for index in mapping[0])
     assert all(after[index] == before[index] for indices in mapping[1:] for index in indices)
@@ -515,7 +710,8 @@ def test_shared_lighting_editor_saves_beam_group_wall_and_smoke_choices(show_pre
     blanks = [{"sections": [0], "field": name, "inherit": False, "value": None}
               for name in ("wall_cells", "fog")]
     blanked = edit_song.save_editor(song, preview["snapshot"], None, editor["rig"], updated.revision, blanks, cache)
-    resolved = playback.resolve(blanked.data, analysis, song, loaded_rig, version("amadeus-dmx"), current_sections=sections)
+    resolved = playback.resolve(blanked.data, analysis, song, loaded_rig, version("amadeus-dmx"),
+                                current_sections=sections)
     assert all(resolved[index].wall_cells in fields["wall_cells"] and resolved[index].fog in fields["fog"]
                for index in mapping[0])
 

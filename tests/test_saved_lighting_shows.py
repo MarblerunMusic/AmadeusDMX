@@ -1,6 +1,7 @@
 """User-made shows remain separate from disposable plans and preserve earlier work."""
 
 import copy
+import json
 import sqlite3
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -342,7 +343,7 @@ def test_corrupt_and_newer_shows_are_not_silently_overwritten(track, show, tmp_p
     with pytest.raises(saved.CorruptShow):
         saved.save(track, "rig", "shared", show, first.revision, database=db)
     with sqlite3.connect(db) as connection:
-        connection.execute("UPDATE shows SET data = ?", ('{"version":3}',))
+        connection.execute("UPDATE shows SET data = ?", (json.dumps({"version": saved.VERSION + 1}),))
     with pytest.raises(saved.UnsupportedShow):
         saved.load(track, "rig", "shared", database=db)
     with pytest.raises(saved.UnsupportedShow):
@@ -394,7 +395,7 @@ def test_damaged_recovery_rejects_stale_bytes_missing_history_and_newer_format(t
     with pytest.raises(saved.ShowConflict):
         saved.restore_damaged(track, "rig", "shared", first.revision, damaged, database=db)
     with sqlite3.connect(db) as connection:
-        connection.execute("UPDATE shows SET data = ?", ('{"version":3}',))
+        connection.execute("UPDATE shows SET data = ?", (json.dumps({"version": saved.VERSION + 1}),))
     with pytest.raises(saved.UnsupportedShow):
         saved.inspect_damage(track, "rig", "shared", database=db)
     with pytest.raises(saved.UnsupportedShow):

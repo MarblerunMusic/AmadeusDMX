@@ -1,7 +1,7 @@
 # Prepared and saved shows in performance
 
 Finish this before returning to the lighting editor ([lighting-editor-plan.md](lighting-editor-plan.md)).
-Branch: `feature-show-playback-framework` (off `feature-groups-and-lighting-roles`).
+Branch: `feature-groups-and-lighting-roles`. The framework branch was merged into it and deleted.
 
 ## How a song plays
 

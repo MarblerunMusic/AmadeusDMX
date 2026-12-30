@@ -38,6 +38,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     int _lightingLoadVersion;
     bool _lightingLoading, _lightingReloadRequested;
     string _lightingStatus = L("Opening section lighting…");
+    SongLightingSettings? _fillSettings;
     ToggleButton? _followButton;
     readonly SongTimelineFollow _follow = new();
     readonly Canvas _timeline = new() { Height = 190, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
@@ -184,7 +185,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         _generateButton.IsEnabled = false;
         var editor = UI.VStack(4, UI.HStack(8, _scopeStatus.Grow(), _generateButton, _recoverButton, _scopeButton), _editStatus);
         _lightingPanel = new SongLightingPanel(() => _ = SaveWithDialog(), () => _ = RecoverLighting(),
-            () => _ = DiscardLighting(), InvalidateLighting, LightingChanged);
+            () => _ = DiscardLighting(), InvalidateLighting, LightingChanged,
+            (rules, fields) => _ = FillLighting(rules, fields), () => _ = ChooseFillSettings(),
+            () => _ = ChangeLightingSettings());
         var future = _lightingPanel.Build();
         RefreshLightingPanel();
         _followButton = new ToggleButton { Content = L("Follow playhead"), IsChecked = true }
@@ -502,8 +505,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             {
                 Width = w, Height = sectionHeight, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0),
                 Background = SectionBrush(section.Name),
-                BorderBrush = _selected.Contains(index) ? Tint.Brush(Tint.White) : ShowUI.Ink(0.5),
-                BorderThickness = _selected.Contains(index) ? new Thickness(2) : new Thickness(0, 0, 1, 0),
+                BorderBrush = SectionBorder(index),
+                BorderThickness = SectionBorderThickness(index),
                 Content = label, HorizontalContentAlignment = HorizontalAlignment.Stretch,
             };
             cell.Click += (_, _) => SelectSection(index, EditorKeys.ShiftDown);
@@ -525,6 +528,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             };
             _sectionButtons.Add((index, cell));
             var description = section.Label is null ? name : L("{0} — {1}", name, SectionName(section.Name));
+            if (_lightingDraft is { } lighting && index < lighting.Data.Sections.Length
+                && lighting.MissingFields(index).Length > 0)
+                description = L("{0} — blank lighting choices", description);
             cell.Tooltip(section.Manual ? L("{0} (manual)", description) : description);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(cell, section.Manual ? L("{0} (manual)", description) : description);
             Canvas.SetLeft(cell, x);
@@ -586,8 +592,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         _editStatus.Text = L("{0} sections selected. {1}", _selected.Count, scope);
         foreach (var (buttonIndex, button) in _sectionButtons)
         {
-            button.BorderBrush = _selected.Contains(buttonIndex) ? Tint.Brush(Tint.White) : ShowUI.Ink(0.5);
-            button.BorderThickness = _selected.Contains(buttonIndex) ? new Thickness(2) : new Thickness(0, 0, 1, 0);
+            button.BorderBrush = SectionBorder(buttonIndex);
+            button.BorderThickness = SectionBorderThickness(buttonIndex);
         }
         UpdateScope();
         RefreshLightingPanel();
@@ -810,6 +816,21 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
 
     void LightingChanged()
     {
+        foreach (var (index, button) in _sectionButtons)
+        {
+            button.BorderBrush = SectionBorder(index);
+            button.BorderThickness = SectionBorderThickness(index);
+            if ((_state?.Sections ?? _data?.Sections) is { } sections && index < sections.Length)
+            {
+                var section = sections[index];
+                var description = section.Label is null ? SectionName(section.Name)
+                    : L("{0} — {1}", section.Label, SectionName(section.Name));
+                if (MissingLighting(index)) description = L("{0} — blank lighting choices", description);
+                if (section.Manual) description = L("{0} (manual)", description);
+                button.Tooltip(description);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, description);
+            }
+        }
         _genre.Control.IsEnabled = !_genreLoading && !_processing && _lightingDraft?.Dirty != true;
         UpdateScope();
         _lightingPanel?.UpdateButtons();
@@ -817,6 +838,122 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             && (selection.Rig != model.SelectedRig || selection.Set != model.SelectedSet || _workspace != model.Workspace))
             InvalidateLighting();
         if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
+    }
+
+    bool MissingLighting(int index) => _lightingDraft is { } draft && index < draft.Data.Sections.Length
+        && draft.MissingFields(index).Length > 0;
+    Brush SectionBorder(int index) => MissingLighting(index) ? Tint.Brush(Tint.Red)
+        : _selected.Contains(index) ? Tint.Brush(Tint.White) : ShowUI.Ink(0.5);
+    Thickness SectionBorderThickness(int index) => _selected.Contains(index) || MissingLighting(index)
+        ? new Thickness(2) : new Thickness(0, 0, 1, 0);
+
+    async Task ChooseFillSettings()
+    {
+        if (_processing || _lightingDraft is not { } draft || _timeline.XamlRoot is not { } root) return;
+        var answer = await SongLightingDialog.ChooseSettings(root, _fillSettings ?? draft.Data.Settings, fill: true);
+        if (answer is { } chosen) _fillSettings = chosen.Settings;
+    }
+
+    async Task FillLighting(bool rules, string[] fields)
+    {
+        if (_processing || _analysing || _leaving || _lightingDraft is not { } draft
+            || _snapshot is not { } snapshot || _lightingSelection is not { } selection
+            || _workspace is not { } workspace || _timeline.XamlRoot is not { } root || fields.Length == 0) return;
+        var sections = _selected.Order().ToArray();
+        if (sections.Length == 0 || workspace != model.Workspace
+            || selection.Rig != model.SelectedRig || selection.Set != model.SelectedSet) return;
+        if (!rules && !await Dialogs.Confirm(root, L("Fill with director"),
+            L("Uses OpenAI and your current choices as guidance. Requires a key and connection; API charges may apply."),
+            L("Fill with director"))) return;
+        if (!model.BeginLightingPreparation())
+        {
+            _editStatus.Text = L("Stop the show and song preparation before generating lighting.");
+            return;
+        }
+        _processing = true;
+        var activity = model.BeginSongActivity(L("Filling selected lighting…"));
+        UpdateScope();
+        RefreshLightingPanel();
+        try
+        {
+            var operations = await SongLighting.Fill(workspace, path, snapshot, selection, draft.Data, sections, fields,
+                draft.Operations(), (_fillSettings ?? draft.Data.Settings) with { Environment = model.EngineEnvironment },
+                rules, _cancellation.Token);
+            if (_closed || workspace != model.Workspace || selection.Rig != model.SelectedRig || selection.Set != model.SelectedSet)
+                throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
+            draft.Apply(operations);
+            _editStatus.Text = L("Selected lighting filled. Review it and choose Save lighting.");
+            Draw();
+        }
+        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                  or InvalidOperationException or JsonException)
+        {
+            if (!_closed) _editStatus.Text = L("Could not fill lighting; your changes are still open: {0}", e.Message);
+            else CrashLog.Write("Amadeus DMX", e, "filling section lighting");
+        }
+        finally
+        {
+            model.EndSongActivity(activity);
+            model.EndLightingPreparation();
+            _processing = false;
+            if (!_closed) { UpdateScope(); RefreshLightingPanel(); }
+            if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
+        }
+    }
+
+    async Task ChangeLightingSettings()
+    {
+        if (_processing || _analysing || _leaving || _lightingDraft is not { Dirty: false } draft
+            || _snapshot is not { } snapshot || _lightingSelection is not { } selection
+            || _workspace is not { } workspace || _timeline.XamlRoot is not { } root || _confirmed is not { } confirmed) return;
+        var answer = await SongLightingDialog.ChooseSettings(root, draft.Data.Settings, fill: false);
+        if (answer is not { } chosen || _closed) return;
+        var settings = chosen.Settings;
+        if (chosen.Regenerate)
+        {
+            var generated = await SongLightingDialog.Show(root, draft.Data.RigLabel, 1, settings);
+            if (generated is null || _closed) return;
+            settings = generated;
+        }
+        if (workspace != model.Workspace || selection.Rig != model.SelectedRig || selection.Set != model.SelectedSet
+            || !model.BeginLightingPreparation())
+        {
+            _editStatus.Text = L("The show, set, rig or workspace changed. Try again.");
+            return;
+        }
+        _processing = true;
+        var activity = model.BeginSongActivity(L("Saving show settings…"));
+        UpdateScope();
+        RefreshLightingPanel();
+        try
+        {
+            if (chosen.Regenerate)
+            {
+                var opened = new SongLightingInfo(true, draft.Data.Rig, draft.Data.RigLabel, path,
+                    draft.Data.Revision, draft.Data.Settings);
+                await SongLighting.Generate(workspace, path, snapshot, confirmed.Sections, selection, opened,
+                    settings with { Environment = model.EngineEnvironment });
+            }
+            else
+                await SongLighting.KeepSettings(workspace, path, snapshot, selection, draft.Data, settings);
+            _editStatus.Text = chosen.Regenerate ? L("Lighting saved.") : L("Show settings saved; lighting kept.");
+            InvalidateLighting();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                  or InvalidOperationException or JsonException)
+        {
+            if (!_closed) _editStatus.Text = L("Could not change show settings; reopen to check the saved version: {0}", e.Message);
+            else CrashLog.Write("Amadeus DMX", e, "saving show settings");
+        }
+        finally
+        {
+            model.EndSongActivity(activity);
+            model.EndLightingPreparation();
+            _processing = false;
+            if (!_closed) { UpdateScope(); RefreshLightingPanel(); if (_lightingReloadRequested) _ = LoadLighting(); }
+            if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
+        }
     }
 
     async Task DiscardLighting()
@@ -940,6 +1077,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _lightingDraft = new SongLightingDraft(opened);
             _lightingSelection = selection;
             _lightingStatus = "";
+            Draw();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception

@@ -63,6 +63,7 @@ class OpenAIDirector:
         fog: bool = False,
         outdoor: bool = False,
         other_groups: list[dict] | None = None,
+        guidance: dict[int, dict] | None = None,
     ):
         from openai import OpenAI  # imported lazily so the rules mode works without a key
 
@@ -75,11 +76,13 @@ class OpenAIDirector:
         self.groups, self.lasers, self.screen, self.style, self.theme = groups, lasers, screen, style, theme
         self.fog, self.outdoor = fog, outdoor
         self.other_groups = other_groups
+        self.guidance = guidance
         self.questions = questions_for(groups, lasers, screen, style, theme, fog)
         self.fallback = RuleDirector(groups, lasers, screen, style, theme, fog, outdoor)
         self.timings = []
 
     timings: list[float]
+    guidance: dict[int, dict] | None = None
 
     def _ask(self, prompt: str) -> dict:
         key = hashlib.sha1(json.dumps([self.model, PROMPT_VERSION, prompt, self.questions]).encode()).hexdigest()
@@ -99,6 +102,14 @@ class OpenAIDirector:
             a, i, history, self.groups, self.lasers, self.screen, self.style, self.theme, self.fog, self.outdoor,
             self.other_groups,
         )
+        guidance = self.guidance.get(i) if self.guidance else None
+        if guidance is not None:
+            prompt += (
+                "\n\nThe operator is filling selected section-lighting fields. Use these existing choices as "
+                "guidance, not requirements: you may keep or improve them. Leave the musical form unchanged. "
+                "The settings describe this fill, not a change to the saved show's settings.\n"
+                + json.dumps(guidance, ensure_ascii=False)
+            )
         if not hasattr(self, "base_questions"):
             self.base_questions = self.questions
         self.questions = shuffled_for_track(self.base_questions, a.path)  # the movements in this track's own order
@@ -117,7 +128,8 @@ class OpenAIDirector:
         from amadeus.director.decision import ROLE_MOVEMENTS, ROLE_NAMES
 
         names = [*LAYER_NAMES, *GROUP_NAMES, *ROLE_NAMES, *LASER_NAMES, *SCREEN_NAMES, *SPECIAL_NAMES, *FOG_NAMES]
-        for name in ["section", "palette", *names]:
+        extra = [name for name in guidance["fields"] if name != "intensity"] if guidance is not None else []
+        for name in dict.fromkeys(["section", "palette", *names, *extra]):
             ans = answers.get(name)
             if ans and ans.get("type") == "choice":
                 if name in ROLE_NAMES and ans.get("choice") not in ROLE_MOVEMENTS:
@@ -315,6 +327,7 @@ class OllamaDirector(OpenAIDirector):
         from amadeus import paths
 
         self.model, self.host = model, host or paths.ollama_host()
+        self.guidance = None
         self.name = f"ollama-{model.replace(':', '-').replace('/', '-')}"
         self.cache_file = cache_file
         self.cache = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.exists() else {}

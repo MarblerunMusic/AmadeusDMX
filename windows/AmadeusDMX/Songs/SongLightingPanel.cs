@@ -8,14 +8,19 @@ sealed class SongLightingPanel
     readonly Grid _fields = new() { ColumnSpacing = 16, RowSpacing = 10 };
     readonly TextBlock _message = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly TextBlock _selection = UI.Text("", Font.Caption).Secondary().Wrap();
-    readonly Button _save, _undo, _redo, _recover, _discard, _reload;
+    readonly Button _save, _undo, _redo, _recover, _discard, _reload, _fillRules, _fillDirector, _fillSettings,
+        _reset, _selectFields, _showSettings;
+    readonly HashSet<string> _fillFields = [];
+    readonly TextBlock _missing = UI.Text("", Font.Caption).Foreground(Tint.Red).Wrap();
+    readonly List<Action> _updateMissing = [];
     readonly Action _changed;
     SongLightingDraft? _draft;
     int[] _selected = [];
     bool _enabled, _canDiscard, _canRecover, _rendering;
     int _columns;
 
-    public SongLightingPanel(Action save, Action recover, Action discard, Action reload, Action changed)
+    public SongLightingPanel(Action save, Action recover, Action discard, Action reload, Action changed,
+        Action<bool, string[]> fill, Action fillSettings, Action showSettings)
     {
         _changed = changed;
         _save = UI.Button(L("Save lighting"), save);
@@ -24,11 +29,31 @@ sealed class SongLightingPanel
         _reload = UI.Button(L("Retry loading"), reload);
         _undo = UI.Button(L("Undo lighting"), () => { _draft?.Undo(); Render(); _changed(); });
         _redo = UI.Button(L("Redo lighting"), () => { _draft?.Redo(); Render(); _changed(); });
+        _fillRules = UI.Button(L("Fill with rules"), () => fill(true, [.. _fillFields]));
+        _fillDirector = UI.Button(L("Fill with director"), () => fill(false, [.. _fillFields]))
+            .Tooltip(L("Uses OpenAI and your current choices as guidance. Requires a key and connection; API charges may apply."));
+        _fillSettings = UI.Button(L("Fill settings…"), fillSettings);
+        _showSettings = UI.Button(L("Saved show settings…"), showSettings);
+        _reset = UI.Button(L("Use generated values"), () =>
+        {
+            _draft?.Apply(_fillFields.Select(field => new SongLightingOperation(_selected, field, true, null)));
+            Render();
+            _changed();
+        });
+        _selectFields = UI.Button(L("Select all fields"), () =>
+        {
+            if (_draft is not { } draft) return;
+            if (_fillFields.Count == draft.Data.Fields.Length) _fillFields.Clear();
+            else foreach (var field in draft.Data.Fields) _fillFields.Add(field.Name);
+            Render();
+        });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var title = UI.HStack(8, UI.Text(L("Section lighting"), Font.Headline).Grow(), _undo, _redo, _save);
-        var detail = UI.VStack(3, _selection, _message, UI.HStack(8, _recover, _discard, _reload));
+        var detail = UI.VStack(3, _selection, _message, _missing,
+            UI.HStack(8, _selectFields, _fillRules, _fillDirector, _fillSettings, _reset),
+            UI.HStack(8, _showSettings, _recover, _discard, _reload));
         var scroll = new ScrollViewer
         {
             Content = _fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -71,6 +96,16 @@ sealed class SongLightingPanel
         _redo.IsEnabled = _enabled && _draft?.CanRedo == true;
         _discard.IsEnabled = _canDiscard && _draft?.Dirty == true;
         _recover.IsEnabled = _canRecover && _draft?.Dirty != true;
+        _fillRules.IsEnabled = _fillDirector.IsEnabled = _reset.IsEnabled =
+            _enabled && _draft is not null && _selected.Length > 0 && _fillFields.Count > 0;
+        _fillSettings.IsEnabled = _selectFields.IsEnabled = _enabled;
+        _showSettings.IsEnabled = _enabled && _draft?.Dirty != true;
+        _selectFields.Content = _draft is not null && _fillFields.Count == _draft.Data.Fields.Length
+            ? L("Clear field selection") : L("Select all fields");
+        var incomplete = _draft is null ? 0
+            : Enumerable.Range(0, _draft.Data.Sections.Length).Count(index => _draft.MissingFields(index).Length > 0);
+        _missing.Text = incomplete == 0 ? "" : L("{0} sections have blank lighting choices. Rules fill them temporarily during playback; Save keeps the blanks.", incomplete);
+        foreach (var update in _updateMissing) update();
     }
 
     static string FieldName(string name) => name switch
@@ -118,7 +153,12 @@ sealed class SongLightingPanel
         picker.Items.Add(new ComboBoxItem { Content = L("Use generated value"), Tag = new Choice("inherit") });
         picker.Items.Add(new ComboBoxItem { Content = L("Blank — fill with rules"), Tag = new Choice("manual") });
         foreach (var value in field.Choices)
-            picker.Items.Add(new ComboBoxItem { Content = Display(field.Name, value), Tag = new Choice("manual", value) });
+            picker.Items.Add(new ComboBoxItem
+            {
+                Content = field.Unavailable.Contains(value) ? L("{0} — unavailable on this rig", Display(field.Name, value))
+                    : Display(field.Name, value),
+                Tag = new Choice("manual", value), IsEnabled = !field.Unavailable.Contains(value),
+            });
         picker.SelectedIndex = picker.Items.Cast<ComboBoxItem>().ToList().FindIndex(item => Equals(item.Tag, current));
         picker.SelectionChanged += (_, _) =>
         {
@@ -130,7 +170,16 @@ sealed class SongLightingPanel
         var generated = _selected.SelectMany(index => draft.Data.Sections[index][field.Name].Generated)
             .Distinct().Select(value => Display(field.Name, value)).ToArray();
         var generatedText = string.Join(", ", generated.Take(4)) + (generated.Length > 4 ? "…" : "");
-        return UI.VStack(3, UI.Text(FieldName(field.Name), Font.Callout), picker,
+        var selected = new CheckBox { Content = FieldName(field.Name), IsChecked = _fillFields.Contains(field.Name),
+            IsEnabled = _enabled };
+        selected.Checked += (_, _) => { _fillFields.Add(field.Name); UpdateButtons(); };
+        selected.Unchecked += (_, _) => { _fillFields.Remove(field.Name); UpdateButtons(); };
+        var missingText = UI.Text(L("Blank — required lighting choice"), Font.Caption).Foreground(Tint.Red).Wrap();
+        void UpdateMissing() => missingText.Visible(_selected.Any(index => draft.MissingFields(index).Contains(field.Name)));
+        _updateMissing.Add(UpdateMissing);
+        UpdateMissing();
+        return UI.VStack(3, selected, picker,
+            missingText,
             UI.Text(L("Generated: {0}", generatedText), Font.Caption).Secondary().Wrap());
     }
 
@@ -141,6 +190,7 @@ sealed class SongLightingPanel
         try
         {
             _fields.Children.Clear();
+            _updateMissing.Clear();
             _fields.RowDefinitions.Clear();
             _fields.ColumnDefinitions.Clear();
             _columns = _root.ActualWidth >= 820 ? 2 : 1;
@@ -148,6 +198,8 @@ sealed class SongLightingPanel
                 _fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             _selection.Text = _draft is null || _selected.Length == 0 ? L("Select one or more song sections.")
                 : L("Editing {0} selected sections on {1}.", _selected.Length, _draft.Data.RigLabel);
+            if (_draft is { } current)
+                _fillFields.IntersectWith(current.Data.Fields.Select(field => field.Name));
             if (_draft is { } draft && _selected.Length > 0)
             {
                 var rowIndex = 0;

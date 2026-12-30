@@ -216,6 +216,55 @@ public sealed class SongPreviewTests
     }
 
     [Fact]
+    public void SelectedFieldFillsAreAtomicAndUndoAsOneOperation()
+    {
+        var data = new SongLightingEditorData(true, "rig", "set", "revision",
+            [new("palette", ["warm", "cool"]), new("head_light", ["off", "pulse"])],
+            Enumerable.Range(0, 3).Select(_ => new Dictionary<string, SongLightingCell>
+            {
+                ["palette"] = new(false, null, ["warm"]), ["head_light"] = new(false, null, ["pulse"]),
+            }).ToArray());
+        var draft = new SongLightingDraft(data);
+        Assert.Throws<ArgumentException>(() => draft.Apply(
+            [new([0], "palette", false, "cool"), new([1], "head_light", false, "invalid")]));
+        Assert.False(draft.Dirty);
+        Assert.False(draft.CanUndo);
+        draft.Set([2], "palette", new(true, "cool"));
+        draft.Apply([new([0, 1], "palette", false, "cool"), new([0, 1], "head_light", false, "off")]);
+        draft.Undo();
+        Assert.False(draft.Get(0, "palette").Manual);
+        Assert.Equal("cool", draft.Get(2, "palette").Value);
+        draft.Redo();
+        draft.Apply([new([0], "palette", true, null)]);
+        Assert.False(draft.Get(0, "palette").Manual);
+        Assert.Equal("off", draft.Get(0, "head_light").Value);
+        Assert.Equal("cool", draft.Get(1, "palette").Value);
+    }
+
+    [Fact]
+    public void MissingLightingHonoursConditionalFieldsAndExplicitOff()
+    {
+        var data = new SongLightingEditorData(true, "rig", "set", "revision",
+            [new("beam_fx", ["open", "gobo"]), new("gobo_style", ["dots"]), new("head_light", ["off", "pulse"])],
+            [new Dictionary<string, SongLightingCell>
+            {
+                ["beam_fx"] = new(false, null, ["open"]), ["gobo_style"] = new(true, null, ["dots"]),
+                ["head_light"] = new(true, "off", ["pulse"]),
+            }]);
+        var draft = new SongLightingDraft(data);
+        Assert.Empty(draft.MissingFields(0));
+        draft.Set([0], "beam_fx", new(true, "gobo"));
+        Assert.Equal(["gobo_style"], draft.MissingFields(0));
+        draft.Set([0], "head_light", new(true, null));
+        Assert.Contains("head_light", draft.MissingFields(0));
+        draft.Set([0], "head_light", new(true, "off"));
+        Assert.DoesNotContain("head_light", draft.MissingFields(0));
+        var unsupported = data with { Fields = [new("beam_fx", ["open", "gobo"]) { Unavailable = ["gobo"] },
+            data.Fields[1], data.Fields[2]] };
+        Assert.Throws<ArgumentException>(() => new SongLightingDraft(unsupported).Set([0], "beam_fx", new(true, "gobo")));
+    }
+
+    [Fact]
     public void LightingEditorAcceptsAnEmptyFeaturedGroupWithoutTreatingItAsABlank()
     {
         var editor = new SongLightingEditorData(true, "rig", "set", "revision",
@@ -344,6 +393,32 @@ public sealed class SongPreviewTests
             Assert.Equal("missing", received[0].Timecode);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 SongLighting.Restore(workspace, song, preview.Snapshot!, selection, history, revision));
+            var filling = new SongLightingDraft(restored);
+            filling.Set([2], "palette", new(true, "warm"));
+            var filled = await SongLighting.Fill(workspace, song, preview.Snapshot!, selection, restored, [0, 1],
+                ["palette", "head_light"], filling.Operations(), settings, true, CancellationToken.None);
+            Assert.Equal(4, filled.Length);
+            Assert.Equal(restored.Revision, (await SongLighting.Inspect(workspace, song, preview.Snapshot!,
+                selection, CancellationToken.None)).Revision);
+            filling.Apply(filled);
+            var filledRevision = await SongLighting.SaveEditor(workspace, song, preview.Snapshot!, selection,
+                restored, filling.Operations());
+            filling.Accept(filledRevision);
+            var changedSettings = settings with { Intensity = 5 };
+            var keptRevision = await SongLighting.KeepSettings(workspace, song, preview.Snapshot!, selection,
+                filling.Data, changedSettings);
+            var kept = await SongLighting.OpenEditor(workspace, song, preview.Snapshot!, selection,
+                preview.Sections.Length, CancellationToken.None);
+            Assert.Equal(keptRevision, kept.Revision);
+            Assert.Equal(changedSettings, kept.Settings);
+            Assert.Equal("warm", kept.Sections[2]["palette"].Value);
+            await SongLighting.Generate(workspace, song, preview.Snapshot!, preview.Sections, selection,
+                new SongLightingInfo(true, kept.Rig, kept.RigLabel, song, kept.Revision, kept.Settings),
+                settings with { Blank = true, Director = "rules" });
+            var blank = await SongLighting.OpenEditor(workspace, song, preview.Snapshot!, selection,
+                preview.Sections.Length, CancellationToken.None);
+            Assert.All(blank.Sections.SelectMany(section => section.Values),
+                cell => Assert.True(cell.Manual && cell.Value is null));
         }
         finally { Directory.Delete(temp, recursive: true); }
     }

@@ -23,23 +23,53 @@ public sealed class SongLightingDraft(SongLightingEditorData data)
 
     public void Set(IEnumerable<int> sections, string field, SongLightingValue value)
     {
-        var chosen = sections.Distinct().ToArray();
-        var definition = Data.Fields.FirstOrDefault(item => item.Name == field);
-        if (chosen.Length == 0 || chosen.Any(index => index < 0 || index >= Data.Sections.Length)
-            || definition is null || !value.Manual && value.Value is not null
-            || value.Value is not null && !definition.Choices.Contains(value.Value))
-            throw new ArgumentException("Invalid section lighting change.");
+        Apply([new SongLightingOperation([.. sections.Distinct()], field, !value.Manual, value.Value)]);
+    }
+
+    public void Apply(IEnumerable<SongLightingOperation> operations)
+    {
         var next = new Dictionary<(int Section, string Field), SongLightingValue>(_changes);
-        foreach (var section in chosen)
+        foreach (var operation in operations)
         {
-            if (value == Original(section, field)) next.Remove((section, field));
-            else next[(section, field)] = value;
+            var definition = Data.Fields.FirstOrDefault(item => item.Name == operation.Field);
+            if (operation.Sections.Length == 0 || operation.Sections.Distinct().Count() != operation.Sections.Length
+                || operation.Sections.Any(index => index < 0 || index >= Data.Sections.Length)
+                || definition is null || operation.Inherit && operation.Value is not null
+                || operation.Value is not null && (!definition.Choices.Contains(operation.Value)
+                    || definition.Unavailable.Contains(operation.Value)))
+                throw new ArgumentException("Invalid section lighting change.");
+            var value = new SongLightingValue(!operation.Inherit, operation.Value);
+            foreach (var section in operation.Sections)
+            {
+                if (value == Original(section, operation.Field)) next.Remove((section, operation.Field));
+                else next[(section, operation.Field)] = value;
+            }
         }
         if (next.Count == _changes.Count && next.All(item => _changes.TryGetValue(item.Key, out var old) && old == item.Value))
             return;
         _undo.Push(_changes);
         _changes = next;
         _redo.Clear();
+    }
+
+    public string[] MissingFields(int section) =>
+        [.. Data.Fields.Where(field => Get(section, field.Name) is { Manual: true, Value: null }
+            && Required(section, field.Name)).Select(field => field.Name)];
+
+    bool Required(int section, string field)
+    {
+        string[] Values(string name) => !Data.Sections[section].ContainsKey(name) ? []
+            : Get(section, name) is { Manual: true, Value: { } value } ? [value]
+            : Data.Sections[section][name].Generated;
+        return field switch
+        {
+            "gobo_style" => Values("beam_fx").Any(value => value.StartsWith("gobo", StringComparison.Ordinal)),
+            "movement2" or "formation2" => Values("grouping").Contains("split"),
+            "featured" => Values("grouping").Any(value => value is "solo" or "split")
+                || Values("layer_split").Contains("featured"),
+            "base_glow" => Values("layer_split").Any(value => value != "none"),
+            _ => true,
+        };
     }
 
     public void Undo()

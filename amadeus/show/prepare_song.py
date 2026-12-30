@@ -90,7 +90,7 @@ def follow(path: str | Path, snapshot: dict, cache: Path = paths.CACHE, *, selec
 
 def generate(
     path: str | Path, snapshot: dict, expected_rows: list, settings: dict, rig_id: str, expected: str | None,
-    cache: Path = paths.CACHE, *, selection: dict | None = None,
+    cache: Path = paths.CACHE, *, selection: dict | None = None, director: str | None = None, blank: bool = False,
 ) -> saved.SavedShow:
     """Generate the show with the set's director, replacing only the revision explicitly confirmed by the caller."""
     from amadeus.pipeline import get_plan, normalize_director
@@ -100,6 +100,10 @@ def generate(
     if not isinstance(expected_rows, list):
         raise ValueError("Invalid song form snapshot.")
     saved._validate_settings(settings)
+    if type(blank) is not bool:
+        raise ValueError("Invalid lighting draft option.")
+    if blank and settings["ambience"] != "off":
+        raise ValueError("Blank lighting drafts cannot use ambience.")
     original, track, song_edits, duration, source = _context(path, snapshot, cache)
     chosen = _selection(selection)
     if saved.rig_identifier(chosen) != rig_id:
@@ -116,16 +120,30 @@ def generate(
         raise ValueError("The song form changed. Reopen the song and try again.")
     if analysis.genre == "cinematic":
         raise ValueError("Pre-programmed cinematic shows are not supported yet.")
-    director = normalize_director(rig.get("director", "rules"))
+    selected_director = "rules" if blank else rig.get("director", "rules") if director is None else director
+    if not isinstance(selected_director, str):
+        raise ValueError("Choose a valid lighting director.")
+    director = normalize_director(selected_director)
+    if director not in ("rules", "openai") and not director.startswith("ollama:"):
+        raise ValueError("Choose rules, OpenAI or an Ollama model to generate lighting.")
+    if director.startswith("ollama:") and not director.removeprefix("ollama:").strip():
+        raise ValueError("Choose an Ollama model to generate lighting.")
     # (a model's saved answer for this form is reused: asking again costs money and gives another show)
     analysis, plan = get_plan(original, director, director == "rules", rig=rig, analysis=analysis)
     if director != "rules" and aikey.stood_in(plan, director):
-        raise ValueError(f"The {director} director didn't answer. Try again, or choose the rules director for this set.")
+        raise ValueError(f"The {director} director didn't answer. Try again, or choose rules in the generation dialog.")
     rows = song_preview.section_rows(analysis, song_edits)
     if rows != expected_rows:
         raise ValueError("The song form changed during generation.")
     sections = [{key: row[key] for key in ("start", "end", "name")} for row in rows]
     record = playback.prepare(analysis, original, rig, version("amadeus-dmx"), settings, sections, plan)
+    if blank:
+        from amadeus.show.edit_song import editable_fields
+
+        fields = editable_fields(rig)
+        if not fields:
+            raise ValueError("This rig has no supported show fixtures to edit.")
+        record = saved.edit_values(record, list(range(len(sections))), "shared", dict.fromkeys(fields))
     playback.resolve(record, analysis, original, rig, version("amadeus-dmx"), current_sections=sections)
     latest, latest_sections = playback._current_form(original, source, cache, song_edits)
     playback.resolve(record, latest, original, rig, version("amadeus-dmx"), current_sections=latest_sections)
@@ -151,11 +169,15 @@ def main() -> None:
         elif set(request) in (
             {"action", "snapshot", "expected_rows", "settings", "rig", "revision", "timecode"},
             {"action", "snapshot", "expected_rows", "settings", "rig", "revision", "timecode", "selection"},
+            {"action", "snapshot", "expected_rows", "settings", "rig", "revision", "timecode", "selection", "director"},
+            {"action", "snapshot", "expected_rows", "settings", "rig", "revision", "timecode", "selection", "director",
+             "blank"},
         ) and (
             request["action"] == "generate" and type(request["timecode"]) is bool
         ):
             show = generate(sys.argv[1], request["snapshot"], request["expected_rows"], request["settings"],
-                            request["rig"], request["revision"], selection=request.get("selection"))
+                            request["rig"], request["revision"], selection=request.get("selection"),
+                            director=request.get("director"), blank=request.get("blank", False))
             result = {"revision": show.revision, "timecode_error": None}
             if request["timecode"]:
                 result["timecode_error"] = _write_timecode(Path(sys.argv[1]), _selection(request.get("selection")))

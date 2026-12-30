@@ -9,7 +9,7 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 
-from amadeus import paths
+from amadeus import aikey, paths
 from amadeus.audio import edits
 from amadeus.director import vocabulary
 from amadeus.rig.loader import load_rig
@@ -24,7 +24,25 @@ _FIELDS = (
 )
 
 
-def _choices(field: str, groups: list[dict], show: dict) -> list[str]:
+def _head_capabilities(rig: dict) -> tuple[set[str], set[str]]:
+    stage = playback.room.without_room(playback.djspot.without(rig))
+    heads = {element["fixture"] for element in stage["elements"] if element["kind"] == "head"}
+    effects, attributes = {"open"}, set()
+    for fixture in stage["fixtures"]:
+        if fixture["id"] not in heads:
+            continue
+        definition = playback.fixtures.get(fixture["fixture"])
+        channels = playback.fixtures.channels(definition, fixture["mode"])
+        attributes.update(channel["attr"] for channel in channels)
+        effects.update(value for value, _ in vocabulary.BEAM_FX
+                       if playback.fixtures.beam_effect(definition, channels, value) == value)
+    return effects, attributes
+
+
+def _choices(field: str, groups: list[dict], show: dict, rig: dict | None = None) -> list[str]:
+    if field == "beam_fx" and rig is not None:
+        effects, _ = _head_capabilities(rig)
+        return [value for value, _ in vocabulary.BEAM_FX if value in effects]
     if field == "intensity":
         return ["0", "1", "2", "3"]
     if field == "palette":
@@ -66,15 +84,28 @@ def _load(path: str | Path, snapshot: dict, selection: dict, cache: Path):
                             strict=False)
     if show.data["settings"]["ambience"] == "on":
         raise ValueError("Editing ambience shows is not supported yet.")
-    kinds, _, groups = playback._rig_features(rig)
-    fields = [
-        name for name in _FIELDS if playback._applicable(name, kinds)
-        and (name != "trigger" or bool(kinds & {"par", "head"}))
-    ]
+    fields = editable_fields(rig)
+    groups = playback._rig_features(rig)[2]
     if not fields:
         raise ValueError("This rig has no supported show fixtures to edit.")
     mapping = playback._validate_timeline(analysis, sections, plan, groups)
     return original, track, song_edits, source, chosen, rig_id, rig, scope, show, analysis, sections, fields, mapping
+
+
+def editable_fields(rig: dict) -> list[str]:
+    kinds = playback._rig_features(rig)[0]
+    fields = [
+        name for name in _FIELDS if playback._applicable(name, kinds)
+        and (name != "trigger" or bool(kinds & {"par", "head"}))
+    ]
+    effects, attributes = _head_capabilities(rig)
+    if not any(effect.startswith("gobo") for effect in effects):
+        fields = [field for field in fields if field != "gobo_style"]
+    if effects == {"open"}:
+        fields = [field for field in fields if field != "beam_fx"]
+    if not attributes & {"red", "green", "blue", "cyan", "magenta", "yellow", "color", "color_wheel"}:
+        fields = [field for field in fields if field != "head_color"]
+    return fields
 
 
 def open_editor(path: str | Path, snapshot: dict, selection: dict, cache: Path = paths.CACHE) -> dict:
@@ -90,11 +121,20 @@ def open_editor(path: str | Path, snapshot: dict, selection: dict, cache: Path =
         entry["section"]: entry["values"] for entry in show.data["edits"] if entry["role"] == "shared"
     }
     groups = playback._rig_features(rig)[2]
+    def control(field: str) -> dict:
+        available = _choices(field, groups, show.data, rig)
+        existing = [str(getattr(decision, field)) for decision in generated]
+        existing += [str(values[field]) for values in manual.values() if values.get(field) is not None]
+        choices = list(dict.fromkeys([*available, *existing]))
+        return {"name": field, "choices": choices,
+                "unavailable": [value for value in choices if value not in available]}
+
     return {
         "rig": rig_id,
         "rig_label": chosen.label,
         "revision": show.revision,
-        "fields": [{"name": field, "choices": _choices(field, groups, show.data)} for field in fields],
+        "settings": show.data["settings"],
+        "fields": [control(field) for field in fields],
         "sections": [{
             field: {
                 "manual": field in manual.get(index, {}),
@@ -103,6 +143,30 @@ def open_editor(path: str | Path, snapshot: dict, selection: dict, cache: Path =
             } for field in fields
         } for index, phrases in enumerate(mapping)],
     }
+
+
+def _apply(show: saved.SavedShow, operations: list, fields: list[str], groups: list[dict], rig: dict) -> dict:
+    if not isinstance(operations, list):
+        raise ValueError("Invalid lighting edits.")
+    candidate = show.data
+    for operation in operations:
+        if not isinstance(operation, dict) or set(operation) != {"sections", "field", "inherit", "value"}:
+            raise ValueError("Invalid lighting edit.")
+        field, value, inherit = operation["field"], operation["value"], operation["inherit"]
+        if not isinstance(field, str) or field not in fields or type(inherit) is not bool:
+            raise ValueError("This lighting control is not available on the selected rig.")
+        if inherit:
+            if value is not None:
+                raise ValueError("An inherited lighting value cannot also be set.")
+            candidate = saved.edit_values(candidate, operation["sections"], "shared", {}, inherit=[field])
+        else:
+            if value is not None and (
+                not isinstance(value, str) or value not in _choices(field, groups, show.data, rig)
+            ):
+                raise ValueError(f"Invalid lighting value: {field}.")
+            converted = int(value) if field == "intensity" and value is not None else value
+            candidate = saved.edit_values(candidate, operation["sections"], "shared", {field: converted})
+    return candidate
 
 
 def save_editor(path: str | Path, snapshot: dict, selection: dict, rig_id: str, revision: str,
@@ -118,22 +182,7 @@ def save_editor(path: str | Path, snapshot: dict, selection: dict, rig_id: str, 
     groups = playback._rig_features(rig)[2]
     if rig_id != actual_rig or show.revision != revision:
         raise saved.ShowConflict("The set, rig or lighting show changed. Reopen the editor.")
-    candidate = show.data
-    for operation in operations:
-        if not isinstance(operation, dict) or set(operation) != {"sections", "field", "inherit", "value"}:
-            raise ValueError("Invalid lighting edit.")
-        field, value, inherit = operation["field"], operation["value"], operation["inherit"]
-        if not isinstance(field, str) or field not in fields or type(inherit) is not bool:
-            raise ValueError("This lighting control is not available on the selected rig.")
-        if inherit:
-            if value is not None:
-                raise ValueError("An inherited lighting value cannot also be set.")
-            candidate = saved.edit_values(candidate, operation["sections"], "shared", {}, inherit=[field])
-        else:
-            if value is not None and (not isinstance(value, str) or value not in _choices(field, groups, show.data)):
-                raise ValueError(f"Invalid lighting value: {field}.")
-            converted = int(value) if field == "intensity" and value is not None else value
-            candidate = saved.edit_values(candidate, operation["sections"], "shared", {field: converted})
+    candidate = _apply(show, operations, fields, groups, rig)
     playback.resolve(candidate, analysis, original, rig, version("amadeus-dmx"), current_sections=sections,
                      strict=False)
     latest, latest_sections = playback._current_form(original, source, cache, song_edits)
@@ -145,6 +194,135 @@ def save_editor(path: str | Path, snapshot: dict, selection: dict, rig_id: str, 
             raise ValueError("Song sections changed while saving.")
         if prepare_song._selection(selection) != chosen or load_rig(chosen) != rig:
             raise ValueError("The set or rig changed while saving.")
+        return saved.save(track, rig_id, scope, candidate, revision)
+
+
+def fill_editor(path: str | Path, snapshot: dict, selection: dict, rig_id: str, revision: str,
+                selected: list, requested_fields: list, operations: list, settings: dict, director: str,
+                cache: Path = paths.CACHE) -> list[dict]:
+    """Return selected draft changes, never save them. Failed or stale fills leave the draft untouched."""
+    saved._validate_settings(settings)
+    if settings["ambience"] != "off":
+        raise ValueError("Section fills cannot use ambience, which replaces the whole show's lighting.")
+    if director not in ("rules", "openai"):
+        raise ValueError("Choose rules or the online OpenAI director for a section fill.")
+    context = _load(path, snapshot, selection, cache)
+    (original, track, song_edits, source, chosen, actual_rig, rig, scope, show,
+     analysis, sections, fields, mapping) = context
+    if actual_rig != rig_id or show.revision != revision:
+        raise saved.ShowConflict("The set, rig or lighting show changed. Reopen the editor.")
+    if (not isinstance(selected, list) or not selected
+            or any(type(index) is not int or not 0 <= index < len(sections) for index in selected)
+            or len(set(selected)) != len(selected)):
+        raise ValueError("Choose distinct existing lighting sections.")
+    if (not isinstance(requested_fields, list) or not requested_fields
+            or any(not isinstance(field, str) or field not in fields for field in requested_fields)
+            or len(set(requested_fields)) != len(requested_fields)):
+        raise ValueError("Choose distinct available lighting fields.")
+    groups = playback._rig_features(rig)[2]
+    candidate = _apply(show, operations, fields, groups, rig)
+    current = playback.resolve(candidate, analysis, original, rig, version("amadeus-dmx"),
+                               current_sections=sections, strict=False)
+    representatives = {index: mapping[index][len(mapping[index]) // 2] for index in selected}
+    if director == "rules":
+        proposed = playback._rules_fallback(analysis, original, rig, settings)
+    else:
+        from amadeus.director import OpenAIDirector
+        from amadeus.director.prompt import _choice
+        from amadeus.director.style import style_for
+        from amadeus.director.themes import theme_of
+        from amadeus.rig.groups import director_groups, director_other_groups, has_smoke, laser_list
+        from amadeus.show import room
+
+        if aikey.missing():
+            raise ValueError("Fill with director requires an OpenAI key in Settings and may incur API charges.")
+        played_rig = room.without_room(rig)
+        described = director_groups(played_rig)
+        manual = {entry["section"]: entry["values"] for entry in candidate["edits"] if entry["role"] == "shared"}
+        guidance = {phrase: {
+            "section": sections[index], "settings": settings,
+            "fields": {field: None if field in manual.get(index, {}) and manual[index][field] is None
+                       else list(dict.fromkeys(getattr(current[p], field) for p in mapping[index]))
+                       for field in requested_fields},
+        } for index, phrase in representatives.items()}
+        cache.mkdir(parents=True, exist_ok=True)
+        model = OpenAIDirector(
+            cache / "lighting-fill.decisions-cache.json", groups=described, lasers=laser_list(played_rig),
+            screen=bool(rig.get("screen")), style=style_for(analysis.genre, getattr(analysis, "genre_facts", None)),
+            theme=theme_of(original), fog=has_smoke(played_rig), outdoor=bool(rig.get("stage", {}).get("outdoor")),
+            other_groups=director_other_groups(played_rig, described), guidance=guidance,
+        )
+        questions = {question["name"]: copy.deepcopy(question) for question in model.questions}
+        model.questions = [
+            questions.get(field) or _choice(field, [(value, f"Use {value or 'no featured group'}.")
+                                                   for value in _choices(field, groups, show.data, rig)],
+                                            f"Choose the {field.replace('_', ' ')} for the selected section.")
+            for field in requested_fields
+        ]
+        for question in model.questions:
+            if question["type"] == "choice":
+                available = _choices(question["name"], groups, show.data, rig)
+                question["choices"] = [choice for choice in question["choices"] if choice["value"] in available]
+        proposed = copy.deepcopy(current)
+        for phrase in sorted(representatives.values()):
+            decision = model.decide(analysis, phrase, proposed[:phrase])
+            if aikey.stood_in([decision], director) or any(
+                field not in decision.confidence for field in requested_fields
+            ):
+                raise ValueError("The OpenAI director did not return all selected choices. Your lighting is unchanged.")
+            proposed[phrase] = decision
+        proposed = playback.arc.shape_plan(
+            proposed, (2, 1, True, False, settings["intensity"], playback.prefs.key(settings))
+        )
+    result = []
+    for index, phrase in representatives.items():
+        for field in requested_fields:
+            value = str(getattr(proposed[phrase], field))
+            choices = _choices(field, groups, show.data, rig)
+            if field == "beam_fx" and director == "rules":
+                while value not in choices and value in playback.fixtures.FX_FALLBACK:
+                    value = playback.fixtures.FX_FALLBACK[value]
+                if value not in choices:
+                    value = "open"
+            if value not in choices:
+                raise ValueError(f"The director returned an invalid {field}. Your lighting is unchanged.")
+            result.append({"sections": [index], "field": field, "inherit": False, "value": value})
+    filled = _apply(show, [*operations, *result], fields, groups, rig)
+    latest, latest_sections = playback._current_form(original, source, cache, song_edits)
+    playback.resolve(filled, latest, original, rig, version("amadeus-dmx"),
+                     current_sections=latest_sections, strict=False)
+    with edits._guard(track, None):
+        edits._check(track)
+        latest_show = saved.load(track, rig_id, scope)
+        if (edits._load(track, None) != song_edits or prepare_song._selection(selection) != chosen
+                or load_rig(chosen) != rig or latest_show is None or latest_show.revision != revision):
+            raise saved.ShowConflict("The song, rig or lighting changed during the fill. Reopen the editor.")
+    return result
+
+
+def keep_settings(path: str | Path, snapshot: dict, selection: dict, rig_id: str, revision: str,
+                  settings: dict, cache: Path = paths.CACHE) -> saved.SavedShow:
+    """Save different show settings while preserving the currently generated lighting and manual choices."""
+    saved._validate_settings(settings)
+    original, track, song_edits, _, chosen, actual_rig, rig, scope, show, analysis, sections, _, _ = _load(
+        path, snapshot, selection, cache
+    )
+    if actual_rig != rig_id or show.revision != revision:
+        raise saved.ShowConflict("The set, rig or lighting show changed. Reopen the editor.")
+    if settings["ambience"] != show.data["settings"]["ambience"]:
+        raise ValueError("Changing ambience requires regenerating the show.")
+    candidate = copy.deepcopy(show.data)
+    candidate["settings"] = copy.deepcopy(settings)
+    if "source_generated" in candidate:
+        candidate["source_settings"] = copy.deepcopy(candidate.get("source_settings", show.data["settings"]))
+        candidate["version"] = saved.VERSION
+    candidate["provenance"] = playback.provenance(analysis, original, rig, version("amadeus-dmx"), settings)
+    playback.resolve(candidate, analysis, original, rig, version("amadeus-dmx"), current_sections=sections)
+    with edits._guard(track, None):
+        edits._check(track)
+        if (edits._load(track, None) != song_edits or prepare_song._selection(selection) != chosen
+                or load_rig(chosen) != rig):
+            raise saved.ShowConflict("The song, set or rig changed while saving settings.")
         return saved.save(track, rig_id, scope, candidate, revision)
 
 
@@ -206,6 +384,7 @@ def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Expected one audio file.")
     request = json.load(sys.stdin)
+    paths.load_dotenv()
     with contextlib.redirect_stdout(sys.stderr):
         if set(request) == {"action", "snapshot", "selection"} and request["action"] == "open":
             result = open_editor(sys.argv[1], request["snapshot"], request["selection"])
@@ -213,6 +392,17 @@ def main() -> None:
                 and request["action"] == "save":
             show = save_editor(sys.argv[1], request["snapshot"], request["selection"], request["rig"],
                                request["revision"], request["operations"])
+            result = {"revision": show.revision}
+        elif set(request) == {"action", "snapshot", "selection", "rig", "revision", "sections", "fields",
+                              "operations", "settings", "director"} and request["action"] == "fill":
+            result = {"operations": fill_editor(
+                sys.argv[1], request["snapshot"], request["selection"], request["rig"], request["revision"],
+                request["sections"], request["fields"], request["operations"], request["settings"], request["director"],
+            )}
+        elif set(request) == {"action", "snapshot", "selection", "rig", "revision", "settings"} \
+                and request["action"] == "settings":
+            show = keep_settings(sys.argv[1], request["snapshot"], request["selection"], request["rig"],
+                                 request["revision"], request["settings"])
             result = {"revision": show.revision}
         elif set(request) == {"action", "snapshot", "selection"} and request["action"] == "history":
             result = history(sys.argv[1], request["snapshot"], request["selection"])

@@ -1,7 +1,6 @@
 """Durable user-made lighting shows, separate from generated plans and timecode shows.
 
-Records are not connected to live playback. The experimental shared resolver in show/playback.py
-checks compatibility and validates its supported subset before returning decisions for the engine.
+The shared resolver in show/playback.py validates stored choices before returning decisions for the engine.
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ from amadeus.director.decision import ROLE_MOVEMENTS, ROLE_NAMES, Decision
 from amadeus.rig.store import Selection, safe_name
 from amadeus.show import prefs
 
-VERSION = 2
+VERSION = 3
 DATABASE_VERSION = 1
 DATABASE = paths.CONFIG / "lighting-shows.sqlite3"
 _DECISION_FIELDS = {field.name for field in fields(Decision)}
@@ -104,11 +103,13 @@ def _validate_settings(settings: object) -> None:
 def _validate(data: object) -> None:
     if not isinstance(data, dict):
         raise ValueError("A lighting show must be an object.")
-    if type(data.get("version")) is not int or data["version"] not in (1, VERSION):
+    if type(data.get("version")) is not int or data["version"] not in (1, 2, VERSION):
         raise UnsupportedShow("Unsupported lighting show version.")
     keys = {"version", "kind", "duration", "settings", "provenance", "sections", "generated", "edits"}
-    if data["version"] == VERSION:
+    if data["version"] >= 2:
         keys.add("source_generated")
+    if data["version"] >= 3:
+        keys.add("source_settings")
     if set(data) != keys:
         raise ValueError("Invalid lighting show fields.")
     if data["kind"] != "preprogrammed":
@@ -117,6 +118,10 @@ def _validate(data: object) -> None:
     if not _number(duration) or duration <= 0:
         raise ValueError("Invalid lighting show duration.")
     _validate_settings(data["settings"])
+    if data["version"] >= 3:
+        _validate_settings(data["source_settings"])
+        if data["source_settings"]["ambience"] != data["settings"]["ambience"]:
+            raise ValueError("Retained lighting and saved ambience must match.")
     _validate_provenance(data["provenance"])
     sections = data["sections"]
     if not isinstance(sections, list):
@@ -129,7 +134,7 @@ def _validate(data: object) -> None:
     edits._validate(edits.SongEdits(duration, tuple(parsed)))
     generated = data["generated"]
     sources = [generated]
-    if data["version"] == VERSION:
+    if data["version"] >= 2:
         sources.append(data["source_generated"])
     if any(not isinstance(decisions, list) for decisions in sources):
         raise ValueError("Invalid generated lighting decisions.")

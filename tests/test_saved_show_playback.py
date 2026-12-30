@@ -1,4 +1,5 @@
 import copy
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -133,7 +134,13 @@ def test_temporary_ambience_and_legacy_shows(prepared):
                                current_sections=record["sections"], settings=target)
     assert all(decision.ambience for decision in ambient)
     assert not any(decision.ambience for decision in resolve_show(record, analysis, song, rig, "test-v1"))
-    legacy = {key: copy.deepcopy(value) for key, value in record.items() if key != "source_generated"}
+    version_two = {key: copy.deepcopy(value) for key, value in record.items() if key != "source_settings"}
+    version_two["version"] = 2
+    assert resolve_show(version_two, analysis, song, rig, "test-v1") == resolve_show(
+        record, analysis, song, rig, "test-v1"
+    )
+    legacy = {key: copy.deepcopy(value) for key, value in record.items()
+              if key not in ("source_generated", "source_settings")}
     legacy["version"] = 1
     assert resolve_show(legacy, analysis, song, rig, "test-v1")
     with pytest.raises(playback.ShowNotPlayable, match="older show needs regeneration"):
@@ -160,6 +167,46 @@ def test_corrupt_source_decisions_cannot_change_temporary_playback(prepared):
     )
     with pytest.raises(playback.ShowNotPlayable, match="no longer matches"):
         resolve_show(record, analysis, song, rig, "test-v1")
+
+
+def test_merging_saved_sections_keeps_the_first_sections_manual_lighting(prepared):
+    song, analysis, rig, record = prepared
+    record["edits"] = [
+        {"section": 0, "role": "shared", "values": {"palette": "warm", "head_light": "off"}},
+        {"section": 1, "role": "shared", "values": {"palette": "cool"}},
+    ]
+    before = copy.deepcopy(record)
+    sections = [{**record["sections"][0], "end": record["sections"][1]["end"]}, *record["sections"][2:]]
+    for phrase in analysis.phrases[:2]:
+        phrase.manual_section = sections[0]["name"]
+    adapted = playback.adapt(record, analysis, song, rig, "test-v1", sections)
+    assert adapted["edits"] == [{"section": 0, "role": "shared",
+                                 "values": {"palette": "warm", "head_light": "off"}}]
+    resolved = playback.resolve(adapted, analysis, song, rig, "test-v1", current_sections=sections)
+    assert resolved[0].palette == resolved[1].palette == "warm"
+    assert resolved[0].head_light == resolved[1].head_light == "off"
+    assert record == before
+
+
+def test_moving_a_boundary_keeps_the_right_sections_lighting(prepared):
+    song, analysis, rig, record = prepared
+    record["edits"] = [
+        {"section": 0, "role": "shared", "values": {"palette": "warm"}},
+        {"section": 1, "role": "shared", "values": {"palette": "cool"}},
+    ]
+    first, second = record["sections"][:2]
+    boundary = first["end"] - 3
+    analysis.phrases[0:1] = [
+        replace(analysis.phrases[0], end=boundary, manual_section=first["name"]),
+        replace(analysis.phrases[0], start=boundary, manual_section=second["name"]),
+    ]
+    analysis.phrases[2].manual_section = second["name"]
+    sections = [{**first, "end": boundary}, {**second, "start": boundary}, *record["sections"][2:]]
+    adapted = playback.adapt(record, analysis, song, rig, "test-v1", sections)
+    assert [entry["values"]["palette"] for entry in adapted["edits"]] == ["warm", "cool"]
+    resolved = playback.resolve(adapted, analysis, song, rig, "test-v1", current_sections=sections)
+    assert resolved[0].palette == "warm"
+    assert resolved[1].palette == resolved[2].palette == "cool"
 
 
 def test_editor_section_spanning_phrases_applies_to_each_phrase(prepared):

@@ -13,6 +13,11 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** **Generate lighting** now lets you choose the set's director, Rules, OpenAI or a local Ollama model, without changing your set.
+- **Windows:** start a blank lighting draft, select fields and sections, then *Fill with rules* or *Fill with director*. AI uses your current choices as guidance; fills have separate settings, undo and explicit saving.
+- **Windows:** blank lighting choices have red section borders and text warnings. Beam and gobo controls now follow the moving heads' actual modes; *Use generated values* resets only your selected fields.
+- **Windows:** *Saved show settings* lets you keep the lighting, regenerate or cancel. Keeping preserves your generated and manual choices; regeneration confirms replacement of the entire show.
+- **Windows:** merging song sections keeps the first section's manual lighting instead of picking a later section's choices.
 - **Windows:** use the song's **Timecode Show** switch to choose its version; the extra all-songs switch is gone, and an old all-timecode session no longer carries over.
 - **Windows:** playing an audio file now uses its saved lighting, just like a live DJ deck. Switching back from timecode preserves manual lighting; performance never rewrites the regular saved show.
 - **Windows:** starting another show waits for the old engine to stop and clears the old rig's stage. Seeking and changing performance mode keep the song's chosen show version.
@@ -137,6 +142,11 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** **Generar iluminación** ahora te permite elegir el director del set, Reglas, OpenAI o un modelo local de Ollama, sin cambiar tu set.
+- **Windows:** empieza con un borrador de iluminación vacío, selecciona campos y secciones y usa *Completar con reglas* o *Completar con director*. La IA usa tus opciones actuales como guía; puedes usar ajustes separados, deshacer y guardar explícitamente.
+- **Windows:** las opciones de iluminación vacías muestran bordes rojos y avisos de texto. Los controles de haz y gobo siguen los modos reales de las cabezas móviles; *Usar valores generados* restablece solo los campos seleccionados.
+- **Windows:** *Ajustes del show guardado* te permite conservar la iluminación, regenerar o cancelar. Conservar mantiene tus opciones generadas y manuales; regenerar confirma el reemplazo de todo el show.
+- **Windows:** al combinar secciones de una canción se conserva la iluminación manual de la primera sección, en lugar de tomar las opciones de una sección posterior.
 - **Windows:** usa el interruptor **Show con timecode** de la canción para elegir su versión; quitamos el interruptor para todas las canciones y una sesión anterior ya no las deja todas con timecode.
 - **Windows:** al reproducir un archivo de audio ahora se usa su iluminación guardada, igual que en un deck del DJ. Al volver de timecode se conserva tu iluminación manual; la presentación nunca reescribe el show normal guardado.
 - **Windows:** al iniciar otro show se espera a que termine el motor anterior y se limpia el escenario del rig anterior. Cambiar de posición o de modo de presentación conserva la versión de show que elegiste.

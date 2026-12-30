@@ -12,6 +12,8 @@ public sealed record SongLightingSettings(
 {
     /// Also write the song's timecode show (a request, not one of the saved show's settings).
     [JsonIgnore] public bool Timecode { get; init; }
+    [JsonIgnore] public string Director { get; init; } = "set";
+    [JsonIgnore] public bool Blank { get; init; }
 
     /// What the show engine gets besides the workspace's own (the OpenAI key, the Ollama host): the set's director
     /// needs it here too.
@@ -19,7 +21,9 @@ public sealed record SongLightingSettings(
 
     [JsonIgnore]
     public bool Valid => Intensity is >= 1 and <= 5 && Movement is "auto" or "flowing" or "beat"
-        && Sequencing is "auto" or "boost" && Ambience is "off" or "on";
+        && Sequencing is "auto" or "boost" && Ambience is "off" or "on"
+        && (Director is "set" or "rules" or "openai" || Director.StartsWith("ollama:", StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(Director["ollama:".Length..]));
 }
 
 public sealed record SongLightingSelection(
@@ -36,7 +40,10 @@ public sealed record SongLightingInfo(
 
 public sealed record SongLightingField(
     [property: JsonPropertyName("name")] string Name,
-    [property: JsonPropertyName("choices")] string[] Choices);
+    [property: JsonPropertyName("choices")] string[] Choices)
+{
+    [JsonPropertyName("unavailable")] public string[] Unavailable { get; init; } = [];
+}
 
 public sealed record SongLightingCell(
     [property: JsonPropertyName("manual")] bool Manual,
@@ -49,7 +56,10 @@ public sealed record SongLightingEditorData(
     [property: JsonPropertyName("rig_label")] string RigLabel,
     [property: JsonPropertyName("revision")] string Revision,
     [property: JsonPropertyName("fields")] SongLightingField[] Fields,
-    [property: JsonPropertyName("sections")] Dictionary<string, SongLightingCell>[] Sections);
+    [property: JsonPropertyName("sections")] Dictionary<string, SongLightingCell>[] Sections)
+{
+    [JsonPropertyName("settings")] public SongLightingSettings Settings { get; init; } = new(2, "auto", "auto", "off");
+}
 
 public sealed record SongLightingOperation(
     [property: JsonPropertyName("sections")] int[] Sections,
@@ -88,6 +98,8 @@ public static class SongLighting
         {
             action = "generate", snapshot, expected_rows = expectedRows, selection, settings,
             rig = opened.Rig, revision = opened.Revision, timecode = settings.Timecode,
+            director = settings.Director == "set" ? null : settings.Director,
+            blank = settings.Blank,
         });
         var json = await SongPreview.Run(workspace, path, "amadeus.show.prepare_song", request, CancellationToken.None,
             settings.Environment);
@@ -146,8 +158,10 @@ public static class SongLighting
             || data.Sections.Length != sectionCount || data.Fields.Any(field => field is null
                 || string.IsNullOrWhiteSpace(field.Name) || field.Choices is null || field.Choices.Length == 0
                 || field.Choices.Any(value => value is null || field.Name != "featured" && string.IsNullOrWhiteSpace(value))
-                || field.Choices.Distinct().Count() != field.Choices.Length)
-            || data.Fields.Select(field => field.Name).Distinct().Count() != data.Fields.Length)
+                || field.Choices.Distinct().Count() != field.Choices.Length || field.Unavailable is null
+                || field.Unavailable.Any(value => !field.Choices.Contains(value))
+                || field.Unavailable.Distinct().Count() != field.Unavailable.Length)
+            || data.Fields.Select(field => field.Name).Distinct().Count() != data.Fields.Length || !data.Settings.Valid)
             throw new JsonException("Invalid lighting editor response.");
         foreach (var section in data.Sections)
         {
@@ -176,6 +190,49 @@ public static class SongLighting
             || !document.RootElement.TryGetProperty("revision", out var revision)
             || revision.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(revision.GetString()))
             throw new JsonException("Invalid lighting editor save response.");
+        return revision.GetString()!;
+    }
+
+    public static async Task<SongLightingOperation[]> Fill(Workspace workspace, string path, SongEditSnapshot snapshot,
+        SongLightingSelection selection, SongLightingEditorData opened, int[] sections, string[] fields,
+        SongLightingOperation[] operations, SongLightingSettings settings, bool rules, CancellationToken cancellation)
+    {
+        if (!settings.Valid || settings.Ambience != "off") throw new ArgumentException("Invalid section fill settings.");
+        var request = JsonSerializer.Serialize(new
+        {
+            action = "fill", snapshot, selection, rig = opened.Rig, revision = opened.Revision,
+            sections, fields, operations, settings, director = rules ? "rules" : "openai",
+        });
+        var json = await SongPreview.Run(workspace, path, "amadeus.show.edit_song", request, cancellation, settings.Environment);
+        using var document = JsonDocument.Parse(json);
+        if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True
+            || !document.RootElement.TryGetProperty("operations", out var result))
+            throw new JsonException("Invalid lighting fill response.");
+        var filled = result.Deserialize<SongLightingOperation[]>() ?? throw new JsonException("Empty lighting fill response.");
+        if (filled.Length != sections.Length * fields.Length || filled.Any(item => item is null
+            || item.Sections is null || item.Sections.Length != 1 || !sections.Contains(item.Sections[0])
+            || !fields.Contains(item.Field) || item.Inherit || item.Value is null)
+            || filled.Select(item => (item.Sections[0], item.Field)).Distinct().Count() != filled.Length)
+            throw new JsonException("Invalid selected lighting fill.");
+        try { new SongLightingDraft(opened).Apply(filled); }
+        catch (ArgumentException e) { throw new JsonException("Invalid returned lighting choice.", e); }
+        return filled;
+    }
+
+    public static async Task<string> KeepSettings(Workspace workspace, string path, SongEditSnapshot snapshot,
+        SongLightingSelection selection, SongLightingEditorData opened, SongLightingSettings settings)
+    {
+        if (!settings.Valid) throw new ArgumentException("Invalid lighting show settings.");
+        var request = JsonSerializer.Serialize(new
+        {
+            action = "settings", snapshot, selection, rig = opened.Rig, revision = opened.Revision, settings,
+        });
+        var json = await SongPreview.Run(workspace, path, "amadeus.show.edit_song", request, CancellationToken.None);
+        using var document = JsonDocument.Parse(json);
+        if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True
+            || !document.RootElement.TryGetProperty("revision", out var revision)
+            || revision.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(revision.GetString()))
+            throw new JsonException("Invalid saved lighting settings response.");
         return revision.GetString()!;
     }
 
