@@ -228,7 +228,13 @@ def change_scope(path: str | Path, snapshot: dict, expected_rows: list, scope: s
         saved.copy_for_fork(shared, fork)
         tape.copy_shows(shared.song_id, fork.song_id)
 
-    edits.change_scope(track, saved, duration, scope, validate=validate, on_fork=on_fork)
+    def on_untagged_copy(track: edits.Track) -> None:
+        from amadeus.show import saved
+
+        saved.copy_for_location(track)
+
+    edits.change_scope(track, saved, duration, scope, validate=validate, on_fork=on_fork,
+                       on_untagged_copy=on_untagged_copy)
     result["content"] = edits.identify(original).content  # (changes when the file's ID was rewritten)
     return result
 

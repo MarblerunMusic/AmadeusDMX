@@ -15,6 +15,20 @@ public sealed class AppModel : Observable
 
     public EngineProcess Engine { get; } = new("show");
     public SongAnalysisQueue SongAnalysis { get; } = new();
+    bool _lightingPreparationInProgress;
+    public bool LightingPreparationInProgress
+    {
+        get => _lightingPreparationInProgress;
+        private set => Set(ref _lightingPreparationInProgress, value);
+    }
+    internal bool BeginLightingPreparation()
+    {
+        if (LightingPreparationInProgress || EngineRunning || Feed.State == FeedState.Connected || SongAnalysis.IsRunning)
+            return false;
+        LightingPreparationInProgress = true;
+        return true;
+    }
+    internal void EndLightingPreparation() => LightingPreparationInProgress = false;
     string? _songActivity;
     int _songActivityVersion;
     readonly SortedDictionary<int, string> _songActivities = [];
@@ -420,7 +434,8 @@ public sealed class AppModel : Observable
 
     public AppModel(IUpdater? updater = null)
     {
-        Updates = new Updates(updater) { IsBusy = () => EngineRunning || SongEditor?.RequiresLeaveConfirmation == true };
+        Updates = new Updates(updater) { IsBusy = () => EngineRunning || LightingPreparationInProgress
+            || SongEditor?.RequiresLeaveConfirmation == true };
         Engine.OnLine = line =>
         {
             if (line.Contains("timecode show")) TimecodeLine = line.Trim();
@@ -746,6 +761,11 @@ public sealed class AppModel : Observable
 
     bool StopSongAnalysisForShow()
     {
+        if (LightingPreparationInProgress)
+        {
+            Section = Section.Songs;
+            return false;
+        }
         if (SongAnalysis.StopAndWait()) return true;
         Section = Section.Songs;
         return false;

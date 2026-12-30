@@ -130,6 +130,36 @@ def _parts(a, d, partly):
     return lambda said, until: partly(until, lambda analysis=None: make(said, analysis))
 
 
+def _configure_analysis(wav: Path, director: str, a, style_genre=None):
+    """Apply the lighting grid and style without reading or generating a plan."""
+    from amadeus.audio import vdj_grid
+
+    a = vdj_grid.detected(a)
+    if vdj_grid.lighting_enabled():
+        imported = vdj_grid.find(Path(wav), a.duration)
+        if imported.grid is not None:
+            try:
+                a = vdj_grid.for_lighting(a, imported.grid)
+                print("  Lighting beatgrid: VirtualDJ", flush=True)
+            except ValueError as exc:
+                print(f"  VirtualDJ beatgrid unavailable: {exc}; using Amadeus analysis", flush=True)
+        elif imported.status != "missing":
+            print(f"  VirtualDJ beatgrid unavailable ({imported.status}); using Amadeus analysis", flush=True)
+    if director in (LIGHTSHOW, TIMECODE):
+        if a.hits is None:
+            from amadeus.audio import hits
+
+            a.hits = hits.aligned(hits.load_or_detect(a.path), a.onsets)
+    elif a.genre == CINEMATIC and director != ASTRA:
+        director = CINEMATIC
+    film = director == ASTRA and a.genre == CINEMATIC
+    programmed = film or director in (CINEMATIC, LIGHTSHOW, TIMECODE)
+    genre = style_genre(a) if callable(style_genre) else (style_genre or a.genre)
+    style = style_for(genre, getattr(a, "genre_facts", None)) if not programmed else None
+    a.style = style.genre if style else ""
+    return a, director, film, programmed, style
+
+
 def get_plan(
     wav: Path,
     director: str,
@@ -161,31 +191,7 @@ def get_plan(
     all there yet, the plan is made from the saved answer when it is."""
     director = normalize_director(director)
     a = _uncut(analysis) if analysis is not None else analyze(wav, CACHE, tempo=tempo)
-    from amadeus.audio import vdj_grid
-
-    a = vdj_grid.detected(a)
-    if vdj_grid.lighting_enabled():
-        imported = vdj_grid.find(Path(wav), a.duration)
-        if imported.grid is not None:
-            try:
-                a = vdj_grid.for_lighting(a, imported.grid)
-                print("  Lighting beatgrid: VirtualDJ", flush=True)
-            except ValueError as exc:
-                print(f"  VirtualDJ beatgrid unavailable: {exc}; using Amadeus analysis", flush=True)
-        elif imported.status != "missing":
-            print(f"  VirtualDJ beatgrid unavailable ({imported.status}); using Amadeus analysis", flush=True)
-    if director in (LIGHTSHOW, TIMECODE):  # switched on by hand: a show piece, for any track
-        if a.hits is None:
-            from amadeus.audio import hits
-
-            a.hits = hits.aligned(hits.load_or_detect(a.path), a.onsets)
-    elif a.genre == CINEMATIC and director != ASTRA:  # a program of its own: the hits are the show
-        director = CINEMATIC
-    film = director == ASTRA and a.genre == CINEMATIC  # (the same program, Astra's phrases and colours)
-    programmed = film or director in (CINEMATIC, LIGHTSHOW, TIMECODE)
-    genre = style_genre(a) if callable(style_genre) else (style_genre or a.genre)
-    style = style_for(genre, getattr(a, "genre_facts", None)) if not programmed else None
-    a.style = style.genre if style else ""
+    a, director, film, programmed, style = _configure_analysis(wav, director, a, style_genre)
     theme = theme_of(wav) if not programmed else None
     from amadeus.show.room import without_room
 

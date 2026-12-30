@@ -13,6 +13,11 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** section lighting controls are grouped by **Moment**, **PARs**, **Moving heads**, **Groups** and **More**, with more choices for compatible fixtures.
+- **Windows:** edit shared lighting choices directly above the song waveform. Select sections to switch between them while keeping your unsaved changes; undo or save when ready. Saved lighting is not yet available during performance.
+- **Windows:** recover an earlier saved lighting show for a song and rig, even if the current version is damaged.
+- **Windows:** the song editor warns when section or genre changes may leave saved lighting needing review.
+- **Windows:** generate lighting offline for songs, folders and **VirtualDJ** lists, or from a song's editor, with your chosen set, rig and show settings. Saved lighting is not yet available during performance.
 - **Windows:** configure shared and individual **Room** lights in the rig editor and control them during the show. They turn on when you start the night, fade out over two seconds when the first song starts, and stay at your manual setting during **Show Blackout**.
 - **Default**, **Effect**, **Laser**, **Strobe** and **Blinder** organize fixtures without changing their lighting or director choices. Native blinders keep their existing major-hit behavior.
 - **Windows:** configure shared spotlight colours and brightness, individual overrides and moving-head targets in the rig editor. **Primary spotlight** keeps its colour, **Secondary spotlight** adds colour variation and **Tertiary spotlight** can use a wider beam. DJ spots keep priority.
@@ -121,6 +126,11 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** los controles de iluminación de las secciones están agrupados en **Momento**, **Pars**, **Moving heads**, **Grupos** y **Más**, con más opciones para fixtures compatibles.
+- **Windows:** edita las opciones de iluminación compartidas directamente sobre la forma de onda. Selecciona secciones para cambiar entre ellas sin perder tus cambios; deshaz o guarda cuando quieras. La iluminación guardada aún no está disponible durante la presentación.
+- **Windows:** recupera una versión anterior del show de iluminación de una canción y un rig, incluso si la versión actual está dañada.
+- **Windows:** el editor de canciones te avisa cuando los cambios de sección o género pueden hacer que la iluminación guardada necesite revisión.
+- **Windows:** genera iluminación sin conexión para canciones, carpetas y listas de **VirtualDJ**, o desde el editor de una canción, con el set, rig y configuración del show que elijas. La iluminación guardada aún no está disponible durante la presentación.
 - **Windows:** configura las luces de **Sala** compartidas e individuales en el editor de rigs y contrólalas durante el show. Se encienden al iniciar la noche, bajan durante dos segundos cuando empieza la primera canción y conservan tu ajuste manual durante el **Apagón del show**.
 - **Predeterminado**, **Efecto**, **Láser**, **Estrobo** y **Blinder** organizan los fixtures sin cambiar su iluminación ni las decisiones del director. Los blinders conservan su comportamiento en los momentos fuertes.
 - **Windows:** configura colores y brillo compartidos para los spots, ajustes individuales y objetivos de cabezas móviles en el editor de rig. **Spot principal** conserva su color, **Spot secundario** agrega variación de color y **Spot terciario** puede usar un haz más ancho. Los focos del DJ conservan la prioridad.

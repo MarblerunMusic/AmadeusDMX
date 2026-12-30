@@ -287,30 +287,94 @@ the selected deck. This cache is not a user-made show and must never be treated 
 - [ ] Define a versioned, durable per-song/per-rig show record: explicit pre-programmed status, saved generation
   settings, selected section intervals, generated decisions and a separate user-edit layer. Specify validation,
   provenance and compatibility with the current song-ID/shared/independent-copy model.
+  - [x] Add an internal versioned show store, separate from analysis caches and Timecode Shows. It records the
+    four agreed settings, section intervals, generated decisions, sparse manual edits and provenance tokens.
+    A missing edit inherits; `null` is deliberately blank, while an explicit `off`, `none` or disabled role is
+    retained as a choice. Room is not an editable show role.
+  - [x] Copy shared records when the song editor makes a tagged or untagged copy independent, without replacing
+    existing independent work. Tagged IDs follow moves; untagged independent records remain location-specific.
+  - [x] Define unambiguous internal identifiers for a set on a rig and for a legacy combined rig file. A rename
+    still changes the identifier: explicit copying preserves the original and refuses to replace a destination show.
+  - [x] Snapshot the actual audio bytes, analysis, beatgrid, rig, fixture definitions, application version and
+    generation settings for the internal resolver. File paths are excluded so unchanged files can move. A tag
+    rewrite changes the audio bytes and conservatively requires review; preserving playback through tagging still
+    needs an audio-content identity independent of metadata.
+  - [ ] Connect the store to the editor and generation, define stable rig identifiers and calculate provenance
+    from the actual analysis, form, beatgrid, rig and application version. Validate all generated decisions and
+    map the final capability-aware role controls before using stored data for output.
 - [ ] Distinguish blank/missing from a deliberately selected None/Off in every applicable field. Define completeness
   only for relevant, available roles and fields; do not turn an omitted value into an accidental blackout or success.
 - [ ] Save atomically, reject stale concurrent edits, retain recoverable prior work and report missing, corrupt,
   incompatible or outdated shows. Never silently replace a user's saved show with cache data or a regenerated plan.
+  - [x] Use transactional revision-checked saves and retain prior revisions for explicit recovery. Invalid and
+    unsupported records are reported instead of replaced; changed provenance is reported without modifying a show.
+  - [x] Internally restore a valid earlier revision after inspecting a damaged current record. Check the damaged
+    bytes again in the transaction, quarantine them intact, and reject newer formats or stale recovery requests.
+  - [ ] Add user-facing recovery, including damaged current records, and wire warnings to real provenance snapshots.
+    - [x] On Windows, explicitly choose and restore a previous version for the selected song and rig. A valid
+      current version remains in history; a damaged current version is quarantined intact. Concurrent changes
+      reject the restore. Older versions can still need review against the current song or rig.
 - [ ] Define and test matching, explicit recovery and invalidation for moved songs, shared and independent copies,
   changed sections or beatgrids, analysis, fixture roles, rigs, settings and application versions. Preserve manual
   edits and warn or request review when their timing or meaning no longer matches.
+  - [x] Provide internal, explicit recovery of an untagged copy's shows at a chosen old location, checking all
+    source revisions and refusing destination conflicts atomically. Rig-identifier copies still require provenance
+    validation against the destination rig before playback.
+  - [ ] Connect lighting-show recovery to the existing song-section recovery workflow and expose rig and damaged
+    revision recovery in the UI; do not silently select a source or overwrite a show.
 - [ ] Build a shared path that resolves a complete saved show to actual lighting decisions and output. Verify the
   complete saved show is available immediately on load, without waiting for show generation; report unavailable
   audio, data or unsupported settings rather than claiming instant playback.
+  - [x] Add an internal resolver for shared decisions, with explicit incompatibility and missing-audio errors.
+    Visible sections can span several analysed phrases and include the song edges; their shared edits reach each
+    phrase without changing the saved draft. A displayed song-part label need not match the director's lighting
+    classification. The caller must supply the independently loaded current form, so changes to section grouping
+    are not missed even when the analysed phrases are otherwise identical. For explicitly blank applicable shared
+    fields in an otherwise generated non-ambience show, the offline rules director supplies temporary values;
+    explicit Off and other saved edits remain in place. The resolver still rejects boundaries inside a phrase,
+    applicable role-specific edits, edits to ambience looks, drafts without generated decisions, unsupported special
+    programs and changed inputs.
+  - [x] Capture the generated plan after its saved intensity and preferences are shaped once. Exercise a stored and
+    resolved plan through the existing engine and DMX, including Room, DJ priority and the safety master.
+  - [x] Retain the original director decisions in newly generated records so temporary settings can be derived
+    without reshaping an already-shaped plan or changing saved edits. Version 1 records remain readable and playable
+    unchanged, but need regeneration for temporary settings changes. The internal engine loader can build with these
+    temporary settings; this is not yet connected to performance controls.
+  - [x] Internally load a matching saved show into an engine without generating another plan or applying its saved
+    settings twice. Re-read the current form and check the show revision again after building the engine. This is not
+    connected to live playback, and engine construction and compatibility checks have not been measured for latency.
+  - [ ] Connect this restricted resolver to live playback; support independent role looks, section
+    boundaries inside a phrase, incomplete-draft fallback and the remaining safety and compatibility cases.
 - [ ] Keep existing Timecode Show generation and storage separate from the user-made show; ensure enabling or
   regenerating timecode cannot overwrite the user's main show. The Night switch selects the timecode path when on;
   when off, follow the normal pre-programmed-show/fallback rules.
 
 ### 3. Generate complete shows before the event
 
+- [x] Add an internal offline rules-generation operation for an analysed song and the active rig. Check the
+  displayed form and song/rig snapshots, validate the resulting show, and save only against the revision the caller
+  opened. Recheck analysis and genre before saving; failures and concurrent changes leave the previous show intact.
+  Its limited resolver rejects unsupported shows rather than approximating them.
 - [ ] Add a generate-show action for selected songs in the song list and for the open song in its editor. Reuse
   the agreed Night settings in a clear generation dialog and save the exact settings with each show.
+  - [ ] When generating a light show, ask the user to select what to use to generate said show. either rules, ai director or the third option (i forgot what is was)
+    The existing director selector offers Rules, OpenAI and a local Ollama model; choosing among them for offline
+    song generation and handling their availability and costs is still to be implemented.
+  - [x] On Windows, generate with offline rules from the song editor, selected songs, a folder, or a supported
+    VirtualDJ list, using the selected set and rig and four explicit settings. Unsaved song changes must be saved
+    or undone first. The dialog warns that these saved shows are not yet available during performance.
 - [ ] Use a bounded background queue with progress, per-song errors, cancellation/retry, duplicate handling,
   resource coordination with live performance and explicit prerequisites. A generated show is a deliberate action,
   not an automatic side effect of audio analysis or stem separation.
+  - [x] On Windows, inspect songs sequentially before confirming a batch, skip duplicate shared shows, report
+    unavailable songs and existing shows, then generate one song at a time with progress and per-song errors.
+    Stop waits for the current song to finish; a failed worker after generation starts has an unconfirmed outcome.
+    Retrying failed songs repeats inspection and replacement confirmation rather than assuming an earlier write failed.
 - [ ] Before regenerating an existing show, ask for confirmation that the entire saved show, including manual
   lighting, will be replaced. If confirmed, replace it; if cancelled or generation fails, preserve the old show.
   Automatic regeneration and temporary live adjustments must not silently overwrite it.
+  - [x] On Windows, the generation dialog explicitly confirms replacement of existing single or batch shows.
+    Revision checks reject changes since inspection; on lost worker results, users are told to check before retrying.
 - [ ] When saved show settings change, offer to retain the lighting, regenerate the whole show or cancel. Preserve
   the original settings as well as the show if regeneration is cancelled or fails.
 - [ ] Test batch and single-song generation, offline rules, missing analysis/models, optional AI availability,
@@ -321,6 +385,16 @@ the selected deck. This cache is not a user-made show and must never be treated 
 - [ ] Populate the reserved area when sections are selected with capability-aware lighting decision fields and
   clear multi-selection. Show blank values distinctly; mark sections with required missing data using a red border
   and an accessible text/icon alternative. Provide explicit None/Off where the field supports it.
+  - [x] On Windows, select one or several sections and edit shared choices directly above the waveform, organized
+    into Moment, PARs, Moving heads, Groups and More. These include beam, gobo, physical-group, wall-cell and smoke
+    choices where the rig supports them. Controls are filtered by fixture family, not yet by individual
+    capabilities; generated, manual, mixed and explicitly blank values are distinct. A generated show must already
+    exist and remain compatible with the selected rig and song form; ambience editing is not yet supported.
+  - [ ] Add independent primary, secondary and tertiary controls for movers, washes/PARs and spotlights (three
+    sets for each fixture family), alongside the existing shared choices. Lighting roles operate within and across
+    physical groups; they must not replace the groups or their positions. Define per-role choice and inheritance
+    behavior, account for fixture capabilities and spotlight/DJ-spot priority, and connect role-specific director
+    generation, editing, resolution and playback before presenting the controls as functional.
 - [ ] Allow selecting fields and using **Fill with rules** or **Fill with director**. Limit changes to the chosen
   fields and sections, retaining all other values and manual work.
 - [ ] When filling already populated fields, pass their values as guidance rather than blindly overwriting them or
@@ -330,6 +404,16 @@ the selected deck. This cache is not a user-made show and must never be treated 
   AI needs a connection, model, key or paid service.
 - [ ] Provide draft editing, undo/redo, save and unsaved-change protection; apply edits only after saving. Define
   and test editing across split, merged, moved, reanalysed and reset song sections without losing user work.
+  - [x] Add an internal multi-section manual-value operation that keeps unrelated choices, distinguishes explicit
+    blank, Off and inherited values, validates the whole change, and uses the existing revision-checked store.
+    The Windows inline editor keeps changes across section selections, offers undo/redo and explicit Save, and checks
+    the song, rig and show revision again before saving. Role-specific and fully capability-aware controls remain.
+  - [x] Add internal split, move and merge transformations that carry manual choices with their sections, copy
+    choices to both halves of a split and keep the first section's choices on merge. Generated decisions and
+    provenance remain unchanged until compatibility is reviewed; revision history preserves the original.
+  - [ ] Connect those transformations to song-form edits and handle reanalysis and reset without losing choices.
+    The Windows editor now warns after form or genre changes that saved lighting remains unchanged and may need
+    review; it does not yet remap lighting automatically.
 - [ ] Show the resulting lighting decisions, distinguish generated and manual values, and allow explicit revision
   or reset without erasing unrelated choices. Exercise the saved result through the lighting output pipeline.
 
