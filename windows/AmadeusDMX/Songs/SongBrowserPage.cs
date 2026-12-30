@@ -527,7 +527,8 @@ public sealed class SongBrowserPage
             if (workspace != _model.Workspace || selection.Rig != _model.SelectedRig || selection.Set != _model.SelectedSet
                 || _model.EngineRunning || _model.Feed.State == FeedState.Connected)
                 throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
-            var result = await SongLightingBatch.Generate(workspace, inspection, selection, settings, Progress, cancellation.Token);
+            var result = await SongLightingBatch.Generate(workspace, inspection, selection,
+                settings with { Environment = _model.EngineEnvironment }, Progress, cancellation.Token);
             _lightingFailures = result.Failures;
             _preparationNotice = result.Stopped
                 ? L("Lighting preparation stopped: {0} saved, {1} skipped or failed. Check preparation errors before retrying.", result.Completed, result.Failures.Count)

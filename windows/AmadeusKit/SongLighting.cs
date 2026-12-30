@@ -13,6 +13,10 @@ public sealed record SongLightingSettings(
     /// Also write the song's timecode show (a request, not one of the saved show's settings).
     [JsonIgnore] public bool Timecode { get; init; }
 
+    /// What the show engine gets besides the workspace's own (the OpenAI key, the Ollama host): the set's director
+    /// needs it here too.
+    [JsonIgnore] public IReadOnlyDictionary<string, string>? Environment { get; init; }
+
     [JsonIgnore]
     public bool Valid => Intensity is >= 1 and <= 5 && Movement is "auto" or "flowing" or "beat"
         && Sequencing is "auto" or "boost" && Ambience is "off" or "on";
@@ -85,7 +89,8 @@ public static class SongLighting
             action = "generate", snapshot, expected_rows = expectedRows, selection, settings,
             rig = opened.Rig, revision = opened.Revision, timecode = settings.Timecode,
         });
-        var json = await SongPreview.Run(workspace, path, "amadeus.show.prepare_song", request, CancellationToken.None);
+        var json = await SongPreview.Run(workspace, path, "amadeus.show.prepare_song", request, CancellationToken.None,
+            settings.Environment);
         using var document = JsonDocument.Parse(json);
         if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True
             || !document.RootElement.TryGetProperty("revision", out var revision)
@@ -97,10 +102,11 @@ public static class SongLighting
 
     /// After the sections were saved: moves the regular show onto them and writes the timecode show again.
     public static async Task Follow(Workspace workspace, string path, SongEditSnapshot snapshot,
-        SongLightingSelection selection)
+        SongLightingSelection selection, IReadOnlyDictionary<string, string>? environment = null)
     {
         var request = JsonSerializer.Serialize(new { action = "follow", snapshot, selection });
-        var json = await SongPreview.Run(workspace, path, "amadeus.show.prepare_song", request, CancellationToken.None);
+        var json = await SongPreview.Run(workspace, path, "amadeus.show.prepare_song", request, CancellationToken.None,
+            environment);
         using var document = JsonDocument.Parse(json);
         if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True)
             throw new JsonException("Invalid lighting update response.");

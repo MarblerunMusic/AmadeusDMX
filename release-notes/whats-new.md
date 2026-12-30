@@ -13,6 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** fixed *Generate lighting* failing with an AI director ("didn't answer") although your OpenAI key works in performance.
 - **Windows:** songs you generated or edited now play their **saved show** in performance, with no further analysis, instrument separation or director work. Songs you only prepared go straight to your director.
 - **Windows:** *Generate lighting* uses the set's director, and can also make a **timecode show**. The **Songs** list shows icons for each song's saved show and timecode show.
 - **Windows:** saving section changes updates the song's saved show and rewrites its timecode show.
@@ -131,6 +132,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** corregimos un error de *Generar iluminación* con un director de IA ("no respondió") aunque tu clave de OpenAI funcionaba en la presentación.
 - **Windows:** las canciones que generaste o editaste ahora reproducen su **show guardado** en la presentación, sin más análisis, separación de instrumentos ni director. Las canciones que solo preparaste pasan directo a tu director.
 - **Windows:** *Generar iluminación* usa el director del set y también puede crear un **show con timecode**. La lista de **Canciones** muestra íconos para el show guardado y el show con timecode de cada canción.
 - **Windows:** al guardar cambios de secciones se actualiza el show guardado de la canción y se vuelve a escribir su show con timecode.

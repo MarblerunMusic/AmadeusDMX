@@ -142,6 +142,7 @@ def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Expected one audio file.")
     request = json.load(sys.stdin)
+    paths.load_dotenv()  # (a key kept in .env, as the live show reads it)
     with contextlib.redirect_stdout(sys.stderr):
         if set(request) in ({"action", "snapshot"}, {"action", "snapshot", "selection"}) and (
             request["action"] == "inspect"

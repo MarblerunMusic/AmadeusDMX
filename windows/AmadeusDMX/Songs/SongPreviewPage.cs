@@ -770,7 +770,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
             started = true;
             _editStatus.Text = L("Generating lighting…");
-            await SongLighting.Generate(workspace, path, snapshot, confirmed.Sections, selection, opened, settings);
+            await SongLighting.Generate(workspace, path, snapshot, confirmed.Sections, selection, opened,
+                settings with { Environment = model.EngineEnvironment });
             if (!_closed)
                 _editStatus.Text = L("Lighting saved.");
         }
@@ -1482,7 +1483,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         {
             _editStatus.Text = L("Updating the saved shows…");
             await SongLighting.Follow(workspace, path, snapshot,
-                new SongLightingSelection(model.SelectedRig, model.SelectedSet));
+                new SongLightingSelection(model.SelectedRig, model.SelectedSet), model.EngineEnvironment);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
                                   or InvalidOperationException or JsonException)

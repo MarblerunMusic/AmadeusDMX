@@ -208,7 +208,7 @@ public static class SongPreview
     }
 
     internal static async Task<string> Run(Workspace workspace, string path, string module, string? input,
-        CancellationToken cancellation)
+        CancellationToken cancellation, IReadOnlyDictionary<string, string>? environment = null)
     {
         var start = new ProcessStartInfo(workspace.Python)
         {
@@ -222,6 +222,7 @@ public static class SongPreview
         start.ArgumentList.Add(module);
         start.ArgumentList.Add(path);
         foreach (var (key, value) in workspace.Environment) start.Environment[key] = value;
+        foreach (var (key, value) in environment ?? new Dictionary<string, string>()) start.Environment[key] = value;
         start.Environment["PYTHONIOENCODING"] = "utf-8";
         using var process = Process.Start(start) ?? throw new InvalidOperationException("The song preview did not start.");
         using var registration = cancellation.Register(() =>
