@@ -302,6 +302,27 @@ def test_special_program_mover_settings_reach_dmx_without_retiming_cues(tmp_path
         assert not np.allclose(baseline, original._head_dirs_v(ts, 0)), field
     monkeypatch.setitem(original.mover_settings, "secondary_mover", initial)
     if program == "timecode":
+        saved_motion = original.tc_motion
+        original.tc_motion = {
+            "step": 0.1,
+            "fan": np.full(400, 20.0),
+            "el": np.full(400, 25.0),
+            "sway": np.full(400, 12.0),
+            "lift": np.full(400, 10.0),
+            "phase": np.arange(400) * 0.04,
+        }
+        baseline = original._head_dirs_v(ts, 0)
+        for field, value in (("range", 0.4), ("speed", 0.5), ("phase", 2.0), ("style", "opposite")):
+            monkeypatch.setitem(original.mover_settings, "secondary_mover", replace(initial, **{field: value}))
+            assert not np.allclose(baseline, original._head_dirs_v(ts, 0)), field
+        wobble = original.tc_wob
+        original.tc_wob = [{"t": 2.0, "end": 3.0, "at": [2.0, 2.5]}]
+        assert np.array_equal(original._tc_wobble_dirs(ts, 0, baseline), baseline)
+        _, pushed = original._motor_push(ts)
+        assert pushed.tolist() == [False, False, True]
+        original.tc_wob = wobble
+        monkeypatch.setitem(original.mover_settings, "secondary_mover", initial)
+        original.tc_motion = saved_motion
         show_path = tape.save(tape.path_for(a.path, original.rig), original.tc_tape)
         saved_show = tape.load(show_path)
         assert saved_show["cues"]

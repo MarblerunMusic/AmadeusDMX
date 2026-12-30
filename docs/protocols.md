@@ -83,7 +83,7 @@ operator holds (`manual`), how many light `groups` the rig has and how many are 
 plans are played in (`movement_level` 0 calm / 1 moderate / 2 as directed, `hold`: phrases a look is held),
 how many `hazers` the set has, and the operator's haze push (`haze`: `{level, seconds, every?, mode, left}`,
 `mode` `push` for `left` seconds more, then `hold`; null when the show hazes by itself), and whether the
-operator's `lightshow` is on (every track played by the lightshow program), and the operator's intensity
+song that leads the mix plays as a `timecode` show, and the operator's intensity
 `level` (1 … `levels`; 2: the show as designed, 3 the default), and `show_blackout` (whether show lights
 are darkened). Show Blackout leaves DJ spots, Room lights and haze running, and does not affect the LED wall.
 Room lights still follow the automatic show until manual Room controls are implemented. Show Blackout is not an
@@ -107,6 +107,14 @@ The night does not start by itself: until `start` the arc stands by (`running` f
 stage, a festival's headliner at level 3 by default, without a clock or stage detection.
 The engine remembers it in `config/show-arc.json`; a night continues over an engine restart unless the
 music has been silent for two hours (then the arc stands by again).
+
+**Timecode per song.** A timecode show is a setting of the song (`amadeus/timecode/songs.py`, remembered in
+`config/timecode-songs.json`). Each deck says whether its song has it on (`timecode`: true, false, or null without a
+file to write it from), beside how far its show is in `status` (`timecode`: `waiting`, `running`, `done`, `failed`).
+`{"type": "timecode", "deck": 1, "track": "…", "on": true}` switches the song on that deck, when it is still `track`
+(as the deck names it); `on` again after it failed tries again. `{"type": "timecode", "song": id}` switches a song of
+the list off. The list comes as `{"type": "timecode_songs", "songs": [{id, title, saved}]}`, on connecting and when it
+changes; `saved`: its show is written for this set on this rig.
 
 **Lite clients** connect to `ws://…/lite` and get a `frame` with `"lite": true` and only the small fields
 (`t`, `phrase`, `bp`, `decks`, `link`, `guard`), 5 times a second. The Mac app uses this in Perform mode.

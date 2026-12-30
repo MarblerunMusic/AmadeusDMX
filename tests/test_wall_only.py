@@ -86,6 +86,12 @@ def test_live_wall_only_sends_music_and_director_frames_without_dmx(tmp_path, mo
         def set_hello(self, msg):
             hellos.append(json.loads(msg))
 
+        def set_compared(self, compared):
+            self.inner.set_compared(compared)
+
+        def set_songs(self, songs):
+            self.inner.set_songs(songs)
+
         def fixture_fields(self, states, lasers):
             return self.inner.fixture_fields(states, lasers)
 

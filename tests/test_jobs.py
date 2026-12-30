@@ -102,7 +102,7 @@ def test_a_separation_under_way_is_stopped_for_the_playing_track_and_done_later(
 
     monkeypatch.setattr(stems, "STEMS_DIR", tmp_path)
     monkeypatch.setattr(stems, "available", lambda: True)
-    monkeypatch.setattr(analysis, "readable_audio", lambda path, cache: path)
+    monkeypatch.setattr(analysis, "readable_audio", lambda path, cache=None: path)
     started, notes = [], set()
     monkeypatch.setattr(stems, "load_notes", lambda p: () if str(p) in notes else None)
     old, new = str(tmp_path / "old.wav"), str(tmp_path / "new.wav")
@@ -140,3 +140,22 @@ def test_a_job_that_goes_wrong_stops_nobody(capsys):
         pool.submit(bad, "x")
     pool.submit(done.append, "y")
     until(lambda: done == ["y"])
+
+
+def test_a_playing_track_without_a_show_gets_the_helpers_first(tmp_path):
+    from amadeus.show import tracks
+
+    hold, asked = threading.Event(), []
+
+    class Helpers:
+        def hurry(self, on):
+            asked.append(on)
+
+    ts = tracks.TrackShows({"fixtures": []}, "rules", tmp_path, helpers=Helpers())
+    ts.pool.add(jobs.SHOW, lambda f: hold.wait(5), "a")
+    ts.follow(["b"], ["a", "b"])  # only loaded: nobody waits in the dark
+    ts.follow(["a"], ["a", "b"])
+    hold.set()
+    until(lambda: not ts.pool.first_show_waits())
+    ts.follow(["a"], ["a", "b"])
+    assert asked == [False, True, False]

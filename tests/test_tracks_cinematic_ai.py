@@ -19,13 +19,16 @@ def shows_with(tmp_path, monkeypatch, genre, source):
     monkeypatch.setattr(pipeline, "get_plan", lambda *args, **kw: (a, plan))
     ts = tracks.TrackShows.__new__(tracks.TrackShows)  # no engine: only what the deck card is told
     ts.lock, ts.pending, ts.failed, ts.stood_in = threading.Lock(), set(), {}, {}
-    ts.director, ts.lightshow, ts.named, ts.rig = "openai", False, None, None
+    ts.director, ts.timecoded, ts.named, ts.rig = "openai", {}, None, None
+    ts.lightshow = False
+    ts.asked, ts.heard = {}, set()
     ts.status = {str(song): {}}
     ts.shows = {str(song): (a, plan, None, "rules")}
     installed = []
     ts._install = lambda f, a, p, d: installed.append(d)
     ts._step = lambda f, **kw: ts.status[f].update(kw)
-    ts._style_genre = lambda f: None
+    ts._style_genre = lambda f, director="": None
+    ts._note_choices = lambda f: None
     return ts, str(song), installed
 
 
@@ -35,6 +38,18 @@ def test_a_cinematic_track_does_not_fail_the_ai(tmp_path, monkeypatch):
     assert installed == ["cinematic"]  # the deck card says "cinematic", not "quick plan"
     assert ts.status[song]["ai"] == "n/a"
     assert song not in ts.stood_in  # not asked again later
+
+
+def test_global_timecode_and_per_song_settings_coexist(tmp_path, monkeypatch):
+    ts, song, _ = shows_with(tmp_path, monkeypatch, "techno", "rules")
+    ts.timecoded[song] = True
+    assert ts.wanted(song) == tracks.SHOW_PIECE
+    assert ts.wanted("another") == "openai"
+    ts.lightshow = True
+    assert ts.wanted("another") == tracks.SHOW_PIECE
+    ts.lightshow = False
+    assert ts.wanted(song) == tracks.SHOW_PIECE
+    assert ts.wanted("another") == "openai"
 
 
 @pytest.mark.parametrize("source, lights, ai", [("rules", "rules", "failed"), ("openai", "openai", "done")])
