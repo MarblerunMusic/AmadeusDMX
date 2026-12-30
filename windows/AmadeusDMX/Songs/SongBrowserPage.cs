@@ -531,7 +531,7 @@ public sealed class SongBrowserPage
             _lightingFailures = result.Failures;
             _preparationNotice = result.Stopped
                 ? L("Lighting preparation stopped: {0} saved, {1} skipped or failed. Check preparation errors before retrying.", result.Completed, result.Failures.Count)
-                : L("Lighting preparation finished: {0} saved, {1} skipped or failed. Saved lighting is not yet available during performance.",
+                : L("Lighting preparation finished: {0} saved, {1} skipped or failed.",
                     result.Completed, result.Failures.Count);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -551,6 +551,7 @@ public sealed class SongBrowserPage
             _model.EndLightingPreparation();
             UpdateQueue();
             UpdateGenreAvailability();
+            if (_isLoaded) _ = RefreshStatuses();
             if (!_model.Updates.IsBusy()) _model.Updates.BecameIdle();
         }
     }
@@ -1240,7 +1241,8 @@ public sealed class SongBrowserPage
         }
         try
         {
-            var statuses = await SongPreparationStatuses.Read(workspace, workspace.Environment, files, cancellation);
+            var statuses = await SongPreparationStatuses.Read(workspace, workspace.Environment, files, cancellation,
+                new SongLightingSelection(_model.SelectedRig, _model.SelectedSet));
             if (version != _selectionVersion || cancellation.IsCancellationRequested || workspace != _model.Workspace) return;
             ShowStatuses(statuses);
             UpdateSongCount();
@@ -1371,8 +1373,9 @@ public sealed class SongBrowserPage
     {
         readonly string _title;
         readonly string? _unavailable;
-        readonly FontIcon _analysis = UI.Icon("waveform", 12), _stems = UI.Icon(Decks.Step.InstrumentsIcon, 12);
-        readonly Border _analysisIndicator, _stemsIndicator;
+        readonly FontIcon _analysis = UI.Icon("waveform", 12), _stems = UI.Icon(Decks.Step.InstrumentsIcon, 12),
+            _show = UI.Icon("lightbulb", 12), _timecode = UI.Icon("clock", 12);
+        readonly Border _analysisIndicator, _stemsIndicator, _showIndicator, _timecodeIndicator;
         readonly TextBlock _progress = UI.Text("", Font.Caption).Secondary().Lines(1);
         SongPreparationStatus? _status;
         IReadOnlyDictionary<SongPreparationKind, SongAnalysisItem>? _jobs;
@@ -1398,20 +1401,25 @@ public sealed class SongBrowserPage
                 _status = new SongPreparationStatus(track.Reference, "error", "error", _unavailable);
             _analysisIndicator = Indicator(_analysis);
             _stemsIndicator = Indicator(_stems);
+            _showIndicator = Indicator(_show);
+            _timecodeIndicator = Indicator(_timecode);
             var line = new Grid();
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            for (var i = 0; i < 4; i++) line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             Grid.SetColumn(_analysisIndicator, 1);
             Grid.SetColumn(_stemsIndicator, 2);
-            Grid.SetColumn(Genre.Control, 3);
+            Grid.SetColumn(_showIndicator, 3);
+            Grid.SetColumn(_timecodeIndicator, 4);
+            Grid.SetColumn(Genre.Control, 5);
             Genre.Control.HorizontalAlignment = HorizontalAlignment.Right;
             Genre.Control.IsEnabled = track.State == VirtualDJTrackState.Ready;
             line.Children.Add(UI.VStack(0, _unavailable is null ? UI.Text(_title, Font.Body).Lines(1)
                 : UI.Text(_title, Font.Body).Secondary().Lines(1), _progress));
             line.Children.Add(_analysisIndicator);
             line.Children.Add(_stemsIndicator);
+            line.Children.Add(_showIndicator);
+            line.Children.Add(_timecodeIndicator);
             line.Children.Add(Genre.Control);
             Item = new ListViewItem
             {
@@ -1490,8 +1498,20 @@ public sealed class SongBrowserPage
             }
             SetIndicator(_analysisIndicator, _analysis, analysisState, analysisLabel, analysisError);
             SetIndicator(_stemsIndicator, _stems, stemsState, stemsLabel, stemsError);
+            static string Saved(string? value) => value switch
+            {
+                "saved" => L("Saved"),
+                "missing" => L("None"),
+                "error" => L("Error"),
+                _ => L("Checking…"),
+            };
+            var showLabel = L("Show: {0}", Saved(_status?.Show));
+            var timecodeLabel = L("Timecode show: {0}", Saved(_status?.Timecode));
+            SetIndicator(_showIndicator, _show, _status?.Show == "saved" ? "cached" : _status?.Show, showLabel, null);
+            SetIndicator(_timecodeIndicator, _timecode, _status?.Timecode == "saved" ? "cached" : _status?.Timecode,
+                timecodeLabel, null);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Item,
-                $"{_title}, {analysisLabel}, {stemsLabel}{(_unavailable is null ? "" : $", {_unavailable}")}");
+                $"{_title}, {analysisLabel}, {stemsLabel}, {showLabel}, {timecodeLabel}{(_unavailable is null ? "" : $", {_unavailable}")}");
         }
     }
 

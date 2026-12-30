@@ -13,15 +13,17 @@ static class SongLightingDialog
             SelectedIndex = saved?.Sequencing == "boost" ? 1 : 0 };
         var ambience = new ComboBox { ItemsSource = new[] { L("Off"), L("On") },
             SelectedIndex = saved?.Ambience == "on" ? 1 : 0 };
+        var timecode = new CheckBox { Content = L("Also make a timecode show") };
         var content = UI.VStack(8,
             UI.Text(L("Set and rig: {0}", rigLabel), Font.Callout).Wrap(),
-            UI.Text(L("This creates a show offline with the rules director. Saved lighting is not yet available during performance."), Font.Callout).Wrap(),
+            UI.Text(L("This prepares the show with the set's director, ready to play without any more processing."), Font.Callout).Wrap(),
             UI.Text(summary is null ? L("Once started, generation finishes before you can leave or start a show.")
                 : L("You can stop between songs; a song already generating finishes before stopping."), Font.Caption).Secondary().Wrap(),
             UI.HStack(8, UI.Text(L("Intensity")).Grow(), intensity),
             UI.HStack(8, UI.Text(L("Movement")).Grow(), movement),
             UI.HStack(8, UI.Text(L("Sequencing")).Grow(), sequencing),
-            UI.HStack(8, UI.Text(L("Ambience")).Grow(), ambience));
+            UI.HStack(8, UI.Text(L("Ambience")).Grow(), ambience),
+            timecode);
         if (summary is not null) content.Children.Add(UI.Text(summary, Font.Caption).Wrap());
         if (existing > 0)
             content.Children.Add(UI.Text(summary is null
@@ -40,6 +42,6 @@ static class SongLightingDialog
         return new SongLightingSettings(intensity.SelectedIndex + 1,
             new[] { "auto", "flowing", "beat" }[movement.SelectedIndex],
             new[] { "auto", "boost" }[sequencing.SelectedIndex],
-            new[] { "off", "on" }[ambience.SelectedIndex]);
+            new[] { "off", "on" }[ambience.SelectedIndex]) { Timecode = timecode.IsChecked == true };
     }
 }

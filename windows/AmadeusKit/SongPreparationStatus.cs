@@ -9,18 +9,24 @@ public sealed record SongPreparationStatus(
     [property: JsonPropertyName("path")] string Path,
     [property: JsonPropertyName("analysis")] string Analysis,
     [property: JsonPropertyName("stems")] string Stems,
-    [property: JsonPropertyName("error")] string? Error);
+    [property: JsonPropertyName("error")] string? Error)
+{
+    /// "saved", "missing" or "error"; null when no set and rig were asked about.
+    [JsonPropertyName("show")] public string? Show { get; init; }
+    [JsonPropertyName("timecode")] public string? Timecode { get; init; }
+}
 
 public static class SongPreparationStatuses
 {
     public static async Task<IReadOnlyList<SongPreparationStatus>> Read(
         Workspace workspace, IReadOnlyDictionary<string, string> environment, IReadOnlyList<string> paths,
-        CancellationToken cancellation)
-        => Parse(await ReadWorker(workspace, environment, paths, cancellation, "amadeus.audio.preparation_status"), paths);
+        CancellationToken cancellation, SongLightingSelection? selection = null)
+        => Parse(await ReadWorker(workspace, environment, paths, cancellation, "amadeus.audio.preparation_status",
+            selection is { Rig.Length: > 0, Set.Length: > 0 } ? new { paths, selection } : null), paths);
 
     internal static async Task<string> ReadWorker(
         Workspace workspace, IReadOnlyDictionary<string, string> environment, IReadOnlyList<string> paths,
-        CancellationToken cancellation, string module)
+        CancellationToken cancellation, string module, object? request = null)
     {
         cancellation.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(workspace.Python)
@@ -43,7 +49,7 @@ public static class SongPreparationStatuses
         });
         var output = process.StandardOutput.ReadToEndAsync(cancellation);
         var error = process.StandardError.ReadToEndAsync(cancellation);
-        await process.StandardInput.WriteAsync(JsonSerializer.Serialize(paths).AsMemory(), cancellation);
+        await process.StandardInput.WriteAsync(JsonSerializer.Serialize(request ?? paths).AsMemory(), cancellation);
         process.StandardInput.Close();
         await process.WaitForExitAsync(cancellation);
         var stdout = await output;
@@ -58,7 +64,9 @@ public static class SongPreparationStatuses
             ?? throw new JsonException("The status reader returned no results.");
         if (results.Count != paths.Count || results.Where((result, i) => result.Path != paths[i]).Any()
             || results.Any(r => r.Analysis is not ("cached" or "missing" or "error" or "incomplete" or "stale" or "unreadable")
-                || r.Stems is not ("cached" or "missing" or "error" or "incomplete" or "stale" or "unreadable")))
+                || r.Stems is not ("cached" or "missing" or "error" or "incomplete" or "stale" or "unreadable")
+                || r.Show is not (null or "saved" or "missing" or "error")
+                || r.Timecode is not (null or "saved" or "missing" or "error")))
             throw new JsonException("The status reader returned invalid results.");
         return results;
     }

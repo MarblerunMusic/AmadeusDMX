@@ -569,13 +569,16 @@ def fold_tempo(bpm: float, base: float) -> float:
     return r
 
 
+ON_BY_DEFAULT = False  # the show arc is something the operator switches on
+
+
 class ShowArc:
     """The night's clock, its detected stage and the knobs. `observe` once per frame with what plays (cheap),
     `apply` to the mixed states, `control` with the operator's messages, `snapshot` for the feed."""
 
     def __init__(self, rig: dict, path: Path | None = None, now: float | None = None):
         self.path = path or paths.CONFIG / FILE
-        self.enabled = True
+        self.enabled = ON_BY_DEFAULT
         self.event = DEFAULT_EVENT
         self.length = DEFAULT_LENGTH_S
         self.started: float | None = None  # wall clock (time.time) when the operator started the night (None: not yet)
@@ -1409,7 +1412,7 @@ class ShowArc:
     def save(self, now: float):
         self._last_save, self._dirty = now, False
         data = {
-            "enabled": self.enabled,
+            "on": self.enabled,
             "event": self.event,
             "length_s": self.length,
             "started": self.started,
@@ -1445,7 +1448,7 @@ class ShowArc:
             d = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        self.enabled = bool(d.get("enabled", True))
+        self.enabled = bool(d.get("on", ON_BY_DEFAULT))  # (a new key: earlier versions saved it on by default)
         self.event = d.get("event") if d.get("event") in EVENTS else DEFAULT_EVENT
         self.length = _ramp(float(d.get("length_s", DEFAULT_LENGTH_S)), MIN_LENGTH_S, MAX_LENGTH_S)
         self.manual = {k: float(v) for k, v in (d.get("manual") or {}).items() if k in KNOBS}

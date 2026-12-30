@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -12,7 +13,7 @@ import numpy as np
 import soundfile as sf
 
 from amadeus import paths
-from amadeus.audio import analysis, stems
+from amadeus.audio import analysis, edits, stems
 
 
 class _AnalysisCacheFiles:
@@ -126,12 +127,62 @@ def status(path: str | Path, listing: _AnalysisCacheFiles | None = None) -> dict
     return {"analysis": analysed, "stems": split, **({"error": "; ".join(errors)} if errors else {})}
 
 
+class _Shows:
+    """Which songs have a regular and a timecode show for this set and rig."""
+
+    def __init__(self, selection: dict):
+        from amadeus.rig import store
+        from amadeus.rig.loader import load_rig
+        from amadeus.show import saved
+
+        self.rig = self.rig_id = self.keys = None
+        try:
+            chosen = store.current(selection["rig"], selection["set"])
+            self.rig = load_rig(chosen)
+            self.rig_id = saved.rig_identifier(chosen)
+            self.keys = saved.keys(self.rig_id)
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - the other columns still work
+            print(f"Shows: {error}", file=sys.stderr)
+
+    def status(self, path: str) -> dict[str, str]:
+        from amadeus.show import saved
+        from amadeus.timecode import songs
+
+        show = timecode = "missing"
+        try:
+            if self.keys is None:
+                show = "error"
+            elif self.keys:  # (hashing the song is only worth it once this rig has a show at all)
+                track = edits.identify(Path(path))
+                song_edits = edits.load(track)
+                scope = "copy" if track.parent or song_edits is not None and song_edits.scope == "copy" else "shared"
+                if saved.key(track, self.rig_id, scope)[:2] in self.keys:
+                    show = "saved"
+        except (OSError, ValueError):
+            show = "error"
+        try:
+            if self.rig is None:
+                timecode = "error"
+            elif Path(path).is_file() and songs.saved([path], self.rig):
+                timecode = "saved"
+        except (OSError, ValueError):
+            timecode = "error"
+        return {"show": show, "timecode": timecode}
+
+
 def main() -> None:
     requested = json.load(sys.stdin)
+    selection = None
+    if isinstance(requested, dict):
+        selection, requested = requested.get("selection"), requested.get("paths")
     if not isinstance(requested, list) or not all(isinstance(p, str) for p in requested):
         raise ValueError("Expected a list of song paths")
     listing = _AnalysisCacheFiles(paths.CACHE)
-    json.dump([{"path": path, **status(path, listing)} for path in requested], sys.stdout, ensure_ascii=False)
+    with contextlib.redirect_stdout(sys.stderr):
+        shows = _Shows(selection) if selection else None
+        results = [{"path": path, **status(path, listing), **(shows.status(path) if shows else {})}
+                   for path in requested]
+    json.dump(results, sys.stdout, ensure_ascii=False)
     sys.stdout.write("\n")
 
 

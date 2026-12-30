@@ -8,7 +8,7 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 
-from amadeus import paths
+from amadeus import aikey, paths
 from amadeus.audio import edits, song_preview, song_section_edit
 from amadeus.rig import store
 from amadeus.rig.loader import load_rig
@@ -56,12 +56,44 @@ def inspect(path: str | Path, snapshot: dict, cache: Path = paths.CACHE, *, sele
     }
 
 
+def _write_timecode(original: Path, chosen: store.Selection) -> str | None:
+    """Write the song's timecode show beside its regular one; why it couldn't be, else None."""
+    from amadeus.timecode import build
+
+    try:
+        build.run(original, chosen, quiet=True, by="amadeus")
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - the regular show is saved either way
+        return str(e) or type(e).__name__
+    return None
+
+
+def follow(path: str | Path, snapshot: dict, cache: Path = paths.CACHE, *, selection: dict | None = None) -> dict:
+    """After the song's sections were saved: move its regular show onto them and write its timecode show again."""
+    from amadeus.timecode import songs
+
+    original, track, song_edits, _, source = _context(path, snapshot, cache)
+    chosen = _selection(selection)
+    rig_id = saved.rig_identifier(chosen)
+    scope = _scope(track, song_edits)
+    rig = load_rig(chosen)
+    result = {"show": False, "timecode": False, "timecode_error": None}
+    show = saved.load(track, rig_id, scope)
+    if show is not None:
+        analysis, sections = playback._current_form(original, source, cache, song_edits)
+        playback.refresh(track, rig_id, scope, show, analysis, original, rig, version("amadeus-dmx"), sections)
+        result["show"] = True
+    if songs.saved([str(original)], rig):
+        result["timecode_error"] = _write_timecode(original, chosen)
+        result["timecode"] = result["timecode_error"] is None
+    return result
+
+
 def generate(
     path: str | Path, snapshot: dict, expected_rows: list, settings: dict, rig_id: str, expected: str | None,
     cache: Path = paths.CACHE, *, selection: dict | None = None,
 ) -> saved.SavedShow:
-    """Generate an offline rules show, replacing only the revision explicitly confirmed by the caller."""
-    from amadeus.pipeline import get_plan
+    """Generate the show with the set's director, replacing only the revision explicitly confirmed by the caller."""
+    from amadeus.pipeline import get_plan, normalize_director
 
     if expected is not None and (not isinstance(expected, str) or not expected):
         raise ValueError("Invalid lighting show revision.")
@@ -84,7 +116,11 @@ def generate(
         raise ValueError("The song form changed. Reopen the song and try again.")
     if analysis.genre == "cinematic":
         raise ValueError("Pre-programmed cinematic shows are not supported yet.")
-    analysis, plan = get_plan(original, "rules", True, rig=rig, analysis=analysis)
+    director = normalize_director(rig.get("director", "rules"))
+    # (a model's saved answer for this form is reused: asking again costs money and gives another show)
+    analysis, plan = get_plan(original, director, director == "rules", rig=rig, analysis=analysis)
+    if director != "rules" and aikey.stood_in(plan, director):
+        raise ValueError(f"The {director} director didn't answer. Try again, or choose the rules director for this set.")
     rows = song_preview.section_rows(analysis, song_edits)
     if rows != expected_rows:
         raise ValueError("The song form changed during generation.")
@@ -112,14 +148,18 @@ def main() -> None:
         ):
             result = inspect(sys.argv[1], request["snapshot"], selection=request.get("selection"))
         elif set(request) in (
-            {"action", "snapshot", "expected_rows", "settings", "rig", "revision"},
-            {"action", "snapshot", "expected_rows", "settings", "rig", "revision", "selection"},
+            {"action", "snapshot", "expected_rows", "settings", "rig", "revision", "timecode"},
+            {"action", "snapshot", "expected_rows", "settings", "rig", "revision", "timecode", "selection"},
         ) and (
-            request["action"] == "generate"
+            request["action"] == "generate" and type(request["timecode"]) is bool
         ):
             show = generate(sys.argv[1], request["snapshot"], request["expected_rows"], request["settings"],
                             request["rig"], request["revision"], selection=request.get("selection"))
-            result = {"revision": show.revision}
+            result = {"revision": show.revision, "timecode_error": None}
+            if request["timecode"]:
+                result["timecode_error"] = _write_timecode(Path(sys.argv[1]), _selection(request.get("selection")))
+        elif set(request) == {"action", "snapshot", "selection"} and request["action"] == "follow":
+            result = follow(sys.argv[1], request["snapshot"], selection=request["selection"])
         else:
             raise ValueError("Invalid lighting show preparation request.")
     json.dump({"ok": True, **result}, sys.stdout, ensure_ascii=False, allow_nan=False)

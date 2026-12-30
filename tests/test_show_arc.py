@@ -1,5 +1,6 @@
 """The show arc: the night's stages are found from the music (at any length), and the knobs shape the frame."""
 
+import json
 from types import SimpleNamespace
 
 import numpy as np
@@ -21,6 +22,21 @@ NIGHT = [
     (0.95, 3, "drop", 130),
     (1.0, 0, "outro", 122),
 ]
+
+
+def test_show_arc_is_off_until_switched_on_and_stays_on(tmp_path, monkeypatch):
+    monkeypatch.setattr("amadeus.show.arc.ON_BY_DEFAULT", False)
+    rig = load_rig(RIG)
+    path = tmp_path / "arc.json"
+    ShowArc(rig, path, now=10).save(10)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["on"]
+    path.write_text(json.dumps(data | {"enabled": True}), encoding="utf-8")  # (as earlier versions saved it)
+    arc = ShowArc(rig, path, now=10)
+    assert arc.enabled is False
+    arc.control({"enabled": True}, now=11)
+    arc.save(11)
+    assert ShowArc(rig, path, now=12).enabled is True
 
 
 def test_global_timecode_setting_survives_restart(tmp_path):

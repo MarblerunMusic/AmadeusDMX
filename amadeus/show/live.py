@@ -268,7 +268,8 @@ async def run(
     sender = open_output(rig, None if artnet_ip == "rig" else artnet_ip) if artnet_ip else None
     helpers = Helpers()  # the tracks are prepared beside the light loop, not in it
     shows = TrackShows(
-        rig, director, cache, real_output=drives_real_lights(sender, rig), wall_only=wall_only, helpers=helpers
+        rig, director, cache, real_output=drives_real_lights(sender, rig), wall_only=wall_only, helpers=helpers,
+        selection=show,
     )
     follower = DirectorFollower(show, shows) if follow_set else None
     if wall_only:

@@ -59,6 +59,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     int _anchor = -1;
     readonly Stack<SongFormState> _undo = [], _redo = [];
     bool _processing, _analysing, _generating, _leaving, _seeking, _saveFailed, _drawing, _drawQueued, _genreLoading;
+    string? _followProblem;
     Task<bool>? _saveTask, _leaveTask, _scopeTask;
     Task? _saveDialogTask;
     int _dragIndex = -1;
@@ -771,7 +772,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _editStatus.Text = L("Generating lighting…");
             await SongLighting.Generate(workspace, path, snapshot, confirmed.Sections, selection, opened, settings);
             if (!_closed)
-                _editStatus.Text = L("Lighting saved. Saved lighting is not yet available during performance.");
+                _editStatus.Text = L("Lighting saved.");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
                                   or InvalidOperationException or JsonException or OperationCanceledException)
@@ -887,7 +888,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         var message = _lightingDraft?.Dirty == true && !rigMatches
             ? L("The set or rig changed. Return to the original selection to save your lighting changes.")
             : formDirty ? L("Save or undo your song changes before editing lighting.")
-            : _lightingDraft is not null ? L("Changes are saved only when you choose Save lighting. Saved lighting is not yet available during performance.")
+            : _lightingDraft is not null ? L("Changes are saved only when you choose Save lighting. The saved show plays in performance.")
             : _lightingStatus;
         var selected = _lightingDraft is null || formDirty ? []
             : _selected.Where(index => index >= 0 && index < _lightingDraft.Data.Sections.Length).Order().ToArray();
@@ -1013,7 +1014,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 UI.Text(history.Fingerprint is null
                     ? L("Restoring replaces the current lighting show, which is kept in version history.")
                     : L("The current lighting show is damaged. Restoring keeps the damaged data separately."), Font.Callout).Wrap(),
-                UI.Text(L("Versions are newest first. An older version may need review if the song or rig changed. Saved lighting is not yet available during performance."), Font.Caption).Secondary().Wrap(),
+                UI.Text(L("Versions are newest first. An older version may need review if the song or rig changed."), Font.Caption).Secondary().Wrap(),
                 choices);
             var dialog = new ContentDialog
             {
@@ -1402,6 +1403,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                     else if (!_closed) Draw();
                 }
             }
+            if (formChanged && _snapshot is { } savedSnapshot)
+                await FollowSections(workspace, savedSnapshot);
             if (_genre.Dirty && _genre.Snapshot is { } genre)
             {
                 songAttempted = true;
@@ -1422,7 +1425,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 var revision = await SongLighting.SaveEditor(workspace, path, lightingSnapshot, selection,
                     lighting.Data, lighting.Operations());
                 lighting.Accept(revision);
-                _editStatus.Text = L("Section lighting saved. Saved lighting is not yet available during performance.");
+                _editStatus.Text = L("Section lighting saved.");
             }
             if (_saveFailed)
             {
@@ -1430,7 +1433,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 _editStatus.Text = L("Shift-click to select a range; right-click to edit. Drag boundaries to move them. Press S to split at the playhead and Ctrl+S to save.");
             }
             if (formChanged)
-                _editStatus.Text = L("Sections saved. Existing saved lighting remains unchanged and may need review because it does not yet follow section changes.");
+                _editStatus.Text = _followProblem is null
+                    ? L("Sections saved. Saved shows now follow them.")
+                    : L("Sections saved, but the saved shows could not be updated: {0}", _followProblem);
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
@@ -1441,8 +1446,6 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 : sectionsSaved && _genre.Dirty
                 ? L("Sections were saved, but the genre could not be saved: {0}", e.Message)
                 : L("Could not save song changes: {0}", e.Message);
-            if (sectionsSaved && formChanged)
-                message += " " + L("Existing saved lighting remains unchanged and may need review because it does not yet follow section changes.");
             _saveFailed = true;
             if (_closed) CrashLog.Write("Amadeus DMX", e, "saving song sections after leaving the editor");
             else _editStatus.Text = message;
@@ -1466,6 +1469,29 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             }
             if (_closed) { _cancellation.Cancel(); _cancellation.Dispose(); }
             else if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
+        }
+    }
+
+    /// Moves the saved show (and writes the timecode show) onto the sections just saved. Never fails the save:
+    /// performance moves the regular show onto the new sections anyway.
+    async Task FollowSections(Workspace workspace, SongEditSnapshot snapshot)
+    {
+        _followProblem = null;
+        if (model.SelectedRig.Length == 0 || model.SelectedSet.Length == 0 || !model.BeginLightingPreparation()) return;
+        try
+        {
+            _editStatus.Text = L("Updating the saved shows…");
+            await SongLighting.Follow(workspace, path, snapshot,
+                new SongLightingSelection(model.SelectedRig, model.SelectedSet));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                  or InvalidOperationException or JsonException)
+        {
+            _followProblem = e.Message;
+        }
+        finally
+        {
+            model.EndLightingPreparation();
         }
     }
 

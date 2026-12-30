@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using static AmadeusKit.Strings;
 
 namespace AmadeusKit;
 
@@ -9,6 +10,9 @@ public sealed record SongLightingSettings(
     [property: JsonPropertyName("sequencing")] string Sequencing,
     [property: JsonPropertyName("ambience")] string Ambience)
 {
+    /// Also write the song's timecode show (a request, not one of the saved show's settings).
+    [JsonIgnore] public bool Timecode { get; init; }
+
     [JsonIgnore]
     public bool Valid => Intensity is >= 1 and <= 5 && Movement is "auto" or "flowing" or "beat"
         && Sequencing is "auto" or "boost" && Ambience is "off" or "on";
@@ -79,7 +83,7 @@ public static class SongLighting
         var request = JsonSerializer.Serialize(new
         {
             action = "generate", snapshot, expected_rows = expectedRows, selection, settings,
-            rig = opened.Rig, revision = opened.Revision,
+            rig = opened.Rig, revision = opened.Revision, timecode = settings.Timecode,
         });
         var json = await SongPreview.Run(workspace, path, "amadeus.show.prepare_song", request, CancellationToken.None);
         using var document = JsonDocument.Parse(json);
@@ -87,7 +91,27 @@ public static class SongLighting
             || !document.RootElement.TryGetProperty("revision", out var revision)
             || revision.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(revision.GetString()))
             throw new JsonException("Invalid lighting generation response.");
+        ThrowTimecodeError(document.RootElement);
         return revision.GetString()!;
+    }
+
+    /// After the sections were saved: moves the regular show onto them and writes the timecode show again.
+    public static async Task Follow(Workspace workspace, string path, SongEditSnapshot snapshot,
+        SongLightingSelection selection)
+    {
+        var request = JsonSerializer.Serialize(new { action = "follow", snapshot, selection });
+        var json = await SongPreview.Run(workspace, path, "amadeus.show.prepare_song", request, CancellationToken.None);
+        using var document = JsonDocument.Parse(json);
+        if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True)
+            throw new JsonException("Invalid lighting update response.");
+        ThrowTimecodeError(document.RootElement);
+    }
+
+    static void ThrowTimecodeError(JsonElement response)
+    {
+        if (response.TryGetProperty("timecode_error", out var error) && error.ValueKind == JsonValueKind.String)
+            throw new InvalidOperationException(L("The show was saved, but the timecode show could not be written: {0}",
+                error.GetString() ?? ""));
     }
 
     internal static SongLightingInfo ParseInfo(string json)

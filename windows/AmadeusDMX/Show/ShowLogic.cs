@@ -431,7 +431,7 @@ public static class Decks
         link.Up ? L("±{0:F0} ms · {1} lost", link.JitterMs, link.Lost) : L("link down");
 
     /// `settled`: no model's plan is coming (no key), so the rules' one is the show, not a quick one before it.
-    public static string Lights(string l, bool settled = false) => l switch { "rules" when settled => L("rules"), "openai" => L("AI plan"), "astra" => L("Astra's plan"), "rules" => L("quick plan"), "tempo" => L("tempo groove"), "timecode" => L("timecode show"), "cinematic" => L("cinematic show"), _ => l };
+    public static string Lights(string l, bool settled = false) => l switch { "rules" when settled => L("rules"), "openai" => L("AI plan"), "astra" => L("Astra's plan"), "rules" => L("quick plan"), "tempo" => L("tempo groove"), "timecode" => L("timecode show"), "saved" => L("saved show"), "cinematic" => L("cinematic show"), _ => l };
 
     /// A preparation step, shown as its icon in its state's colour, with the time or count beside it while it
     /// works; the hover says which step and how it stands.

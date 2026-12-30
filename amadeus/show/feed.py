@@ -120,7 +120,8 @@ def hello(
             "stage": geometry.stage(rig),
             "trusses": rig.get("trusses", []),
             "zones": [z for z in rig.get("zones", []) if z.get("enabled", True)],
-            "plan": [asdict(d) for d in plan],
+            "plan": [{**asdict(d), "section_start": True} if d.start in getattr(a, "section_edges", ()) else asdict(d)
+                     for d in plan],
             "written": reading.shown(read) if read else [],  # the phrases Astra cut itself, shown in place of ours
             "max_flash_hz": flashlimit.limit(rig["safety"]) or strobe.DIMMER_MAX_HZ,
             "energy": energy_curve(a),

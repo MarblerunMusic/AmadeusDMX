@@ -597,3 +597,5 @@ def apply(analysis: Analysis, edits: SongEdits, *, vocal=None) -> None:
                     piece.lift = 0.0
             result.append(piece)
     analysis.phrases = result
+    # where the user's sections begin and end, for the live timeline (two alike in a row stay two)
+    analysis.section_edges = boundaries

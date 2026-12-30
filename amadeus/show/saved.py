@@ -361,6 +361,19 @@ def _current(db, key: tuple[str, str, str]) -> SavedShow | None:
     return _decode(*row) if row else None
 
 
+def key(track: edits.Track, rig: str, scope: str) -> tuple[str, str, str]:
+    return _key(track, rig, scope)
+
+
+def keys(rig: str, *, database: Path | None = None) -> set[tuple[str, str]]:
+    """The (song, location) of every show saved for this rig."""
+    path = DATABASE if database is None else Path(database)
+    if not _exists(path):
+        return set()
+    with _database(path, write=False) as db:
+        return set(db.execute("SELECT song, location FROM shows WHERE rig = ?", (rig,)))
+
+
 def load(track: edits.Track, rig: str, scope: str, *, database: Path | None = None) -> SavedShow | None:
     """Read the selected song/rig show; missing is distinct from invalid or unsupported."""
     key = _key(track, rig, scope)

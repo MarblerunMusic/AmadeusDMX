@@ -61,7 +61,9 @@ def _load(path: str | Path, snapshot: dict, selection: dict, cache: Path):
     if show is None:
         raise ValueError("Generate lighting for this song and rig before editing it.")
     analysis, sections = playback._current_form(original, source, cache, song_edits)
-    plan = playback.resolve(show.data, analysis, original, rig, version("amadeus-dmx"), current_sections=sections)
+    show = playback.refresh(track, rig_id, scope, show, analysis, original, rig, version("amadeus-dmx"), sections)
+    plan = playback.resolve(show.data, analysis, original, rig, version("amadeus-dmx"), current_sections=sections,
+                            strict=False)
     if show.data["settings"]["ambience"] == "on":
         raise ValueError("Editing ambience shows is not supported yet.")
     kinds, _, groups = playback._rig_features(rig)
@@ -82,7 +84,8 @@ def open_editor(path: str | Path, snapshot: dict, selection: dict, cache: Path =
     )
     baseline = copy.deepcopy(show.data)
     baseline["edits"] = []
-    generated = playback.resolve(baseline, analysis, original, rig, version("amadeus-dmx"), current_sections=sections)
+    generated = playback.resolve(baseline, analysis, original, rig, version("amadeus-dmx"), current_sections=sections,
+                                 strict=False)
     manual = {
         entry["section"]: entry["values"] for entry in show.data["edits"] if entry["role"] == "shared"
     }
@@ -131,9 +134,11 @@ def save_editor(path: str | Path, snapshot: dict, selection: dict, rig_id: str, 
                 raise ValueError(f"Invalid lighting value: {field}.")
             converted = int(value) if field == "intensity" and value is not None else value
             candidate = saved.edit_values(candidate, operation["sections"], "shared", {field: converted})
-    playback.resolve(candidate, analysis, original, rig, version("amadeus-dmx"), current_sections=sections)
+    playback.resolve(candidate, analysis, original, rig, version("amadeus-dmx"), current_sections=sections,
+                     strict=False)
     latest, latest_sections = playback._current_form(original, source, cache, song_edits)
-    playback.resolve(candidate, latest, original, rig, version("amadeus-dmx"), current_sections=latest_sections)
+    playback.resolve(candidate, latest, original, rig, version("amadeus-dmx"), current_sections=latest_sections,
+                     strict=False)
     with edits._guard(track, None):
         edits._check(track)
         if edits._load(track, None) != song_edits:

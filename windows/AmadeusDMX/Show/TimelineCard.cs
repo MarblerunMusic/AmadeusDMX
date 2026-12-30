@@ -59,19 +59,31 @@ public sealed class TimelineCard(AppModel model, Hello hello)
         _canvas.Children.Clear();
         if (w <= 0) return;
         const double bar = Timeline.BarHeight;
-        // phrases, coloured by section
-        for (var i = 0; i < hello.Phrases.Count; i++)
+        // song sections, coloured; the director's phrases within one are only faint lines
+        for (var first = 0; first < hello.Phrases.Count;)
         {
-            var d = hello.Phrases[i];
-            var (x, width) = Timeline.Bar(d, hello, w);
+            var last = first;
+            while (last + 1 < hello.Phrases.Count && hello.Phrases[last + 1].Section == hello.Phrases[first].Section
+                   && !hello.Phrases[last + 1].Fields.ContainsKey("section_start")) last++;
+            var (x, _) = Timeline.Bar(hello.Phrases[first], hello, w);
+            var (lastX, lastWidth) = Timeline.Bar(hello.Phrases[last], hello, w);
+            var playing = model.Feed.Phrase >= first && model.Feed.Phrase <= last;
             var r = new Rectangle
             {
-                Width = width, Height = bar, RadiusX = 3, RadiusY = 3,
-                Fill = ShowUI.Section(d.Section, i == model.Feed.Phrase ? 1 : 0.7), IsHitTestVisible = false,
+                Width = Math.Max(0, lastX + lastWidth - x), Height = bar, RadiusX = 3, RadiusY = 3,
+                Fill = ShowUI.Section(hello.Phrases[first].Section, playing ? 1 : 0.7), IsHitTestVisible = false,
             };
             Canvas.SetLeft(r, x);
             Canvas.SetTop(r, h - bar);
             _canvas.Children.Add(r);
+            for (var i = first + 1; i <= last; i++)
+            {
+                var divider = new Rectangle { Width = 1, Height = bar / 2, Fill = ShowUI.Ink(0.3), IsHitTestVisible = false };
+                Canvas.SetLeft(divider, Timeline.Bar(hello.Phrases[i], hello, w).Item1);
+                Canvas.SetTop(divider, h - bar / 2);
+                _canvas.Children.Add(divider);
+            }
+            first = last + 1;
         }
         // loudness
         var pts = Timeline.Energy(hello.Energy, w, h);

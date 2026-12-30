@@ -320,6 +320,11 @@ def prepare(
 
 def _rules_fallback(analysis: Analysis, audio_path: str | os.PathLike, rig: dict, settings: dict) -> list[Decision]:
     """Make an offline rules plan for explicitly blank shared fields, without saving it."""
+    plan = _rules_plan(analysis, audio_path, rig)
+    return arc.shape_plan(plan, (2, 1, True, False, settings["intensity"], prefs.key(settings)))
+
+
+def _rules_plan(analysis: Analysis, audio_path: str | os.PathLike, rig: dict) -> list[Decision]:
     from amadeus.director import RuleDirector, direct
     from amadeus.director.style import style_for
     from amadeus.director.themes import theme_of
@@ -331,8 +336,7 @@ def _rules_fallback(analysis: Analysis, audio_path: str | os.PathLike, rig: dict
         director_groups(played_rig), laser_list(played_rig), bool(rig.get("screen")), style, theme_of(audio_path),
         has_smoke(played_rig), bool(rig.get("stage", {}).get("outdoor")),
     )
-    plan = direct(analysis, director, verbose=False)
-    return arc.shape_plan(plan, (2, 1, True, False, settings["intensity"], prefs.key(settings)))
+    return direct(analysis, director, verbose=False)
 
 
 def resolve(
@@ -344,8 +348,10 @@ def resolve(
     *,
     current_sections: list[dict],
     settings: dict | None = None,
+    strict: bool = True,
 ) -> list[Decision]:
-    """Resolve a show against the current form, optionally deriving temporary settings without changing it."""
+    """Resolve a show against the current form, optionally deriving temporary settings without changing it.
+    Not `strict`: a changed rig, app version or analysis doesn't matter, as long as the decisions still fit."""
     _audio_available(analysis, audio_path)
     try:
         saved._validate(record)
@@ -359,7 +365,7 @@ def resolve(
     old_application, separator, _ = show["provenance"]["application"].rpartition(":")
     if "application" in changed and separator and old_application == application:
         changed[changed.index("application")] = "saved settings"
-    if changed:
+    if changed and strict:
         raise ShowNotPlayable(f"Saved show needs review: {', '.join(changed)} changed.")
     if not show["generated"]:
         raise ShowNotPlayable("The saved show is an incomplete draft.")
@@ -439,6 +445,115 @@ def _current_form(
     return current, [{key: row[key] for key in ("start", "end", "name")} for row in rows]
 
 
+def _covering(items: list, time: float) -> int:
+    """The index of the section or decision that holds `time` (else the nearest one)."""
+    start = lambda item: item["start"] if isinstance(item, dict) else item.start  # noqa: E731
+    end = lambda item: item["end"] if isinstance(item, dict) else item.end  # noqa: E731
+    return min(range(len(items)), key=lambda i: max(start(items[i]) - time, time - end(items[i]), 0.0))
+
+
+def adapt(
+    show: dict, analysis: Analysis, audio_path: str | os.PathLike, rig: dict, application: str,
+    sections: list[dict],
+) -> dict | None:
+    """The show moved onto a changed song form (None: it fits already). A part of the song keeps its lighting and
+    manual edits; a part whose section was renamed is planned again by the rules."""
+    saved._validate(show)
+    timing = [(p.start, p.end) for p in analysis.phrases]
+    if show["sections"] == sections and [(d["start"], d["end"]) for d in show["generated"]] == timing:
+        return None
+    if not show["generated"] or not sections:
+        raise ShowNotPlayable("The saved show has no lighting to move to the new sections.")
+    old_source = [Decision(**d) for d in show.get("source_generated", show["generated"])]
+    old_sections = show["sections"]
+    fallback = None
+    source = []
+    for index, phrase in enumerate(analysis.phrases):
+        middle = (phrase.start + phrase.end) / 2
+        decision = old_source[_covering(old_source, middle)]
+        before = old_sections[_covering(old_sections, (decision.start + decision.end) / 2)]["name"]
+        if sections[_covering(sections, middle)]["name"] != before:
+            if fallback is None:
+                fallback = _rules_plan(analysis, audio_path, rig)
+            decision = fallback[index]
+        source.append(dataclasses.replace(decision, phrase=index, start=phrase.start, end=phrase.end))
+    manual = []
+    for index, section in enumerate(sections):
+        old = _covering(old_sections, (section["start"] + section["end"]) / 2)
+        manual += [{**copy.deepcopy(e), "section": index} for e in show["edits"] if e["section"] == old]
+    settings = show["settings"]
+    shaped = arc.shape_plan(source, (2, 1, True, False, settings["intensity"], prefs.key(settings)))
+    result = {
+        "version": saved.VERSION,
+        "kind": "preprogrammed",
+        "duration": analysis.duration,
+        "settings": copy.deepcopy(settings),
+        "sections": copy.deepcopy(sections),
+        "generated": [dataclasses.asdict(d) for d in shaped],
+        "source_generated": [dataclasses.asdict(d) for d in source],
+        "edits": manual,
+        "provenance": provenance(analysis, audio_path, rig, application, settings),
+    }
+    saved._validate(result)
+    return result
+
+
+def refresh(
+    track: edits.Track, rig_id: str, scope: str, show: saved.SavedShow, analysis: Analysis,
+    audio_path: str | os.PathLike, rig: dict, application: str, sections: list[dict],
+) -> saved.SavedShow:
+    """Keep the saved show in step with the song's sections, as a new revision when they changed."""
+    moved = adapt(show.data, analysis, audio_path, rig, application, sections)
+    if moved is None:
+        return show
+    resolve(moved, analysis, audio_path, rig, application, current_sections=sections, strict=False)
+    return saved.save(track, rig_id, scope, moved, show.revision)
+
+
+@dataclasses.dataclass(frozen=True)
+class LiveShow:
+    revision: str
+    analysis: Analysis
+    plan: list[Decision]
+    intensity: int
+
+
+def _record(audio_path: str | os.PathLike, selection: Selection):
+    """The song's saved show for this set and rig, with what it is filed under."""
+    track = edits.identify(Path(audio_path))
+    rig_id = saved.rig_identifier(selection)
+    with edits._guard(track, None):
+        edits._check(track)
+        song_edits = edits._load(track, None)
+        scope = "copy" if track.parent or song_edits is not None and song_edits.scope == "copy" else "shared"
+        return track, rig_id, scope, song_edits, saved.load(track, rig_id, scope)
+
+
+def saved_revision(audio_path: str | os.PathLike, selection: Selection) -> str | None:
+    show = _record(audio_path, selection)[4]
+    return None if show is None else show.revision
+
+
+def load_live(
+    audio_path: str | os.PathLike, selection: Selection, rig: dict, application: str, cache_dir: Path,
+) -> LiveShow | None:
+    """The song's saved show for the performance, moved onto its current sections; None: there is none."""
+    from amadeus.audio import analysis as audio_analysis
+
+    original = Path(audio_path)
+    track, rig_id, scope, song_edits, show = _record(original, selection)
+    if show is None:
+        return None
+    source = audio_analysis.readable_audio(original, cache_dir)
+    current, sections = _current_form(original, source, cache_dir, song_edits)
+    try:
+        show = refresh(track, rig_id, scope, show, current, original, rig, application, sections)
+    except saved.ShowConflict:
+        show = saved.load(track, rig_id, scope)
+    plan = resolve(show.data, current, original, rig, application, current_sections=sections, strict=False)
+    return LiveShow(show.revision, current, plan, show.data["settings"]["intensity"])
+
+
 def load_engine(
     audio_path: str | os.PathLike, selection: Selection, rig: dict, application: str, cache_dir: Path,
     *, real_output: bool = False, settings: dict | None = None,
@@ -447,13 +562,7 @@ def load_engine(
     from amadeus.audio import analysis as audio_analysis
 
     original = Path(audio_path)
-    track = edits.identify(original)
-    rig_id = saved.rig_identifier(selection)
-    with edits._guard(track, None):
-        edits._check(track)
-        song_edits = edits._load(track, None)
-        scope = "copy" if track.parent or song_edits is not None and song_edits.scope == "copy" else "shared"
-        show = saved.load(track, rig_id, scope)
+    track, rig_id, scope, song_edits, show = _record(original, selection)
     if show is None:
         return None
     source = audio_analysis.readable_audio(original, cache_dir)
