@@ -500,11 +500,13 @@ public sealed partial class Hello
     {
         get
         {
-            var t = DeckPrefix().Replace(Track, "", 1);
+            var timecode = Track.StartsWith("[T-CODE] ", StringComparison.Ordinal);
+            var t = DeckPrefix().Replace(timecode ? Track[9..] : Track, "", 1);
             // NSString.deletingPathExtension: only an extension after the last "/", never a leading dot alone
             var slash = t.LastIndexOf('/');
             var dot = t.LastIndexOf('.');
-            return dot > slash + 1 ? t[..dot] : t;
+            var title = dot > slash + 1 ? t[..dot] : t;
+            return timecode ? "[T-CODE] " + title : title;
         }
     }
 

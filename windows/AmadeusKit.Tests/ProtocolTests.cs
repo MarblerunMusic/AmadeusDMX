@@ -268,6 +268,8 @@ public class ProtocolTests
         Assert.Equal("Track One", DecodeHello("""{"type": "hello", "track": "Deck A: Track One.mp3"}""").Title);
         Assert.Equal("live set", DecodeHello("""{"type": "hello", "track": "live set"}""").Title);
         Assert.Equal("v1.2 mix", DecodeHello("""{"type": "hello", "track": "Deck 2: v1.2 mix.flac"}""").Title);
+        Assert.Equal("[T-CODE] Track One",
+            DecodeHello("""{"type": "hello", "track": "[T-CODE] Deck 1: Track One.mp3"}""").Title);
     }
 
     [Fact]

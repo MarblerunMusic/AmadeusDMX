@@ -254,7 +254,10 @@ public sealed class SongBrowserPage
             }
         }
         else if (e.PropertyName is nameof(AppModel.SelectedRig) or nameof(AppModel.SelectedSet))
+        {
             _lightingCancellation?.Cancel();
+            if (_isLoaded) _ = RefreshStatuses();
+        }
         else if (e.PropertyName is nameof(AppModel.EngineRunning) or nameof(AppModel.ShowState)
                  or nameof(AppModel.LightingPreparationInProgress))
         {
@@ -528,7 +531,11 @@ public sealed class SongBrowserPage
                 || _model.EngineRunning || _model.Feed.State == FeedState.Connected)
                 throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
             var result = await SongLightingBatch.Generate(workspace, inspection, selection,
-                settings with { Environment = _model.EngineEnvironment }, Progress, cancellation.Token);
+                settings with { Environment = _model.EngineEnvironment }, Progress, cancellation.Token, path =>
+                {
+                    if (_isLoaded && workspace == _model.Workspace && _rows.TryGetValue(path, out var rows))
+                        foreach (var row in rows) row.ShowGenerated(settings.Timecode);
+                });
             _lightingFailures = result.Failures;
             _preparationNotice = result.Stopped
                 ? L("Lighting preparation stopped: {0} saved, {1} skipped or failed. Check preparation errors before retrying.", result.Completed, result.Failures.Count)
@@ -789,8 +796,8 @@ public sealed class SongBrowserPage
             : new Dictionary<string, Dictionary<SongPreparationKind, SongAnalysisItem>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (path, rows) in _rows)
             foreach (var row in rows) row.SetJobs(entries.GetValueOrDefault(path), queue.IsRunning);
-        if (finished) _ = RefreshStatuses();
         _queueWasRunning = queue.IsRunning;
+        if (finished) _ = RefreshStatuses();
         UpdateQueue();
         UpdateGenreAvailability(refreshOnResume: !finished);
     }
@@ -1243,7 +1250,11 @@ public sealed class SongBrowserPage
         try
         {
             var statuses = await SongPreparationStatuses.Read(workspace, workspace.Environment, files, cancellation,
-                new SongLightingSelection(_model.SelectedRig, _model.SelectedSet));
+                new SongLightingSelection(_model.SelectedRig, _model.SelectedSet), row =>
+                {
+                    if (_isLoaded && version == _selectionVersion && !cancellation.IsCancellationRequested
+                        && workspace == _model.Workspace) ShowStatuses([row]);
+                });
             if (version != _selectionVersion || cancellation.IsCancellationRequested || workspace != _model.Workspace) return;
             ShowStatuses(statuses);
             UpdateSongCount();
@@ -1373,6 +1384,7 @@ public sealed class SongBrowserPage
     sealed class SongRow
     {
         readonly string _title;
+        readonly string _file;
         readonly string? _unavailable;
         readonly FontIcon _analysis = UI.Icon("waveform", 12), _stems = UI.Icon(Decks.Step.InstrumentsIcon, 12),
             _show = UI.Icon("lightbulb", 12), _timecode = UI.Icon("clock", 12);
@@ -1386,6 +1398,7 @@ public sealed class SongBrowserPage
 
         public SongRow(VirtualDJTrack track)
         {
+            _file = track.Path ?? track.Reference;
             _title = track.Name.Length == 0 ? L("Unknown track") : track.Name;
             _unavailable = track.State switch
             {
@@ -1438,7 +1451,27 @@ public sealed class SongBrowserPage
         };
 
         public void SetStatus(SongPreparationStatus? status) { _status = status; Update(); }
-        public void SetJobs(IReadOnlyDictionary<SongPreparationKind, SongAnalysisItem>? jobs, bool running) { _jobs = jobs; _running = running; Update(); }
+        public void ShowGenerated(bool timecode)
+        {
+            _status = (_status ?? new SongPreparationStatus(_file, "cached", "missing", null))
+                with { Show = "saved", Timecode = timecode ? "saved" : _status?.Timecode };
+            Update();
+        }
+        public void SetJobs(IReadOnlyDictionary<SongPreparationKind, SongAnalysisItem>? jobs, bool running)
+        {
+            var audio = jobs?.GetValueOrDefault(SongPreparationKind.Audio)?.State == SongAnalysisState.Complete
+                && _jobs?.GetValueOrDefault(SongPreparationKind.Audio)?.State != SongAnalysisState.Complete;
+            var stems = jobs?.GetValueOrDefault(SongPreparationKind.Instruments)?.State == SongAnalysisState.Complete
+                && _jobs?.GetValueOrDefault(SongPreparationKind.Instruments)?.State != SongAnalysisState.Complete;
+            if (audio || stems)
+            {
+                var status = _status ?? new SongPreparationStatus(_file, "missing", "missing", null);
+                _status = status with { Analysis = audio ? "cached" : status.Analysis, Stems = stems ? "cached" : status.Stems };
+            }
+            _jobs = jobs;
+            _running = running;
+            Update();
+        }
         public void SetProgress(SongAnalysisItem job)
         {
             if (_jobs is null || !_jobs.ContainsKey(job.Kind)) return;

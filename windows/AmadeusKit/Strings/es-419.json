@@ -2100,7 +2100,6 @@
   "Timecode: this song plays from a show written for it": "Timecode: esta canción toca desde un show escrito para ella",
   "Not in a timecode show: it plays its own": "No en un show con timecode: toca el suyo",
   "Timecode Songs": "Canciones con timecode",
-  "Every track written as a timecode show and saved, until you switch it off": "Cada pista se escribe y guarda como show con timecode hasta que lo desactives",
   "Written for this set and rig": "Escrito para este set y rig",
   "Not written yet for this set and rig": "Todavía no está escrito para este set y rig",
   "Timecode for {0}": "Timecode para {0}",

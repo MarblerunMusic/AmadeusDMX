@@ -17,6 +17,59 @@ public class EngineTests
     }
 
     [Fact]
+    public async Task RestartUsesTheLatestRigAfterTheOldEngineStops()
+    {
+        using var t = new TempWorkspace();
+        t.Write(Path.Combine("amadeus", "__main__.py"),
+            "import sys\nprint('ready ' + ' '.join(sys.argv[1:]), flush=True)\nsys.stdin.read()\n");
+        var python = Environment.GetEnvironmentVariable("AMADEUS_TEST_PYTHON") ?? Workspace.VenvPython(EditorWorkspace.RepoRoot);
+        var workspace = new Workspace(t.Root, t.Root, python);
+        var engine = new EngineProcess("restart-test");
+        try
+        {
+            await engine.Restart(workspace, ["live", "--rig", "first"], readyWhen: "ready");
+            await Until(() => engine.State == EngineState.Running);
+            var firstPid = engine.Pid;
+            var second = engine.Restart(workspace, ["live", "--rig", "second"], readyWhen: "ready");
+            var third = engine.Restart(workspace, ["live", "--rig", "third"], readyWhen: "ready");
+            await Task.WhenAll(second, third);
+            await Until(() => engine.State == EngineState.Running);
+            Assert.Equal(new[] { "live", "--rig", "third" }, engine.Arguments);
+            Assert.NotEqual(firstPid, engine.Pid);
+            Assert.Contains(engine.Log, line => line.Text == "ready live --rig third");
+            var restart = engine.Restart(workspace, ["live", "--rig", "cancelled"], readyWhen: "ready");
+            engine.Stop();
+            Assert.False(await restart);
+            await Until(() => !engine.IsRunning);
+            Assert.DoesNotContain(engine.Log, line => line.Text == "ready live --rig cancelled");
+        }
+        finally { engine.StopAndWait(1); }
+    }
+
+    [Fact]
+    public async Task RestartWaitsForAForcedExitBeforeStartingTheNewRig()
+    {
+        using var t = new TempWorkspace();
+        t.Write(Path.Combine("amadeus", "__main__.py"),
+            "import sys, signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+            + "if hasattr(signal, 'SIGBREAK'): signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
+            + "print('ready ' + ' '.join(sys.argv[1:]), flush=True)\n"
+            + "if 'stubborn' in sys.argv: time.sleep(60)\nelse: sys.stdin.read()\n");
+        var python = Environment.GetEnvironmentVariable("AMADEUS_TEST_PYTHON") ?? Workspace.VenvPython(EditorWorkspace.RepoRoot);
+        var engine = new EngineProcess("forced-restart-test");
+        var workspace = new Workspace(t.Root, t.Root, python);
+        try
+        {
+            Assert.True(await engine.Restart(workspace, ["live", "--rig", "stubborn"], readyWhen: "ready"));
+            await Until(() => engine.State == EngineState.Running);
+            Assert.True(await engine.Restart(workspace, ["live", "--rig", "new"], readyWhen: "ready"));
+            await Until(() => engine.Log.Any(line => line.Text == "ready live --rig new"));
+            Assert.Equal(new[] { "live", "--rig", "new" }, engine.Arguments);
+        }
+        finally { engine.StopAndWait(1); }
+    }
+
+    [Fact]
     public async Task StartsLogsAndStopsCleanly()
     {
         if (OperatingSystem.IsWindows()) return;  // the stand-in is a shell script (Windows runs the real engine)
@@ -136,6 +189,10 @@ public class EngineTests
         feed.Lite = true;
         Assert.Null(feed.LatestFrame);  // never a stale full frame for the renderer
         await Until(() => paths.Contains("/lite"));
+        feed.Restart();
+        Assert.Null(feed.Hello);
+        Assert.Null(feed.LatestFrame);
+        Assert.Empty(feed.Decks);
         feed.Stop();
         Assert.Equal(FeedState.Idle, feed.State);
         lock (changed) Assert.Contains(nameof(LiveFeed.Hello), changed);

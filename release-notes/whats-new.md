@@ -13,6 +13,11 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** use the song's **Timecode Show** switch to choose its version; the extra all-songs switch is gone, and an old all-timecode session no longer carries over.
+- **Windows:** playing an audio file now uses its saved lighting, just like a live DJ deck. Switching back from timecode preserves manual lighting; performance never rewrites the regular saved show.
+- **Windows:** starting another show waits for the old engine to stop and clears the old rig's stage. Seeking and changing performance mode keep the song's chosen show version.
+- **Windows:** timecode track titles now carry **T-CODE**, so you can tell which version is playing.
+- **Windows:** song preparation and show icons update as work finishes. Cache statuses arrive one song at a time, and opening saved shows and section lighting no longer starts unused audio-analysis tools.
 - **Windows:** fixed *Generate lighting* failing with an AI director ("didn't answer") although your OpenAI key works in performance.
 - **Windows:** songs you generated or edited now play their **saved show** in performance, with no further analysis, instrument separation or director work. Songs you only prepared go straight to your director.
 - **Windows:** *Generate lighting* uses the set's director, and can also make a **timecode show**. The **Songs** list shows icons for each song's saved show and timecode show.
@@ -132,6 +137,11 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** usa el interruptor **Show con timecode** de la canción para elegir su versión; quitamos el interruptor para todas las canciones y una sesión anterior ya no las deja todas con timecode.
+- **Windows:** al reproducir un archivo de audio ahora se usa su iluminación guardada, igual que en un deck del DJ. Al volver de timecode se conserva tu iluminación manual; la presentación nunca reescribe el show normal guardado.
+- **Windows:** al iniciar otro show se espera a que termine el motor anterior y se limpia el escenario del rig anterior. Cambiar de posición o de modo de presentación conserva la versión de show que elegiste.
+- **Windows:** los títulos de canciones con timecode ahora llevan **T-CODE** para que puedas distinguir la versión que se está reproduciendo.
+- **Windows:** los íconos de preparación y shows se actualizan al terminar el trabajo. Los estados de caché llegan canción por canción, y al abrir shows guardados o iluminación de secciones ya no se cargan herramientas de análisis de audio que no se necesitan.
 - **Windows:** corregimos un error de *Generar iluminación* con un director de IA ("no respondió") aunque tu clave de OpenAI funcionaba en la presentación.
 - **Windows:** las canciones que generaste o editaste ahora reproducen su **show guardado** en la presentación, sin más análisis, separación de instrumentos ni director. Las canciones que solo preparaste pasan directo a tu director.
 - **Windows:** *Generar iluminación* usa el director del set y también puede crear un **show con timecode**. La lista de **Canciones** muestra íconos para el show guardado y el show con timecode de cada canción.

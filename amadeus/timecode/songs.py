@@ -84,9 +84,13 @@ def _fork(file: Path) -> str | None:
 def known(file: str | Path) -> bool:
     """Is this song switched on, by its file and name rather than its sound?"""
     file = Path(file)
+    with _lock:
+        songs = _read()
+    if not songs:
+        return False
     fork = _fork(file)
     with _lock:
-        return any(s.get("fork") == fork and (fork or _called(s, file)) for s in _read())
+        return any(s.get("fork") == fork and (fork or _called(s, file)) for s in songs)
 
 
 def on(file: str | Path) -> bool:

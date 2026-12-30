@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from scipy import signal
 
 from amadeus import paths, system
 
@@ -86,6 +85,8 @@ def _model():
 
 def activations(audio: np.ndarray, sr: int = SR) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Per frame: its time (s), the note activations (frames × 88) and the onset activations (frames × 88)."""
+    from scipy import signal
+
     x = np.asarray(audio, np.float32)
     if x.ndim > 1:
         x = x.mean(axis=1 if x.shape[1] <= 2 else 0)
@@ -149,6 +150,8 @@ def _inferred_onsets(onsets: np.ndarray, frames: np.ndarray, n_diff: int = 2) ->
 
 
 def _make(times, frames, onsets, onset_thresh=ONSET_THRESH, frame_thresh=FRAME_THRESH) -> Notes:
+    from scipy import signal
+
     n = frames.shape[0]
     if n < 3:
         return Notes.empty()

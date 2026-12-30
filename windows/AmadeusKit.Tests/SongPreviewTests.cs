@@ -336,6 +336,12 @@ public sealed class SongPreviewTests
             var restored = await SongLighting.OpenEditor(workspace, song, preview.Snapshot!, selection,
                 preview.Sections.Length, CancellationToken.None);
             Assert.False(restored.Sections[0]["palette"].Manual);
+            var received = new List<SongPreparationStatus>();
+            var statuses = await SongPreparationStatuses.Read(workspace, workspace.Environment, [song], CancellationToken.None,
+                selection, received.Add);
+            Assert.Equal(statuses, received);
+            Assert.Equal("saved", Assert.Single(received).Show);
+            Assert.Equal("missing", received[0].Timecode);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 SongLighting.Restore(workspace, song, preview.Snapshot!, selection, history, revision));
         }
@@ -416,10 +422,13 @@ public sealed class SongPreviewTests
             SongLightingSelection ____, SongLightingInfo _____, SongLightingSettings ______) =>
             path == "stale" ? Task.FromException<string>(new InvalidOperationException("changed"))
                 : Task.FromResult("saved");
-        var result = await SongLightingBatch.Generate(workspace, inspection, selection, settings, null, CancellationToken.None, Generate);
+        var generated = new List<string>();
+        var result = await SongLightingBatch.Generate(workspace, inspection, selection, settings, null, CancellationToken.None,
+            Generate, generated.Add);
         Assert.Equal(1, result.Completed);
         Assert.False(result.Stopped);
         Assert.Equal(new[] { "missing", "stale" }, result.Failures.Select(f => f.Path));
+        Assert.Equal(new[] { "good" }, generated);
         Assert.Equal("changed", result.Failures[1].Error);
     }
 

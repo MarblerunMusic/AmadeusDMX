@@ -39,15 +39,15 @@ def test_show_arc_is_off_until_switched_on_and_stays_on(tmp_path, monkeypatch):
     assert ShowArc(rig, path, now=12).enabled is True
 
 
-def test_global_timecode_setting_survives_restart(tmp_path):
+def test_old_global_timecode_setting_does_not_timecode_the_next_session(tmp_path):
     rig = load_rig(RIG)
     arc = ShowArc(rig, tmp_path / "arc.json", now=10)
     arc.control({"lightshow": True}, now=11)
     arc.seen = 11
     arc.save(11)
     loaded = ShowArc(rig, tmp_path / "arc.json", now=12)
-    assert loaded.lightshow is True
-    assert loaded.snapshot(12)["lightshow"] is True
+    assert loaded.lightshow is False
+    assert loaded.snapshot(12)["lightshow"] is False
 
 
 def test_show_blackout_preserves_room_dj_and_haze_and_restores_output(tmp_path):

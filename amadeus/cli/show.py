@@ -249,15 +249,28 @@ def direct_or_play(args):
     from amadeus.pipeline import get_plan, pick_director, separate_now
     from amadeus.rig.loader import load_rig
 
-    if args.cmd == "play" and args.director == "auto":  # a timecode show is a setting of the song
+    rig = load_rig(args.show) if args.cmd == "play" else None
+    wall_only = args.cmd == "play" and args.wall_only
+    if wall_only and args.artnet:
+        raise SystemExit("--wall-only cannot be combined with --artnet")
+    if wall_only:
+        rig = {**rig, "screen": rig.get("screen") or True}
+    if args.cmd == "play" and args.director == "auto":
         from amadeus.timecode import songs
 
         if args.timecode:
             songs.put(args.wav.resolve(), args.timecode == "on")
-        if songs.on(args.wav.resolve()):
+        if (args.timecode == "on") or (args.timecode is None and songs.known(args.wav.resolve())):
             args.director = "timecode"
+    prepared = None
+    if args.cmd == "play" and not wall_only and args.director not in ("timecode", "lightshow"):
+        from importlib.metadata import version
+
+        from amadeus.show import playback
+
+        prepared = playback.load_live(args.wav, args.show, rig, version("amadeus-dmx"), paths.CACHE)
     by_astra = False
-    if args.director == "auto" and args.cmd == "play":  # the model chosen on the setup page
+    if prepared is None and args.director == "auto" and args.cmd == "play":
         from amadeus.show.tracks import astra_directs
 
         by_astra = astra_directs()  # (or GPT-6.3 Astra, when it is switched on)
@@ -270,31 +283,33 @@ def direct_or_play(args):
             if args.redo or not plan_path(args.wav, "openai", args.tempo).exists():
                 print("No OpenAI API key (Settings › Director): the rule-based director lights this track.")
                 args.director = "rules"
-    director = pick_director(args.director, args.wav, args.redo, args.tempo)
-    rig = load_rig(args.show) if args.cmd == "play" else None
-    wall_only = args.cmd == "play" and args.wall_only
-    if wall_only and args.artnet:
-        raise SystemExit("--wall-only cannot be combined with --artnet")
-    if wall_only:
-        rig = {**rig, "screen": rig.get("screen") or True}
+    if prepared is not None:
+        a, plan, director = prepared.analysis, prepared.plan, "saved"
+        print(f"Saved show: {args.wav.name}", flush=True)
     else:
-        separate_now(args.wav)
-    if director == "timecode" and args.cmd == "play" and not wall_only:  # write the lighting cues before playing
-        from amadeus.timecode import build
+        director = pick_director(args.director, args.wav, args.redo, args.tempo)
+        if not wall_only:
+            separate_now(args.wav)
+        if director == "timecode" and args.cmd == "play" and not wall_only:
+            from amadeus.timecode import reading
 
-        build.run(args.wav, args.show, tempo=args.tempo, quiet=True)
-    plan = None
-    if by_astra and director != "timecode":
-        from amadeus import aikey
+            if reading.chosen():
+                from amadeus.timecode import build
 
-        a, plan = get_plan(args.wav, "astra", args.redo, args.tempo, rig=rig, style_genre=args.style)
-        if aikey.stood_in(plan, "astra"):
-            print(f"GPT-6.3 Astra didn't direct it: the {director} show plays.")
-            plan = None
-        else:
-            director = "astra"
-    if plan is None:
-        a, plan = get_plan(args.wav, director, args.redo, args.tempo, rig=rig, style_genre=args.style)
+                build.run(args.wav, args.show, tempo=args.tempo, quiet=True)
+            # Ordinary timecode is loaded or written once by the player's engine, not by a second engine first.
+        plan = None
+        if by_astra and director != "timecode":
+            from amadeus import aikey
+
+            a, plan = get_plan(args.wav, "astra", args.redo, args.tempo, rig=rig, style_genre=args.style)
+            if aikey.stood_in(plan, "astra"):
+                print(f"GPT-6.3 Astra didn't direct it: the {director} show plays.")
+                plan = None
+            else:
+                director = "astra"
+        if plan is None:
+            a, plan = get_plan(args.wav, director, args.redo, args.tempo, rig=rig, style_genre=args.style)
     if a.style:
         print(f"Style: {a.style}" + ("" if a.style == a.genre else f" (the track is {a.genre})"))
     if args.cmd != "play":
@@ -314,6 +329,7 @@ def direct_or_play(args):
                 http_port=args.port,
                 ws_port=args.ws_port,
                 wall_only=wall_only,
+                **({"level": prepared.intensity} if prepared is not None else {}),
             )
         )
     except KeyboardInterrupt:

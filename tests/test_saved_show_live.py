@@ -38,7 +38,7 @@ def test_a_saved_show_plays_after_the_rig_and_app_changed(live):
     assert show.intensity == live.record["settings"]["intensity"]
 
 
-def test_a_saved_show_follows_changed_sections(live):
+def test_live_adapts_changed_sections_without_overwriting_the_saved_show(live):
     track = edits.identify(live.song)
     record = saved.edit_values(live.record, [1], "shared", {"par_base": "off"})
     saved.save(track, "rig", "shared", record, saved.load(track, "rig", "shared").revision)
@@ -51,10 +51,58 @@ def test_a_saved_show_follows_changed_sections(live):
     show = _load(live)
 
     after = saved.load(track, "rig", "shared")
-    assert after.revision == show.revision != before.revision
-    assert after.data["sections"] == live.form["sections"]
+    assert after == before
+    assert show.revision == before.revision
+    assert show.plan[1].section == live.form["sections"][0]["name"]
     assert show.plan[2].head_light == live.record["generated"][2]["head_light"]
-    assert _load(live).revision == show.revision  # fitted once, not again
+    assert _load(live).revision == show.revision
+
+
+def test_switching_back_from_timecode_restores_manual_lighting_without_writing(live, monkeypatch):
+    track = edits.identify(live.song)
+    record = saved.edit_values(live.record, [0], "shared", {"palette": "warm", "par_base": "off"})
+    saved.save(track, "rig", "shared", record, saved.load(track, "rig", "shared").revision)
+    before = saved.load(track, "rig", "shared")
+    shows = tracks.TrackShows(live.rig, "openai", live.cache, selection=object())
+    file = str(live.song)
+    shows.timecoded[file] = True
+    shows.shows[file] = (live.analysis, [], object(), tracks.SHOW_PIECE)
+    shows.timecoded[file] = False
+    shows._direct(file, None)
+    assert shows.progress(file)["lights"] == tracks.SAVED
+    assert shows.shows[file][1][0].palette == "warm"
+    assert shows.shows[file][1][0].par_base == "off"
+    assert saved.load(track, "rig", "shared") == before
+
+
+def test_a_named_show_does_not_replace_saved_lighting(live):
+    shows = tracks.TrackShows(live.rig, "openai", live.cache, selection=object())
+    shows.named = "rave"
+    assert shows._saved(str(live.song))
+    assert shows.progress(str(live.song))["lights"] == tracks.SAVED
+
+
+def test_each_rig_loads_its_own_show_and_keeps_the_other_one(live, monkeypatch):
+    monkeypatch.setattr(saved, "rig_identifier", lambda selection: selection)
+    track = edits.identify(live.song)
+    second = saved.edit_values(live.record, [0], "shared", {"palette": "warm"})
+    saved.save(track, "other-rig", "shared", second, None)
+    first = playback.load_live(live.song, "rig", live.rig, "test-v2", live.cache)
+    other = playback.load_live(live.song, "other-rig", live.rig, "test-v2", live.cache)
+    assert other.plan[0].palette == "warm"
+    assert first.revision != other.revision
+    assert saved.load(track, "rig", "shared").revision == first.revision
+    assert saved.load(track, "other-rig", "shared").revision == other.revision
+
+
+def test_a_damaged_saved_show_reports_failure_instead_of_directing(live, monkeypatch):
+    def damaged(*args, **kwargs):
+        raise saved.CorruptShow("damaged show")
+
+    monkeypatch.setattr(playback, "load_live", damaged)
+    shows = tracks.TrackShows(live.rig, "openai", live.cache, selection=object())
+    with pytest.raises(saved.CorruptShow, match="damaged show"):
+        shows._direct(str(live.song), None)
 
 
 def test_the_performance_plays_the_saved_show_whatever_the_director(live, monkeypatch):

@@ -20,13 +20,24 @@ public static class SongPreparationStatuses
 {
     public static async Task<IReadOnlyList<SongPreparationStatus>> Read(
         Workspace workspace, IReadOnlyDictionary<string, string> environment, IReadOnlyList<string> paths,
-        CancellationToken cancellation, SongLightingSelection? selection = null)
-        => Parse(await ReadWorker(workspace, environment, paths, cancellation, "amadeus.audio.preparation_status",
-            selection is { Rig.Length: > 0, Set.Length: > 0 } ? new { paths, selection } : null), paths);
+        CancellationToken cancellation, SongLightingSelection? selection = null, Action<SongPreparationStatus>? received = null)
+    {
+        var index = 0;
+        void Receive(string line)
+        {
+            if (index >= paths.Count) throw new JsonException("The status reader returned extra results.");
+            var row = Parse("[" + line + "]", [paths[index]])[0];
+            index++;
+            received?.Invoke(row);
+        }
+        var chosen = selection is { Rig.Length: > 0, Set.Length: > 0 } ? selection : null;
+        return Parse(await ReadWorker(workspace, environment, paths, cancellation, "amadeus.audio.preparation_status",
+            new { paths, selection = chosen, stream = received is not null }, received is null ? null : Receive), paths);
+    }
 
     internal static async Task<string> ReadWorker(
         Workspace workspace, IReadOnlyDictionary<string, string> environment, IReadOnlyList<string> paths,
-        CancellationToken cancellation, string module, object? request = null)
+        CancellationToken cancellation, string module, object? request = null, Action<string>? received = null)
     {
         cancellation.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(workspace.Python)
@@ -47,15 +58,35 @@ public static class SongPreparationStatuses
             catch (InvalidOperationException) { }
             catch (System.ComponentModel.Win32Exception) { }
         });
-        var output = process.StandardOutput.ReadToEndAsync(cancellation);
         var error = process.StandardError.ReadToEndAsync(cancellation);
-        await process.StandardInput.WriteAsync(JsonSerializer.Serialize(request ?? paths).AsMemory(), cancellation);
-        process.StandardInput.Close();
-        await process.WaitForExitAsync(cancellation);
-        var stdout = await output;
-        var stderr = await error;
-        if (process.ExitCode != 0) throw new InvalidOperationException($"Preparation reader failed: {stderr.Trim()}");
-        return stdout;
+        try
+        {
+            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(request ?? paths).AsMemory(), cancellation);
+            process.StandardInput.Close();
+            string stdout;
+            if (received is null)
+                stdout = await process.StandardOutput.ReadToEndAsync(cancellation);
+            else
+            {
+                var rows = new List<string>();
+                while (await process.StandardOutput.ReadLineAsync(cancellation) is { } line)
+                {
+                    received(line);
+                    rows.Add(line);
+                }
+                stdout = "[" + string.Join(",", rows) + "]";
+            }
+            await process.WaitForExitAsync(cancellation);
+            var stderr = await error;
+            if (process.ExitCode != 0) throw new InvalidOperationException($"Preparation reader failed: {stderr.Trim()}");
+            return stdout;
+        }
+        finally
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
     }
 
     internal static IReadOnlyList<SongPreparationStatus> Parse(string json, IReadOnlyList<string> paths)

@@ -7,7 +7,6 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-from scipy import signal
 from scipy.ndimage import maximum_filter1d, median_filter
 
 N_FFT = 2048
@@ -35,6 +34,8 @@ ONSET_BANDS = {  # band-limited spectral flux, one detector per "instrument"
 
 
 def spectral_features(path: Path, *, progress: Callable[[float], None] | None = None):
+    from scipy import signal
+
     info = sf.info(str(path))
     src_sr = info.samplerate
     factor = 2 if src_sr >= 44100 else 1

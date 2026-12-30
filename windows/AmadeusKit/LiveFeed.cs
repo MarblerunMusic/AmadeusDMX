@@ -127,6 +127,26 @@ public sealed class LiveFeed : Observable, IDisposable
 
     public void Dispose() => Stop();
 
+    /// A different engine or rig must not inherit the previous engine's stage and track.
+    public void Restart()
+    {
+        Stop();
+        Hello = null;
+        Arc = null;
+        Pads = null;
+        TimecodeSongs = null;
+        Time = 0;
+        Phrase = 0;
+        lock (_box)
+        {
+            _latest = null;
+            _arrival = DateTime.MinValue;
+            _glow = null;
+            _glowArrival = DateTime.MinValue;
+        }
+        Start();
+    }
+
     /// Tell the engine something (a JSON object), e.g. `new { type = "arc", knob = new { intensity = 0.7 } }`.
     /// Dropped when no engine is connected.
     public void Send(object message)

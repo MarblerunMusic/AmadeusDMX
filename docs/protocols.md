@@ -114,7 +114,11 @@ The engine remembers it in `config/show-arc.json`; a night continues over an eng
 music has been silent for two hours (then the arc stands by again).
 
 **Timecode per song.** A timecode show is a setting of the song (`amadeus/timecode/songs.py`, remembered in
-`config/timecode-songs.json`). Each deck says whether its song has it on (`timecode`: true, false, or null without a
+`config/timecode-songs.json`). Windows exposes only the per-song switch, not the legacy all-songs switch; the
+legacy global setting is not restored for a new session. A playing timecode track's `hello.track` starts with
+`[T-CODE] `. Turning it off returns to the saved regular show without rewriting it.
+
+Each deck says whether its song has it on (`timecode`: true, false, or null without a
 file to write it from), beside how far its show is in `status` (`timecode`: `waiting`, `running`, `done`, `failed`).
 `{"type": "timecode", "deck": 1, "track": "…", "on": true}` switches the song on that deck, when it is still `track`
 (as the deck names it); `on` again after it failed tries again. `{"type": "timecode", "song": id}` switches a song of

@@ -199,7 +199,6 @@ public sealed class NightCard(AppModel model, bool docked = false)
             _body.Children.Add(UI.Divider());
         }
         _body.Children.Add(SectionTitle(L("Show")));
-        if (arc.Lightshow is not null) _body.Children.Add(LightshowRow(arc));
         if (model.Feed.TimecodeSongs is { } songs)
             _body.Children.Add(Fold(L("Timecode Songs"), "metronome", _ => Night.TimecodeSongsSummary(songs), _ => false,
                 _songsOpen, () => { _songsOpen = !_songsOpen; Defaults.Standard.Set("nightCardSongsOpen", _songsOpen); },
@@ -330,13 +329,6 @@ public sealed class NightCard(AppModel model, bool docked = false)
 
     // MARK: the songs that play as a timecode show, each switched on at its deck: which have their show for this set
     // on this rig, and off again here (also for a song on no deck)
-
-    UIElement LightshowRow(ArcStatus arc)
-    {
-        var toggle = UI.Toggle(L("Timecode Show"), arc.Lightshow == true, v => Send(ArcMessage.Lightshow(v)));
-        _updates.Add(a => toggle.SetOn(a.Lightshow == true));
-        return toggle.Tooltip(L("Every track written as a timecode show and saved, until you switch it off"));
-    }
 
     UIElement TimecodeSongs(IReadOnlyList<TimecodeSong> songs)
     {

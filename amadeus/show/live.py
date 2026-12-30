@@ -513,6 +513,8 @@ async def run(
                     if key != showing:
                         showing = key
                         title = feedlib.track_title(deck.file, deck.deck)
+                        if used == SHOW_PIECE:
+                            title = "[T-CODE] " + title
                         cd = (
                             None
                             if used == STANDIN or engine.program == AMBIENCE

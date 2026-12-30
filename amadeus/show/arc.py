@@ -1459,7 +1459,8 @@ class ShowArc:
         recent = now - float(d.get("seen") or 0) <= NEW_NIGHT_AFTER_S
         if recent:
             self.seen = float(d["seen"])
-            self.lightshow = bool(d.get("lightshow", False))
+            # Older apps persisted the global timecode switch. New sessions use each song's switch only.
+            self.lightshow = False
             self.named = d.get("named") if d.get("named") in NAMED else ""  # (the DJ's set: this night only)
         if d.get("started") is None or not recent:
             if d.get("standby") in STAGE_KEYS:  # (the stage the operator stands by in)

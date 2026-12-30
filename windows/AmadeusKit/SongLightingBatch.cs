@@ -51,14 +51,14 @@ public static class SongLightingBatch
 
     public static async Task<SongLightingBatchResult> Generate(Workspace workspace, SongLightingInspection inspection,
         SongLightingSelection selection, SongLightingSettings settings, Action<int, int, string>? progress,
-        CancellationToken cancellation)
-        => await Generate(workspace, inspection, selection, settings, progress, cancellation, SongLighting.Generate);
+        CancellationToken cancellation, Action<string>? generated = null)
+        => await Generate(workspace, inspection, selection, settings, progress, cancellation, SongLighting.Generate, generated);
 
     internal static async Task<SongLightingBatchResult> Generate(Workspace workspace, SongLightingInspection inspection,
         SongLightingSelection selection, SongLightingSettings settings, Action<int, int, string>? progress,
         CancellationToken cancellation,
         Func<Workspace, string, SongEditSnapshot, SongPreviewSection[], SongLightingSelection,
-            SongLightingInfo, SongLightingSettings, Task<string>> generate)
+            SongLightingInfo, SongLightingSettings, Task<string>> generate, Action<string>? generated = null)
     {
         var failures = new List<SongLightingFailure>(inspection.Failures);
         var completed = 0;
@@ -74,6 +74,7 @@ public static class SongLightingBatch
                 await generate(workspace, candidate.Path, snapshot,
                     candidate.Preview.Sections, selection, candidate.Info, settings);
                 completed++;
+                generated?.Invoke(candidate.Path);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception
                                       or InvalidOperationException or JsonException)

@@ -32,7 +32,7 @@ def rig_id(rig: dict) -> str:
     return hashlib.sha1(json.dumps(ids).encode()).hexdigest()[:8]
 
 
-def path_for(track: str | Path, rig: dict, by: str = "", *, require_file: bool = False) -> Path:
+def path_for(track: str | Path, rig: dict, by: str = "", *, require_file: bool = False, identity=None) -> Path:
     from amadeus.audio import edits, song_identity
 
     song_id = None
@@ -41,7 +41,7 @@ def path_for(track: str | Path, rig: dict, by: str = "", *, require_file: bool =
     else:
         track = Path(track)
         try:
-            identity = edits.identify(track)
+            identity = edits.identify(track) if identity is None else identity
             song_id = identity.song_id
             key = f"id:{song_id}" if song_id else f"{identity.content}:{identity.location}"
         except FileNotFoundError:

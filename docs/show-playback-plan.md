@@ -42,7 +42,21 @@ Branch: `feature-show-playback-framework` (off `feature-groups-and-lighting-role
 
 Out of scope: the experimental GPT-6.3 Astra director.
 
-Still to do: check it in the app (GUI and a real song).
+### Playback feedback fixes
+- [x] Remove the global timecode switch from Windows and ignore its old persisted state on a new session.
+- [x] File playback and DJ decks both prefer the regular saved show when timecode is off.
+- [x] Never write a regular show from performance; adapt section changes in memory and report invalid shows.
+- [x] Wait for the previous engine before restarting; discard stale rig/track feed data and keep the version on seek.
+- [x] Mark the playing timecode title with `T-CODE`.
+- [x] Update completed preparation/show icons immediately and stream checked statuses row by row.
+- [x] Avoid unused signal-analysis imports and provenance hashing when opening lenient saved shows.
+- [x] Load or write ordinary file-playback timecode once, rather than constructing a second engine first.
+
+Verification includes per-rig show isolation, returning from timecode with manual lighting intact, read-only
+playback, restart cancellation, title formatting, streamed status delivery and Windows builds.
+The Windows x64 build, development publish and 65 focused C# tests pass. The related Python suite has 274
+passing tests and two existing failures: the wedding test rig references an unavailable fixture, and a bare
+engine test double lacks `room_ids`. The final file-playback/status checks pass (19 tests).
 
 ## The request
 

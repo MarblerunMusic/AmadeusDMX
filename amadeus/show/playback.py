@@ -360,13 +360,14 @@ def resolve(
         raise ShowNotPlayable(f"Saved show is invalid: {exc}") from exc
     if current_sections != show["sections"]:
         raise ShowNotPlayable("Saved show needs review: the visible song form changed.")
-    expected = provenance(analysis, audio_path, rig, application, show["settings"])
-    changed = [key for key, value in expected.items() if show["provenance"][key] != value]
-    old_application, separator, _ = show["provenance"]["application"].rpartition(":")
-    if "application" in changed and separator and old_application == application:
-        changed[changed.index("application")] = "saved settings"
-    if changed and strict:
-        raise ShowNotPlayable(f"Saved show needs review: {', '.join(changed)} changed.")
+    if strict:
+        expected = provenance(analysis, audio_path, rig, application, show["settings"])
+        changed = [key for key, value in expected.items() if show["provenance"][key] != value]
+        old_application, separator, _ = show["provenance"]["application"].rpartition(":")
+        if "application" in changed and separator and old_application == application:
+            changed[changed.index("application")] = "saved settings"
+        if changed:
+            raise ShowNotPlayable(f"Saved show needs review: {', '.join(changed)} changed.")
     if not show["generated"]:
         raise ShowNotPlayable("The saved show is an incomplete draft.")
     if show["duration"] != analysis.duration:
@@ -537,7 +538,7 @@ def saved_revision(audio_path: str | os.PathLike, selection: Selection) -> str |
 def load_live(
     audio_path: str | os.PathLike, selection: Selection, rig: dict, application: str, cache_dir: Path,
 ) -> LiveShow | None:
-    """The song's saved show for the performance, moved onto its current sections; None: there is none."""
+    """Read the performance's saved show without writing it; adapt changed sections in memory only."""
     from amadeus.audio import analysis as audio_analysis
 
     original = Path(audio_path)
@@ -546,11 +547,8 @@ def load_live(
         return None
     source = audio_analysis.readable_audio(original, cache_dir)
     current, sections = _current_form(original, source, cache_dir, song_edits)
-    try:
-        show = refresh(track, rig_id, scope, show, current, original, rig, application, sections)
-    except saved.ShowConflict:
-        show = saved.load(track, rig_id, scope)
-    plan = resolve(show.data, current, original, rig, application, current_sections=sections, strict=False)
+    record = adapt(show.data, current, original, rig, application, sections) or show.data
+    plan = resolve(record, current, original, rig, application, current_sections=sections, strict=False)
     return LiveShow(show.revision, current, plan, show.data["settings"]["intensity"])
 
 

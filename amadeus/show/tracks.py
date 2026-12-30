@@ -320,7 +320,7 @@ class TrackShows:
     def _saved(self, file: str, meanwhile: bool = False) -> bool:
         """The song's prepared show, installed as it was saved: nothing is analysed, separated or directed. False:
         there is none to play. `meanwhile`: it plays while the song's timecode show is written."""
-        if self.wall_only or self.selection is None or self.named or (self._timecode(file) and not meanwhile):
+        if self.wall_only or self.selection is None or (self._timecode(file) and not meanwhile):
             return False
         from importlib.metadata import version
 
@@ -341,9 +341,9 @@ class TrackShows:
             self.prepared[file] = (show.revision, show.intensity)
             self._install(file, show.analysis, show.plan, SAVED)
             split = stemlib.load_notes(readable_audio(Path(file), self.cache)) is not None
-        except Exception as e:  # noqa: BLE001 - the director's show plays instead
+        except Exception as e:  # noqa: BLE001 - keep the current show; never replace a damaged saved show
             print(f"  ⚠ {Path(file).name}: its saved show can't be played: {e}", flush=True)
-            return False
+            raise
         self.stood_in.pop(file, None)
         self._step(file, analysis="done", stems="done" if split else "n/a", ai="n/a")
         return True
@@ -493,7 +493,9 @@ class TrackShows:
         from amadeus.timecode import songs
 
         try:
-            if self.timecoded.setdefault(file, songs.on(file)):
+            if file not in self.timecoded:
+                self.timecoded[file] = songs.known(file)
+            if self.timecoded[file]:
                 self._step(file, timecode="waiting")
         except (OSError, ValueError, SystemExit) as e:  # (its analysis will say what is wrong with the file)
             print(f"  ⚠ {Path(file).name}: {e}", flush=True)
