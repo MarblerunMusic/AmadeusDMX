@@ -828,7 +828,6 @@ class MotionMixin:
                     str(self.a.path),
                     round(float(self.a.duration), 3),
                     [d.__dict__ for d in self.plan],
-                    [d.__dict__ for d in self._mover_looks.values()] if self.mover_roles else [],
                     self.rig["fixtures"],
                     self.rig.get("mover_roles", {}),
                     self.stage,
@@ -1233,6 +1232,11 @@ class MotionMixin:
 
     def _head_dirs_v(self, ts: np.ndarray, j: int) -> np.ndarray:
         """A head's target directions over time: per phrase, with the crossfade and the move-in-black before drops."""
+        target = self.spotlights.target(self.heads[j]["id"], self.head_pos[j])
+        if target is not None:
+            out = np.tile(target, (len(ts), 1))
+            out = geometry.room_safe_v(out, self.head_pos[j], self.stage)
+            return self._eye_safe_v(out, self.head_pos[j][2])
         if self.program == AMBIENCE:
             return self._ambience_head_dirs(ts, j)
         if self.program:  # cinematic, lightshow

@@ -86,19 +86,10 @@ def lead_ids(rig: dict, groups: list[dict]) -> set[str]:
 
 class LeadMixin:
     def _init_lead(self, rig: dict):
-        from amadeus.engine import mover_roles
-
         self.lead_ids = lead_ids(rig, self.groups)
-        self.lead_heads = {
-            j
-            for j, e in enumerate(self.heads)
-            if e["id"] in self.lead_ids and self.head_fx[j][0].get("lighting_role") not in mover_roles.ROLES
-        }
-        self._mover_looks = {}
+        self.lead_heads = {j for j, e in enumerate(self.heads) if e["id"] in self.lead_ids}
         if not self.lead_ids:
             return
-        original = self.plan
-        self.plan = shape_plan(original, self.groups)
-        self._mover_looks = {id(shaped): before for before, shaped in zip(original, self.plan, strict=True)}
-        if self.camera is not None:  # Default fixtures in the physical lead always play to the camera
+        self.plan = shape_plan(self.plan, self.groups)
+        if self.camera is not None:
             self.camera_heads = set(self.camera_heads) | self.lead_heads

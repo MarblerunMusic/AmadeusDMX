@@ -1,16 +1,23 @@
 namespace AmadeusDMX;
 
-public sealed class RoleTable(RigEditorModel editor)
+public sealed class RoleTable(AppModel model, RigEditorModel editor)
 {
     readonly ListView _list = new() { SelectionMode = ListViewSelectionMode.Extended };
     readonly TextBlock _message = UI.Text("", Font.Caption).Foreground(Tint.Orange).Wrap();
     bool _quiet;
     string _shape = "";
     readonly MoverSelection _mover = new();
+    readonly SpotlightSelection _spotlight = new();
 
     sealed class MoverSelection : Observable
     {
         public string Role { get; private set; } = "secondary_mover";
+        public void Select(string role) { Role = role; Changed(nameof(Role)); }
+    }
+
+    sealed class SpotlightSelection : Observable
+    {
+        public string Role { get; private set; } = "primary_spot";
         public void Select(string role) { Role = role; Changed(nameof(Role)); }
     }
 
@@ -23,11 +30,14 @@ public sealed class RoleTable(RigEditorModel editor)
             apply?.Select("");
         });
         var panel = UI.VStack(8,
-            UI.Text(L("Mover and wash roles affect some ordinary shows; other role behavior is not ready yet. Room fixtures still respond to the show and blackout."),
-                Font.Callout).Foreground(Tint.Orange).Wrap(),
+            UI.Text(L("Mover, wash and spotlight roles shape shows. Default, Effect, Laser, Strobe and Blinder organize fixtures without changing their behavior. Room lights are controlled manually."),
+                Font.Callout).Wrap(),
             UI.Text(L("Unmounting a fixture removes its role when the rig is saved."), Font.Caption).Secondary().Wrap(),
             UI.Row(L("Apply to selected"), apply),
             MoverControls(),
+            SpotlightControls(),
+            RoomControls(),
+            new RoomPanel(model).Build(),
             _message,
             _list.Grow()).Padding(12);
         _list.SelectionChanged += (_, _) =>
@@ -38,6 +48,192 @@ public sealed class RoleTable(RigEditorModel editor)
         panel.Bind(editor, [nameof(RigEditorModel.Version), nameof(RigEditorModel.SelectedFixtures)], _ => Refresh());
         Refresh();
         return panel;
+    }
+
+    FrameworkElement RoomControls()
+    {
+        var shared = EditorUI.Keyed(editor, () => $"{editor.RigName}\u001f{editor.Doc.TryRoomLook(out _)}", RoomRoleFields);
+        var individual = EditorUI.Keyed(editor, () =>
+        {
+            var id = editor.SelectedFixtures.Count == 1 ? editor.SelectedFixtures.First() : "";
+            RoomOverrides value = new();
+            var valid = id.Length > 0 && editor.Doc.TryRoomOverrides(id, out value);
+            return $"{editor.RigName}\u001f{id}\u001f{editor.Doc.LightingRole(id)}\u001f{valid}\u001f"
+                + (valid ? $"{value.Color is not null}\u001f{value.Brightness is not null}" : "");
+        }, RoomFixtureFields);
+        var scroll = UI.Scroll(UI.VStack(8,
+            UI.Text(L("These saved settings take effect when the night starts. Live Room controls affect the active show."))
+                .Secondary().Wrap(),
+            shared, individual));
+        scroll.MaxHeight = 400;
+        return new Expander { Header = L("Room settings"), Content = scroll };
+    }
+
+    UIElement RoomRoleFields()
+    {
+        if (!editor.Doc.TryRoomLook(out _))
+            return UI.VStack(8, UI.Text(L("These saved Room settings are invalid. Reset them before editing."))
+                .Foreground(Tint.Orange).Wrap(), UI.Button(L("Reset Room Settings"), editor.ResetRoomLook));
+        RoomLook Current() => editor.Doc.TryRoomLook(out var look) ? look
+            : throw new InvalidOperationException("The saved Room settings became invalid.");
+        return UI.VStack(8, UI.Text(L("Shared role look"), Font.Subheadline).Bold(),
+            EditorUI.ValueSlider(editor, L("Brightness"), () => Current().Brightness * 100,
+                v => editor.SetRoomLook(Current() with { Brightness = v / 100 }), 0, 100, 1, "%"),
+            EditorUI.ValueSlider(editor, L("Red"), () => Current().Color.X * 100,
+                v => editor.SetRoomLook(Current() with { Color = Current().Color with { X = v / 100 } }), 0, 100, 1, "%"),
+            EditorUI.ValueSlider(editor, L("Green"), () => Current().Color.Y * 100,
+                v => editor.SetRoomLook(Current() with { Color = Current().Color with { Y = v / 100 } }), 0, 100, 1, "%"),
+            EditorUI.ValueSlider(editor, L("Blue"), () => Current().Color.Z * 100,
+                v => editor.SetRoomLook(Current() with { Color = Current().Color with { Z = v / 100 } }), 0, 100, 1, "%"));
+    }
+
+    UIElement RoomFixtureFields()
+    {
+        if (editor.SelectedFixtures.Count != 1)
+            return UI.Text(L("Select one placed Room fixture to edit its individual settings.")).Secondary().Wrap();
+        var id = editor.SelectedFixtures.First();
+        if (!editor.Doc.Fixtures.Any(f => f.Id == id && !f.Waiting) || editor.Doc.LightingRole(id) != "room")
+            return UI.Text(L("Select one placed Room fixture to edit its individual settings.")).Secondary().Wrap();
+        if (!editor.Doc.TryRoomOverrides(id, out _))
+            return UI.VStack(8, UI.Text(L("These saved Room fixture settings are invalid. Reset them before editing."))
+                .Foreground(Tint.Orange).Wrap(),
+                UI.Button(L("Reset Room Fixture Settings"), () => editor.ResetRoomOverrides(id)));
+        if (!editor.Doc.TryRoomLook(out _))
+            return UI.Text(L("Reset the shared Room settings before editing this fixture.")).Foreground(Tint.Orange).Wrap();
+        RoomOverrides Current() => editor.Doc.TryRoomOverrides(id, out var value) ? value
+            : throw new InvalidOperationException("The saved Room fixture settings became invalid.");
+        RoomLook Shared() => editor.Doc.TryRoomLook(out var value) ? value
+            : throw new InvalidOperationException("The saved Room settings became invalid.");
+        Vec3 Color() => Current().Color ?? Shared().Color;
+        return UI.VStack(8, UI.Text(L("Individual settings: {0}", id), Font.Subheadline).Bold(),
+            EditorUI.Toggle(editor, L("Use individual brightness"), () => Current().Brightness is not null,
+                v => editor.SetRoomOverrides(id, Current() with { Brightness = v ? Shared().Brightness : null })),
+            Current().Brightness is null ? null : EditorUI.ValueSlider(editor, L("Brightness"),
+                () => (Current().Brightness ?? Shared().Brightness) * 100,
+                v => editor.SetRoomOverrides(id, Current() with { Brightness = v / 100 }), 0, 100, 1, "%"),
+            EditorUI.Toggle(editor, L("Use individual colour"), () => Current().Color is not null,
+                v => editor.SetRoomOverrides(id, Current() with { Color = v ? Shared().Color : null })),
+            Current().Color is null ? null : EditorUI.ValueSlider(editor, L("Red"), () => Color().X * 100,
+                v => editor.SetRoomOverrides(id, Current() with { Color = Color() with { X = v / 100 } }), 0, 100, 1, "%"),
+            Current().Color is null ? null : EditorUI.ValueSlider(editor, L("Green"), () => Color().Y * 100,
+                v => editor.SetRoomOverrides(id, Current() with { Color = Color() with { Y = v / 100 } }), 0, 100, 1, "%"),
+            Current().Color is null ? null : EditorUI.ValueSlider(editor, L("Blue"), () => Color().Z * 100,
+                v => editor.SetRoomOverrides(id, Current() with { Color = Color() with { Z = v / 100 } }), 0, 100, 1, "%"));
+    }
+
+    FrameworkElement SpotlightControls()
+    {
+        var picker = UI.Picker(FixtureRoles.Spotlights, _spotlight.Role, RoleName, _spotlight.Select);
+        var shared = EditorUI.Keyed([editor, _spotlight],
+            () => $"{editor.RigName}\u001f{_spotlight.Role}\u001f{editor.Doc.TrySpotlightLook(_spotlight.Role, out _)}",
+            SpotlightRoleFields);
+        var individual = EditorUI.Keyed(editor, () =>
+        {
+            var id = editor.SelectedFixtures.Count == 1 ? editor.SelectedFixtures.First() : "";
+            var fixture = editor.Doc.Fixtures.FirstOrDefault(f => f.Id == id);
+            SpotlightOverrides value = new();
+            var valid = id.Length > 0 && editor.Doc.TrySpotlightOverrides(id, out value);
+            return $"{editor.RigName}\u001f{id}\u001f{fixture?.Key}\u001f{fixture?.Mode}\u001f{fixture?.Waiting}\u001f"
+                + $"{editor.Doc.LightingRole(id)}\u001f{valid}\u001f"
+                + (valid ? $"{value.Color is not null}\u001f{value.Brightness is not null}" : "");
+        }, SpotlightFixtureFields);
+        var content = UI.VStack(8, UI.Row(L("Spotlight role"), picker), shared, individual);
+        var scroll = UI.Scroll(content);
+        scroll.MaxHeight = 400;
+        return new Expander { Header = L("Spotlight settings"), Content = scroll };
+    }
+
+    UIElement SpotlightRoleFields()
+    {
+        var role = _spotlight.Role;
+        if (!editor.Doc.TrySpotlightLook(role, out _))
+        {
+            var canReset = editor.Doc.Raw.GetValueOrDefault("spotlight_roles")?.Object is not null;
+            return UI.VStack(8,
+                UI.Text(L("These saved spotlight settings are invalid. Reset this role or repair the rig file before editing."))
+                    .Foreground(Tint.Orange).Wrap(),
+                canReset ? UI.Button(L("Reset Spotlight Role Look"), () => editor.ResetSpotlightLook(role)) : null);
+        }
+        SpotlightLook Current()
+        {
+            if (!editor.Doc.TrySpotlightLook(role, out var look))
+                throw new InvalidOperationException("The saved spotlight settings became invalid.");
+            return look;
+        }
+        return UI.VStack(8,
+            UI.Text(L("Shared role look"), Font.Subheadline).Bold(),
+            EditorUI.ValueSlider(editor, L("Brightness"), () => Current().Brightness * 100,
+                v => editor.SetSpotlightLook(role, Current() with { Brightness = v / 100 }), 0, 100, 1, "%"),
+            EditorUI.ValueSlider(editor, L("Red"), () => Current().Color.X * 100,
+                v => editor.SetSpotlightLook(role, Current() with { Color = Current().Color with { X = v / 100 } }), 0, 100, 1, "%"),
+            EditorUI.ValueSlider(editor, L("Green"), () => Current().Color.Y * 100,
+                v => editor.SetSpotlightLook(role, Current() with { Color = Current().Color with { Y = v / 100 } }), 0, 100, 1, "%"),
+            EditorUI.ValueSlider(editor, L("Blue"), () => Current().Color.Z * 100,
+                v => editor.SetSpotlightLook(role, Current() with { Color = Current().Color with { Z = v / 100 } }), 0, 100, 1, "%"),
+            UI.Text(L("Secondary spotlights can mix in show colours. Tertiary spotlights are subtler and can use a wider beam."))
+                .Secondary().Wrap(),
+            UI.Text(L("Settings apply to this role across the rig. Changes take effect when the show is loaded."))
+                .Secondary().Wrap());
+    }
+
+    UIElement SpotlightFixtureFields()
+    {
+        if (editor.SelectedFixtures.Count != 1)
+            return UI.Text(L("Select one placed spotlight to edit its individual settings.")).Secondary().Wrap();
+        var id = editor.SelectedFixtures.First();
+        var fixture = editor.Doc.Fixtures.FirstOrDefault(f => f.Id == id && !f.Waiting);
+        var role = editor.Doc.LightingRole(id);
+        if (fixture is null || !FixtureRoles.Spotlights.Contains(role))
+            return UI.Text(L("Select one placed spotlight to edit its individual settings.")).Secondary().Wrap();
+        if (!editor.Doc.TrySpotlightOverrides(id, out _))
+            return UI.VStack(8,
+                UI.Text(L("These saved fixture spotlight settings are invalid; reset them before editing."))
+                    .Foreground(Tint.Orange).Wrap(),
+                UI.Button(L("Reset Spotlight Settings"), () => editor.ResetSpotlightOverrides(id)));
+        if (!editor.Doc.TrySpotlightLook(role, out _))
+            return UI.Text(L("Repair the shared spotlight role settings before editing this fixture.")).Foreground(Tint.Orange).Wrap();
+        SpotlightOverrides Current()
+        {
+            if (!editor.Doc.TrySpotlightOverrides(id, out var value))
+                throw new InvalidOperationException("The saved fixture spotlight settings became invalid.");
+            return value;
+        }
+        SpotlightLook Shared()
+        {
+            if (!editor.Doc.TrySpotlightLook(role, out var value))
+                throw new InvalidOperationException("The saved spotlight role settings became invalid.");
+            return value;
+        }
+        Vec3 Color() => Current().Color ?? Shared().Color;
+        Vec3 Target() => Current().Target ?? new Vec3(editor.Doc.Width / 2, -1.3, 1);
+        var def = editor.Definition(fixture.Key);
+        var moving = def?.IsMoving == true || def?.Parts.GetValueOrDefault(fixture.Mode)?.Any(p => p.Kind == "moving_head") == true;
+        return UI.VStack(8,
+            UI.Text(L("Individual settings: {0}", id), Font.Subheadline).Bold(),
+            UI.Text(L("Lights the DJ takes priority. Fixed lights use their rig position and aim. Moving targets are subject to safety limits."))
+                .Secondary().Wrap(),
+            !moving ? null : UI.Text(L("X is measured from the left of the stage, Y from its front edge toward the audience, and Z from the floor. A target at the fixture's position keeps it dark."))
+                .Secondary().Wrap(),
+            EditorUI.Toggle(editor, L("Use individual brightness"), () => Current().Brightness is not null,
+                v => editor.SetSpotlightOverrides(id, Current() with { Brightness = v ? Shared().Brightness : null })),
+            Current().Brightness is null ? null : EditorUI.ValueSlider(editor, L("Brightness"), () => (Current().Brightness ?? Shared().Brightness) * 100,
+                v => editor.SetSpotlightOverrides(id, Current() with { Brightness = v / 100 }), 0, 100, 1, "%"),
+            EditorUI.Toggle(editor, L("Use individual colour"), () => Current().Color is not null,
+                v => editor.SetSpotlightOverrides(id, Current() with { Color = v ? Shared().Color : null })),
+            Current().Color is null ? null : EditorUI.ValueSlider(editor, L("Red"), () => Color().X * 100,
+                v => editor.SetSpotlightOverrides(id, Current() with { Color = Color() with { X = v / 100 } }), 0, 100, 1, "%"),
+            Current().Color is null ? null : EditorUI.ValueSlider(editor, L("Green"), () => Color().Y * 100,
+                v => editor.SetSpotlightOverrides(id, Current() with { Color = Color() with { Y = v / 100 } }), 0, 100, 1, "%"),
+            Current().Color is null ? null : EditorUI.ValueSlider(editor, L("Blue"), () => Color().Z * 100,
+                v => editor.SetSpotlightOverrides(id, Current() with { Color = Color() with { Z = v / 100 } }), 0, 100, 1, "%"),
+            !moving ? null : EditorUI.NumberField(editor, L("Target X (across stage)"), () => Target().X,
+                v => editor.SetSpotlightOverrides(id, Current() with { Target = Target() with { X = v } }), -100, 100),
+            !moving ? null : EditorUI.NumberField(editor, L("Target Y (depth)"), () => Target().Y,
+                v => editor.SetSpotlightOverrides(id, Current() with { Target = Target() with { Y = v } }), -100, 100),
+            !moving ? null : EditorUI.NumberField(editor, L("Target Z (height)"), () => Target().Z,
+                v => editor.SetSpotlightOverrides(id, Current() with { Target = Target() with { Z = v } }), 0, 100),
+            !moving ? null : UI.Button(L("Reset Spotlight Target"),
+                () => editor.SetSpotlightOverrides(id, Current() with { Target = null })));
     }
 
     FrameworkElement MoverControls()

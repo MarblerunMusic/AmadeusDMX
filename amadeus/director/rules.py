@@ -485,5 +485,23 @@ class RuleDirector:
         if self.style and self.style.no_arc:
             self.style.enforce(d, n_before)
         shape_song_section(d)
+        self._role_movements(d, n_before)
         d.wall_cells = wall_cells_for(d, n_before, last)  # after the arc: it sets the intensity
         return d
+
+    def _role_movements(self, d: Decision, n_before: int) -> None:
+        settings = {
+            role: setting for group in self.groups or []
+            for role, setting in group.get("mover_settings", {}).items()
+        }
+        paths = ("sweep", "circle", "figure8", "nod", "pendulum")
+        for offset, (role, field) in enumerate((
+            ("secondary_mover", "secondary_movement"), ("tertiary_mover", "tertiary_movement")
+        )):
+            config = settings.get(role)
+            if not config or config["style"] not in ("auto", "independent"):
+                continue
+            if config["style"] == "auto" and (d.phrase + n_before + offset) % 3:
+                continue
+            choices = [path for path in paths if path != d.movement]
+            setattr(d, field, choices[(d.phrase + n_before + offset) % len(choices)])

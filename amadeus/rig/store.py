@@ -36,16 +36,21 @@ EXAMPLES_BEFORE_RECORD = {"showcase", "concert", "concert60", "encore60", "fuze2
 FIRST = "showcase"  # what a fresh checkout starts with
 
 # what belongs to the rig (the venue) rather than the set (the gear)
-RIG_KEYS = ("stage", "trusses", "zones", "screen", "groups", "main_character", "mover_roles")
+RIG_KEYS = (
+    "stage", "trusses", "zones", "screen", "groups", "main_character", "mover_roles", "spotlight_roles",
+    "room_lighting",
+)
 KEPT_KEYS = (
     "groups",
     "main_character",
     "mover_roles",
+    "spotlight_roles",
+    "room_lighting",
 )  # set in their own place (the group panel, the picker): a save that doesn't send them keeps them
 # a fixture's fields that say where it is on a rig (everything else is the gear: model, patch, calibration)
 PLACEMENT_KEYS = (
     "x", "y_m", "z_m", "mount", "rot_deg", "aim", "truss", "truss_pos_m", "truss_lift", "truss_side", "mount_roll_deg",
-    "reverse", "width", "group", "bar_aim", "dj_spot", "lighting_role",
+    "reverse", "width", "group", "bar_aim", "dj_spot", "lighting_role", "spotlight", "room_lighting",
 )  # fmt: skip
 UNPLACED = "_unplaced"  # a fixture not mounted on this rig yet: the waiting spot it was given
 LOADED = "_loaded"  # on a combined dict a client read (get_rig): when, in ns; saving it back says how old it is

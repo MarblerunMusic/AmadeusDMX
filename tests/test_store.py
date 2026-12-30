@@ -91,6 +91,79 @@ def test_mover_role_settings_belong_to_the_rig_and_survive_an_older_client(confi
     assert show.load()["mover_roles"] == {}
 
 
+def test_spotlight_settings_survive_saved_rig_and_older_client(config):
+    old_style(config, "showcase")
+    show = store.Selection(rig="showcase", set="showcase")
+    merged = show.load()
+    merged["spotlight_roles"] = {"primary_spot": {"color": [1, 0.8, 0.6], "brightness": 0.4}}
+    fixture = merged["fixtures"][0]
+    fixture["lighting_role"] = "primary_spot"
+    fixture["spotlight"] = {"target": [2, -1, 1], "brightness": 0.3}
+    show.save(merged)
+    loaded = show.load()
+    assert loaded["spotlight_roles"] == merged["spotlight_roles"]
+    assert loaded["fixtures"][0]["spotlight"] == fixture["spotlight"]
+    assert "spotlight" not in store.sets.load("showcase")["fixtures"][0]
+    loaded.pop("spotlight_roles")
+    show.save(loaded)
+    assert show.load()["spotlight_roles"] == merged["spotlight_roles"]
+
+
+def test_saved_mixed_roles_keep_director_context_and_rendered_output(config, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from amadeus.director import RuleDirector, direct
+    from amadeus.director.prompt import build_prompt
+    from amadeus.engine import Engine, motion
+    from amadeus.rig.groups import director_groups, director_other_groups, director_signature
+    from tests.synthetic import synthetic_analysis
+
+    monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path / "trajectories")
+    old_style(config, "showcase")
+    show = store.Selection(rig="showcase", set="showcase")
+    merged = show.load()
+    roles = {"sharpy1": "primary_mover", "sharpy2": "secondary_mover", "flat1": "secondary_wash"}
+    merged["fixtures"] = [f for f in merged["fixtures"] if f["id"] in roles]
+    for fixture in merged["fixtures"]:
+        fixture["group"] = "front"
+        fixture["lighting_role"] = roles[fixture["id"]]
+    merged["mover_roles"] = {"secondary_mover": {"range": 0.6, "speed": 0.8, "phase": 2, "style": "mirror"}}
+    merged["groups"] = {"front": {"max": 0.3}, "front (other)": {"max": 0.3}}
+    before = load_rig_dict(merged)
+    show.save(merged)
+    after = load_rig_dict(show.load())
+    context = []
+    for rig in (before, after):
+        groups = director_groups(rig)
+        others = director_other_groups(rig, groups)
+        context.append((director_signature(groups, others),
+                        build_prompt(synthetic_analysis(), 0, [], groups, other_groups=others)))
+    assert context[0] == context[1]
+    assert "flat1: secondary_wash" in context[1][1]
+    assert "secondary_mover movement settings: range 0.6x" in context[1][1]
+
+    a = synthetic_analysis()
+    a.duration = 8.0
+    plan = [replace(d, movement="circle", formation="sync", grouping="unison", head_light="steady",
+                    dynamics="steady", par_base="full") for d in direct(a, RuleDirector(), verbose=False)]
+    engines = [Engine(a, list(plan), rig, real_output=True) for rig in (before, after)]
+    lit = set()
+    for t in (2.0, 4.0, 6.0):
+        outputs = []
+        for engine in engines:
+            _, states = engine.render(t)
+            dmx = bytearray(512)
+            for fixture in engine.rig["fixtures"]:
+                fxlib.patch(dmx, fixture, states)
+                state = states[fixture["id"]]
+                assert state.dimmer <= 0.3 + 1e-9
+                if state.dimmer > 0:
+                    lit.add(fixture["id"])
+            outputs.append(dmx)
+        assert outputs[0] == outputs[1]
+    assert lit == set(roles)
+
+
 def test_a_set_on_a_new_rig_waits_until_mounted(config):
     old_style(config, "showcase")
     manage.new_rig("club", "club", width=10)

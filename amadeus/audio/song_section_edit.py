@@ -221,9 +221,11 @@ def change_scope(path: str | Path, snapshot: dict, expected_rows: list, scope: s
 
     def on_fork(shared: edits.Track, fork: edits.Track) -> None:
         from amadeus.audio import genre
+        from amadeus.show import saved
         from amadeus.timecode import tape
 
         genre.copy_choice(shared, fork)
+        saved.copy_for_fork(shared, fork)
         tape.copy_shows(shared.song_id, fork.song_id)
 
     edits.change_scope(track, saved, duration, scope, validate=validate, on_fork=on_fork)

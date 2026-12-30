@@ -86,8 +86,11 @@ how many `hazers` the set has, and the operator's haze push (`haze`: `{level, se
 song that leads the mix plays as a `timecode` show, and the operator's intensity
 `level` (1 … `levels`; 2: the show as designed, 3 the default), and `show_blackout` (whether show lights
 are darkened). Show Blackout leaves DJ spots, Room lights and haze running, and does not affect the LED wall.
-Room lights still follow the automatic show until manual Room controls are implemented. Show Blackout is not an
-emergency control and resets to off when the engine starts.
+`room` is `{shared: {color: [r,g,b], brightness}, fixtures: [{id, valid, color?, brightness?}]}` for manual fixed
+Room lights; individual values inherit the shared values when omitted. Invalid or incompatible fixtures remain dark.
+Starting the night applies the saved Room settings; the first audible song fades their brightness to zero over two
+seconds. An engine restart starts Room output dark even if the night is resumed. Show Blackout is not an emergency
+control and resets to off when the engine starts.
 The LED wall is drawn by the visualisers: they dim it by `values.screen`, below 0.5 show only calm colour, at 0
 nothing. Before the first track there is no `hello`, but lite status frames with `arc` still
 come (so the night can be set up before the music).
@@ -103,6 +106,8 @@ there), `reset` (`true`: end the night, stand by again), `enabled` and
 once a track plays it) and `level` (1..5: how hard the show plays; 2 as designed, 1 gentler, 5 a lot of
 strobing and very fast waves; the tracks are re-planned in the background), and `show_blackout` (bool: darken or
 restore the show lights; the existing all-universe shutdown blackout is separate).
+`room` is `{brightness: 0..1}` or `{color: [r,g,b]}` for the shared look; add `fixture: id` for an individual
+override, or use `null` for that fixture's brightness or colour to return it to the shared value.
 The night does not start by itself: until `start` the arc stands by (`running` false, `elapsed` null) in one
 stage, a festival's headliner at level 3 by default, without a clock or stage detection.
 The engine remembers it in `config/show-arc.json`; a night continues over an engine restart unless the

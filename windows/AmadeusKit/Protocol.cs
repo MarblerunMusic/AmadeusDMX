@@ -628,6 +628,30 @@ public readonly record struct GoboState(int Picture, int Next = -1, float Slide 
 /// One laser beam: direction from the laser, colour and brightness.
 public readonly record struct LaserBeam(Vector3 Dir, Vector3 Color, float Bright);
 
+public sealed record RoomLightLook(Vec3 Color, double Brightness)
+{
+    public static RoomLightLook From(JsonElement c) => new(ReadColor(J.Req(c, "color", J.ArrayOf(J.Double))),
+        J.Req(c, "brightness", J.Double));
+    internal static Vec3 ReadColor(double[] values) => values.Length == 3
+        ? new Vec3(values[0], values[1], values[2]) : throw new JsonException("Room color needs three components.");
+}
+
+public sealed record RoomLightFixture(string Id, bool Valid, Vec3? Color, double? Brightness)
+{
+    public static RoomLightFixture From(JsonElement c) => new(J.Req(c, "id", J.String), J.Req(c, "valid", J.Bool),
+        J.Ref(c, "color", J.ArrayOf(J.Double)) is { } color ? RoomLightLook.ReadColor(color) : null,
+        J.Val(c, "brightness", J.Double));
+}
+
+public sealed record RoomLightStatus(RoomLightLook Shared, IReadOnlyList<RoomLightFixture> Fixtures)
+{
+    public static RoomLightStatus From(JsonElement c) => new(J.Req(c, "shared", RoomLightLook.From),
+        J.Req(c, "fixtures", J.ArrayOf(RoomLightFixture.From)));
+    public bool Equals(RoomLightStatus? other) => other is not null && Shared == other.Shared
+        && Fixtures.SequenceEqual(other.Fixtures);
+    public override int GetHashCode() => HashCode.Combine(Shared, Fixtures.Count);
+}
+
 /// The show arc (live mode): the night's clock, the stage the music is in, and the knobs
 /// (amadeus/show/arc.py). Every value is 0..1; `Manual` names the knobs the operator holds.
 public sealed record ArcStatus
@@ -679,6 +703,7 @@ public sealed record ArcStatus
     /// Uncle Joe: the uplighting never goes dark (null: an engine without it).
     public bool? UncleJoe { get; init; }
     public bool? ShowBlackout { get; init; }
+    public RoomLightStatus? RoomLights { get; init; }
     /// How many wall uplighters the rig has (Uncle Joe is offered when it has any).
     public int? Uplighters { get; init; }
     /// The operator's show preferences, in order (amadeus/show/prefs.py; null: an engine without them).
@@ -722,6 +747,7 @@ public sealed record ArcStatus
             Level = J.Val(c, "level", J.Int), Levels = J.Val(c, "levels", J.Int),
             UncleJoe = J.Val(c, "uncle_joe", J.Bool), Uplighters = J.Val(c, "uplighters", J.Int),
             ShowBlackout = J.Val(c, "show_blackout", J.Bool),
+            RoomLights = J.Ref(c, "room", RoomLightStatus.From),
             Prefs = J.Ref(c, "prefs", J.ArrayOf(ShowPref.From)),
             Replan = J.Ref(c, "replan", AmadeusKit.Replan.From),
         };
@@ -737,7 +763,7 @@ public sealed record ArcStatus
         && Manual.SequenceEqual(o.Manual) && Groups == o.Groups && Playing == o.Playing
         && MovementLevel == o.MovementLevel && Hold == o.Hold && Hazers == o.Hazers && Equals(Haze, o.Haze)
         && Timecode == o.Timecode && Lightshow == o.Lightshow && Named == o.Named && Level == o.Level && Levels == o.Levels
-        && UncleJoe == o.UncleJoe && ShowBlackout == o.ShowBlackout && Uplighters == o.Uplighters
+        && UncleJoe == o.UncleJoe && ShowBlackout == o.ShowBlackout && Uplighters == o.Uplighters && RoomLights == o.RoomLights
         && (Prefs is null ? o.Prefs is null : o.Prefs is not null && Prefs.SequenceEqual(o.Prefs)) && Replan == o.Replan
         && (NamedShows is null ? o.NamedShows is null : o.NamedShows is not null && NamedShows.SequenceEqual(o.NamedShows));
 

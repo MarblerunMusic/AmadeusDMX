@@ -32,7 +32,7 @@ from amadeus.director.themes import theme_of
 from amadeus.director.timecode import NAME as TIMECODE
 from amadeus.director.timecode import VERSION as TIMECODE_VERSION
 from amadeus.director.timecode import TimecodeDirector
-from amadeus.rig.groups import has_smoke, head_groups, laser_list, signature
+from amadeus.rig.groups import director_groups, director_other_groups, director_signature, has_smoke, laser_list
 
 CACHE = paths.CACHE
 
@@ -187,15 +187,19 @@ def get_plan(
     style = style_for(genre, getattr(a, "genre_facts", None)) if not programmed else None
     a.style = style.genre if style else ""
     theme = theme_of(wav) if not programmed else None
-    groups = head_groups(rig) if rig else []
-    lasers = laser_list(rig) if rig else []
+    from amadeus.show.room import without_room
+
+    played_rig = without_room(rig) if rig else None
+    groups = director_groups(played_rig) if played_rig else []
+    other_groups = director_other_groups(played_rig, groups) if played_rig else []
+    lasers = laser_list(played_rig) if played_rig else []
     screen = bool(rig and rig.get("screen"))
-    fog = has_smoke(rig) if rig else False
+    fog = has_smoke(played_rig) if played_rig else False
     outdoor = bool(rig and rig.get("stage", {}).get("outdoor"))
     layout = "-".join(
         x
         for x in (
-            signature(groups),
+            director_signature(groups, other_groups),
             f"l{len(lasers)}" if lasers else None,
             "scr" if screen else None,
             "fog" if fog else None,
@@ -217,7 +221,7 @@ def get_plan(
                 recut(a, [d.start for d in plan])
             return a, plan
     if director == ASTRA:  # (an experiment: one answer for the whole song, by ear)
-        d = AstraDirector(groups, lasers, screen, style, theme, fog, outdoor, film)
+        d = AstraDirector(groups, lasers, screen, style, theme, fog, outdoor, film, other_groups)
         if saved_only and not d.cache_file(Path(a.path)).exists():
             return a, None
         if listen:
@@ -244,6 +248,7 @@ def get_plan(
             theme=theme,
             fog=fog,
             outdoor=outdoor,
+            other_groups=other_groups,
         )
     elif director == ASTRA:
         d.partly = _parts(a, d, partly) if partly is not None else None
@@ -261,6 +266,7 @@ def get_plan(
             theme=theme,
             fog=fog,
             outdoor=outdoor,
+            other_groups=other_groups,
         )
     else:
         d = RuleDirector(groups, lasers, screen, style, theme, fog, outdoor)

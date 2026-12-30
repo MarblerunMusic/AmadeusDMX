@@ -617,6 +617,11 @@ class ShowArc:
     # ------------------------------------------------------------ the rig: groups, specials, smoke
 
     def _init_rig(self, rig: dict):
+        from amadeus.show.room import without_room
+
+        all_els = rig["elements"]
+        all_fixtures = {f["id"]: f for f in rig["fixtures"]}
+        rig = without_room(rig)
         els = rig["elements"]
         by_fixture = {f["id"]: f for f in rig["fixtures"]}
         self.blackout_lights = {
@@ -628,8 +633,8 @@ class ShowArc:
             )
         }
         self.blackout_party_lasers = {
-            e["id"] for e in els
-            if e["kind"] not in ("smoke", "inert") and not by_fixture[e["fixture"]].get("dj_spot")
+            e["id"] for e in all_els
+            if e["kind"] not in ("smoke", "inert") and not all_fixtures[e["fixture"]].get("dj_spot")
         }
         groups: list[list[str]] = []
         washes: dict[str, list[str]] = {}

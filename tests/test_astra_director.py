@@ -119,6 +119,29 @@ def test_a_look_comes_back_and_grows(monkeypatch, capsys):
     assert {p.source for p in plan} == {D.SOURCE}
 
 
+def test_role_path_is_a_director_choice_and_reaches_the_plan(monkeypatch):
+    from amadeus.rig.groups import director_groups
+    from amadeus.rig.loader import load_rig_dict
+
+    rig = load_rig_dict({"fixtures": [{
+        "id": "support", "fixture": "claypaky/sharpy", "address": 1, "x": 0.5,
+        "lighting_role": "secondary_mover",
+    }]})
+    groups = director_groups(rig)
+    director = D.AstraDirector(groups=groups)
+    assert "secondary_movement" in D.options_of(director.questions)
+    assert "tertiary_movement" not in D.options_of(director.questions)
+    a = track()
+    said = answer(director.questions)
+    said["looks"][0]["secondary_movement"] = "figure8"
+    monkeypatch.setattr(director.fallback, "decide", lambda a, i, h: base(a, i))
+    monkeypatch.setattr(director, "ask", lambda _: said)
+    director.prepare(a)
+    plan = direct(a, director, verbose=False)
+    assert plan[0].secondary_movement == "figure8"
+    assert plan[0].tertiary_movement == "inherit"
+
+
 def test_manual_sections_keep_their_boundaries_and_types_with_astra(monkeypatch):
     a = track()
     a.phrases[1].manual_section = "breakdown"

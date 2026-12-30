@@ -307,6 +307,14 @@ public static class ArcMessage
     public static Dictionary<string, object> UncleJoe(bool on) => Make("uncle_joe", on);
     public static Dictionary<string, object> Lightshow(bool on) => Make("lightshow", on);
     public static Dictionary<string, object> ShowBlackout(bool on) => Make("show_blackout", on);
+    public static Dictionary<string, object> Room(string? fixture, string field, object? value)
+    {
+        var change = new Dictionary<string, object?> { [field] = value };
+        if (fixture is not null) change["fixture"] = fixture;
+        return Make("room", change);
+    }
+    public static Dictionary<string, object> RoomReset(string fixture) =>
+        Make("room", new Dictionary<string, object?> { ["fixture"] = fixture, ["brightness"] = null, ["color"] = null });
     /// The DJ's named show by its key ("": none, each track in its genre's style).
     public static Dictionary<string, object> Named(string key) => Make("named", key);
     /// The operator's intensity level (1..5; 2: the show as designed).

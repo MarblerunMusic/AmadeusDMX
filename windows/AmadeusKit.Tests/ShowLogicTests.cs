@@ -147,6 +147,9 @@ public class ShowLogicTests
     public void ArcMessagesAsTheEngineReadsThem()
     {
         Assert.Equal("""{"type":"arc","knob":{"intensity":0.7}}""", ArcMessage.Json(ArcMessage.Knob("intensity", 0.7)));
+        Assert.Equal("""{"type":"arc","room":{"brightness":0.7}}""", ArcMessage.Json(ArcMessage.Room(null, "brightness", 0.7)));
+        Assert.Equal("""{"type":"arc","room":{"brightness":null,"fixture":"a"}}""", ArcMessage.Json(ArcMessage.Room("a", "brightness", null)));
+        Assert.Equal("""{"type":"arc","room":{"fixture":"a","brightness":null,"color":null}}""", ArcMessage.Json(ArcMessage.RoomReset("a")));
         Assert.Equal("""{"type":"arc","auto":"all"}""", ArcMessage.Json(ArcMessage.Auto("all")));
         Assert.Equal("""{"type":"arc","stage":"peak"}""", ArcMessage.Json(ArcMessage.Stage("peak")));
         Assert.Equal("""{"type":"arc","lock":true}""", ArcMessage.Json(ArcMessage.Lock(true)));

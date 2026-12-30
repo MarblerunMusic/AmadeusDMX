@@ -240,7 +240,7 @@ def test_wash_roles_cannot_bypass_safety_master(wash_role_engines, monkeypatch):
 def test_wash_colour_takes_priority_over_physical_group_splits(wash_role_engines, monkeypatch):
     assigned, _ = wash_role_engines
     monkeypatch.setitem(assigned.outer, "secondary", False)
-    monkeypatch.setattr(assigned, "_fixture_grouping", lambda *_: "split")
+    monkeypatch.setattr(assigned, "_grouping", lambda *_: "split")
     monkeypatch.setattr(assigned, "_featured", lambda *_: False)
     d = replace(assigned.plan[0], par_base="sides", head_color="base")
     out = assigned._scene(d, 2.0)

@@ -154,17 +154,19 @@ def build(
     from amadeus.director.style import style_for
     from amadeus.engine import Engine
     from amadeus.rig.groups import has_smoke, head_groups, laser_list
+    from amadeus.show.room import without_room
 
     a = groove_analysis(bpm, duration, kind)
     style = style_for(style_genre) if style_genre else None
     a.style = style.genre if style else ""
+    played_rig = without_room(rig)
     d = RuleDirector(
-        head_groups(rig),
-        laser_list(rig),
+        head_groups(played_rig),
+        laser_list(played_rig),
         bool(rig.get("screen")),
         style,
         None,
-        has_smoke(rig),
+        has_smoke(played_rig),
         bool(rig.get("stage", {}).get("outdoor")),
     )
     plan = direct(a, d, verbose=False)

@@ -62,6 +62,7 @@ class OpenAIDirector:
         theme: str | None = None,
         fog: bool = False,
         outdoor: bool = False,
+        other_groups: list[dict] | None = None,
     ):
         from openai import OpenAI  # imported lazily so the rules mode works without a key
 
@@ -73,6 +74,7 @@ class OpenAIDirector:
         self.cache = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.exists() else {}
         self.groups, self.lasers, self.screen, self.style, self.theme = groups, lasers, screen, style, theme
         self.fog, self.outdoor = fog, outdoor
+        self.other_groups = other_groups
         self.questions = questions_for(groups, lasers, screen, style, theme, fog)
         self.fallback = RuleDirector(groups, lasers, screen, style, theme, fog, outdoor)
         self.timings = []
@@ -94,7 +96,8 @@ class OpenAIDirector:
 
     def decide(self, a: Analysis, i: int, history: list[Decision]) -> Decision:
         prompt = build_prompt(
-            a, i, history, self.groups, self.lasers, self.screen, self.style, self.theme, self.fog, self.outdoor
+            a, i, history, self.groups, self.lasers, self.screen, self.style, self.theme, self.fog, self.outdoor,
+            self.other_groups,
         )
         if not hasattr(self, "base_questions"):
             self.base_questions = self.questions
@@ -111,10 +114,14 @@ class OpenAIDirector:
             return d
 
         d.source = self.name
-        names = [*LAYER_NAMES, *GROUP_NAMES, *LASER_NAMES, *SCREEN_NAMES, *SPECIAL_NAMES, *FOG_NAMES]
+        from amadeus.director.decision import ROLE_MOVEMENTS, ROLE_NAMES
+
+        names = [*LAYER_NAMES, *GROUP_NAMES, *ROLE_NAMES, *LASER_NAMES, *SCREEN_NAMES, *SPECIAL_NAMES, *FOG_NAMES]
         for name in ["section", "palette", *names]:
             ans = answers.get(name)
             if ans and ans.get("type") == "choice":
+                if name in ROLE_NAMES and ans.get("choice") not in ROLE_MOVEMENTS:
+                    continue
                 setattr(d, name, ans["choice"])
                 d.confidence[name] = round(ans.get("confidence", 0.0), 3)
                 d.probabilities[name] = {x["value"]: round(x["probability"], 3) for x in ans.get("probabilities", [])}
@@ -303,6 +310,7 @@ class OllamaDirector(OpenAIDirector):
         theme: str | None = None,
         fog: bool = False,
         outdoor: bool = False,
+        other_groups: list[dict] | None = None,
     ):
         from amadeus import paths
 
@@ -312,6 +320,7 @@ class OllamaDirector(OpenAIDirector):
         self.cache = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.exists() else {}
         self.groups, self.lasers, self.screen, self.style, self.theme = groups, lasers, screen, style, theme
         self.fog, self.outdoor = fog, outdoor
+        self.other_groups = other_groups
         self.questions = questions_for(groups, lasers, screen, style, theme, fog)
         self.fallback = RuleDirector(groups, lasers, screen, style, theme, fog, outdoor)
         self.timings = []

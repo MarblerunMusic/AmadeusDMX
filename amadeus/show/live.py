@@ -36,6 +36,7 @@ from amadeus.show.helper import Helpers
 from amadeus.show.looklog import LookLog
 from amadeus.show.mixer import Mixer
 from amadeus.show.padlive import PadTaps
+from amadeus.show.room import RoomLights
 from amadeus.show.runlog import RunLog, Tee, memory_mb
 from amadeus.show.sources.base import PhaseLock
 from amadeus.show.standin import NAME as STANDIN
@@ -293,13 +294,21 @@ async def run(
     feed = feedlib.Feed(rig, real, period)
     mixer, bands = Mixer(rig), Bands()
     arc = ShowArc(rig)  # the night: its stages and the operator's knobs
+    room = RoomLights(rig)
     dj_spots = DjSpots(rig)  # the lights on the DJ (engine/djspot.py)
     pad_taps = PadTaps(shows)  # the expressive pads: taps that train the song's show (show/padlive.py)
     looks = LookLog(listener=shows.repertoire.played)  # every phrase played, written down; the repertoire counts
 
     def on_message(m: dict):
         if m.get("type") == "arc":
+            was_running = arc.started is not None
             arc.control(m)
+            if not was_running and arc.started is not None:
+                room.start()
+            elif was_running and arc.started is None:
+                room.end(time.monotonic())
+            if "room" in m:
+                room.control(m["room"], time.monotonic())
         elif not wall_only and m.get("type") in ("pad", "feel"):
             pad_taps.message(m)
         elif m.get("type") == "timecode":  # a song as a timecode show or not: the one on a deck, or one off the list
@@ -359,6 +368,8 @@ async def run(
 
                 # the tracks heard now are prepared, and their copies fetched, before the ones only loaded
                 heard = [d for d in listener.decks.values() if d.play and d.vol > 0.01] if alive else []
+                if any(d.file or d.bpm > 1 or d.title or d.stream for d in heard):
+                    room.music(now)
                 heard.sort(key=lambda d: -d.vol)
                 on_deck = [d.file for d in listener.decks.values() if d.file] if alive else []
                 shows.follow((d.file for d in heard if d.file), on_deck)
@@ -524,10 +535,13 @@ async def run(
                 shows.set_named(arc.named)  # the DJ's named show (every track rebuilt in its style, in the background)
                 arc.timecode = bool(parts) and used == SHOW_PIECE
                 if parts:
+                    was_running = arc.started is not None
                     bpm = deck.bpm or a.bpm * deck.speed
                     if used != STANDIN and bpm > 1:
                         standins.last_bpm = bpm  # a track nobody knows the tempo of grooves on this one
                     arc.observe(wall, *((plan[i], bpm) if used != STANDIN else ()))  # a stand-in tells nothing
+                    if was_running and arc.started is None:
+                        room.end(now)
                     if not wall_only:
                         arc.apply(states, engine, t, period)
                 else:
@@ -536,8 +550,10 @@ async def run(
                     arc.haze(states, engine, t, period)  # the operator's haze push, with or without music
                     arc.joe(states)  # Uncle Joe: the uplighting stays lit, whatever plays (or nothing)
                     if engine is not None:
+                        engine.spotlights.limit(states, engine.rig["safety"]["master"])
                         engine._caps(states)  # (again: nothing the night adds may lift a group past its ceiling)
                     arc.blackout(states)
+                    room.light(states, now)
                     dj_spots.light(states, wall)  # the DJ lit, whatever played or the night added (engine/djspot.py)
 
                 if sender:
@@ -555,7 +571,8 @@ async def run(
                         "phrase": i,
                         "decks": decks,
                         "bp": round(b + ph, 3),
-                        "arc": {**arc.snapshot(wall), **replan_status(shows, waiting, deck.deck if parts else None, t)},
+                        "arc": {**arc.snapshot(wall), "room": room.snapshot(),
+                                **replan_status(shows, waiting, deck.deck if parts else None, t)},
                         **({"link": listener.status()} if remote else {}),
                         **({"guard": guard} if guard else {}),
                         **({"ai_key": aikey.problem()} if aikey.problem() else {}),

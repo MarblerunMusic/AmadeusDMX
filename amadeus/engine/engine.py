@@ -112,6 +112,15 @@ class Engine(
         self.full_rig = rig
         self.dj_spots = DjSpots(rig)
         rig = without(rig)
+        from amadeus.show.room import without_room
+
+        played = without_room(rig)
+        played_ids = {e["id"] for e in played["elements"]}
+        self.room_ids = {e["id"] for e in rig["elements"] if e["id"] not in played_ids}
+        rig = played
+        from amadeus.engine.spotlights import Spotlights
+
+        self.spotlights = Spotlights(rig)
         self.a = analysis
         self.op_level = level  # the operator's intensity level (show/arc.py, 1..5; None: as designed)
         self.real_output = real_output
@@ -334,33 +343,9 @@ class Engine(
 
     def _init_mover_roles(self, rig: dict):
         self.mover_settings = mover_roles.settings(rig)
-        self.mover_layouts = {}
-        self.mover_roles = set()
-        for role in mover_roles.ROLES:
-            ids = [j for j, (f, _) in enumerate(self.head_fx) if f.get("lighting_role") == role]
-            if not ids:
-                continue
-            self.mover_roles.add(role)
-            positions = np.asarray([self.head_pos[j] for j in ids])
-            centre = positions.mean(axis=0)
-            width = float(np.ptp(positions[:, 0]))
-            height = float(np.ptp(positions[:, 2]))
-            column = len(ids) >= 3 and height > max(width, 1.0)
-            for k, j in enumerate(ids):
-                side = 2 * (self.head_pos[j][0] - positions[:, 0].min()) / width - 1 if width > 1e-6 else 0.0
-                vside = 2 * (self.head_pos[j][2] - positions[:, 2].min()) / height - 1 if column else 0.0
-                if column:
-                    side = 1.0 if centre[0] > self.stage["width_m"] / 2 else -1.0
-                self.mover_layouts[j] = {
-                    "idx": k,
-                    "count": len(ids),
-                    "side": side,
-                    "vside": vside,
-                    "centre": centre,
-                    "width": max(width, 1.0),
-                    "phase": 0.0,
-                    "seed": None,
-                }
+        self.mover_roles = {
+            f["lighting_role"] for f, _ in self.head_fx if f.get("lighting_role") in mover_roles.ROLES
+        }
 
     # ------------------------------------------------------------ public
 
@@ -384,6 +369,7 @@ class Engine(
         if self.program == AMBIENCE:
             states = self._ambience_scene(t)
             self._special_wash_roles(states, t)
+            self.spotlights.limit(states, self.rig["safety"]["master"])
             self._caps(states)
             return i, self._finish(states, t, peek)
         if self.program:
@@ -394,6 +380,7 @@ class Engine(
             for eid in (*self.blinder_ids, *self.uplight_ids):
                 states[eid].dimmer *= self.rig["safety"]["master"]
             self._party_lasers(i, d, states)
+            self.spotlights.limit(states, self.rig["safety"]["master"])
             self._caps(states)
             return i, self._finish(states, t, peek)
         states = self._scene(d, t)
@@ -450,6 +437,7 @@ class Engine(
                     new = old + (new - old) * TERTIARY_WASH_LEVEL * safe
                 setattr(st, name, min(new, safe))
         self._party_lasers(i, d, states)
+        self.spotlights.limit(states, self.rig["safety"]["master"])
         self._caps(states)  # each group under the ceiling set for it on the rig
         return i, self._finish(states, t, peek)
 
@@ -529,6 +517,7 @@ class Engine(
             s.dimmer, s.white = max(s.dimmer, s.white), 0.0
         if self.lasers and not peek:  # the very last word: nothing after this may light a laser again
             self._laser_guard(states, t)
+        states.update({eid: State() for eid in self.room_ids})
         if self.dj_spots:
             self.dj_spots.light(states, t, update=not peek)
         return states

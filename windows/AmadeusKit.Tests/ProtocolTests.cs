@@ -62,6 +62,21 @@ public class ProtocolTests
         Assert.NotEqual(off, on);
     }
 
+    [Fact]
+    public void RoomLightsDecodeAndReportChanges()
+    {
+        const string head = """{"on": true, "length": 14400, "stage": "peak", "stages": [], "event": "club", "events": [], "locked": false, "heat": 0.5, "trend": 0, "values": {}, "manual": [], "groups": 2, "playing": 2""";
+        const string room = """, "room": {"shared":{"color":[1,0.9,0.8],"brightness":0.5},"fixtures":[{"id":"a","valid":true,"brightness":0.3},{"id":"bad","valid":false}]}""";
+        static ArcStatus Arc(string json) => ArcStatus.From(System.Text.Json.JsonDocument.Parse(json).RootElement);
+        Assert.Null(Arc(head + "}").RoomLights);
+        var first = Arc(head + room + "}");
+        Assert.Equal(0.5, first.RoomLights!.Shared.Brightness);
+        Assert.Equal(0.3, first.RoomLights.Fixtures[0].Brightness);
+        Assert.False(first.RoomLights.Fixtures[1].Valid);
+        Assert.Equal(first, Arc(head + room + "}"));
+        Assert.NotEqual(first, Arc(head + room.Replace("0.3", "0.4") + "}"));
+    }
+
     // ported from mac/Tests/AmadeusKitTests/ArcStatusTests.swift
     [Fact]
     public void TheShowPreferencesDecode()

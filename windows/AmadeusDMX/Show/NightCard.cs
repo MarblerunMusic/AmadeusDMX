@@ -119,7 +119,7 @@ public sealed class NightCard(AppModel model, bool docked = false)
     {
         if (Arc is not { } arc || _card is null) return;
         if (_wasStandingBy is { } before && before != arc.StandingBy) _nightOpen = null;   // started or ended: the setup follows the night again
-        var shape = $"{Open}|{_knobsOpen}|{_hazeOpen}|{NightOpen(arc)}|{arc.On}|{arc.ShowBlackout is not null}|{arc.Hazers > 0}|{arc.Uplighters > 0 && arc.UncleJoe is not null}|{_songsOpen}|{(model.Feed.TimecodeSongs is { } ts ? string.Join(",", ts) : "none")}|{arc.Level is not null}|{arc.Levels}|{string.Join(",", (arc.Prefs ?? []).Select(p => $"{p.Name}={string.Join("/", p.Steps)}"))}|{string.Join(",", (arc.NamedShows ?? []).Select(n => $"{n.Key}={n.Title}={n.Genre}"))}|{string.Join(",", arc.Stages.Select(s => string.Join("=", s)))}|{string.Join(",", arc.Events.Select(e => string.Join("=", e)))}";
+        var shape = $"{Open}|{_knobsOpen}|{_hazeOpen}|{NightOpen(arc)}|{arc.On}|{arc.ShowBlackout is not null}|{arc.RoomLights is not null}|{arc.Hazers > 0}|{arc.Uplighters > 0 && arc.UncleJoe is not null}|{_songsOpen}|{(model.Feed.TimecodeSongs is { } ts ? string.Join(",", ts) : "none")}|{arc.Level is not null}|{arc.Levels}|{string.Join(",", (arc.Prefs ?? []).Select(p => $"{p.Name}={string.Join("/", p.Steps)}"))}|{string.Join(",", (arc.NamedShows ?? []).Select(n => $"{n.Key}={n.Title}={n.Genre}"))}|{string.Join(",", arc.Stages.Select(s => string.Join("=", s)))}|{string.Join(",", arc.Events.Select(e => string.Join("=", e)))}";
         if (shape != _shape)
         {
             _shape = shape;
@@ -179,6 +179,7 @@ public sealed class NightCard(AppModel model, bool docked = false)
         _body.Children.Add(ReplanLine());
         _body.Visible(_body.Children.Count > 0);
         if (!Open) return;
+        if (arc.RoomLights is not null) _body.Children.Add(new RoomPanel(model).Build());
         // live: what is touched during the night
         if (arc.Hazers > 0)
         {

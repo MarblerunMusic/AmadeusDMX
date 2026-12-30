@@ -22,6 +22,9 @@ GROUP_NAMES = [
     "base_glow",
 ]
 
+ROLE_MOVEMENTS = ("inherit", "sweep", "nod", "circle", "figure8", "pendulum")
+ROLE_NAMES = ("secondary_movement", "tertiary_movement")
+
 
 LASER_NAMES = ["laser_look", "laser_move", "laser_color"]  # only for rigs with lasers
 
@@ -67,6 +70,8 @@ class Decision:
     formation2: str = "sync"  # ... and formation
     layer_split: str = "none"  # layering: which heads hold a dim base layer, which play the accents
     base_glow: str = "low"  # how the base layer shines
+    secondary_movement: str = "inherit"
+    tertiary_movement: str = "inherit"
     # Lasers (always above the audience)
     laser_look: str = "off"  # off | beams | fan | tunnel | cone | wave
     laser_move: str = "still"  # still | scan | rotate | wave | chase
