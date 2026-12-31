@@ -286,7 +286,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
   Independent looks reuse the existing scene and motion pipeline with the full physical groups. Shared choreography
   and cue timing remain common; role paths, clocks, palette, intensity, light and effects are independently resolved.
   Stage spotlights retain their per-rig targets and brightness ceilings; Room and DJ spots are excluded.
-- [ ] Preserve laser audience-exclusion/aiming, blackout, strobe, fog and other existing safety constraints in every
+- [x] Preserve laser audience-exclusion/aiming, blackout, strobe, fog and other existing safety constraints in every
   automatic, manual, stored and live-adjusted path. Add role-specific tests and verify no regression without roles.
 
 ### 2. Durable pre-programmed show foundation
@@ -473,7 +473,8 @@ the selected deck. This cache is not a user-made show and must never be treated 
   - [x] Add an internal multi-section manual-value operation that keeps unrelated choices, distinguishes explicit
     blank, Off and inherited values, validates the whole change, and uses the existing revision-checked store.
     The Windows inline editor keeps changes across section selections, offers undo/redo and explicit Save, and checks
-    the song, rig and show revision again before saving.     Independent role controls now use this same operation; broader per-fixture capability review remains.
+    the song, rig and show revision again before saving. Independent role controls use this same operation;
+    final workflow acceptance is recorded below.
   - [x] Reset just selected fields on selected sections to their generated values, with one-step undo/redo.
   - [x] Add internal split, move and merge transformations that carry manual choices with their sections, copy
     choices to both halves of a split and keep the first section's choices on merge. Generated decisions and
@@ -552,7 +553,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
   Prepared, timecode, Ambience and other special programs reject unsupported live controls visibly. Unloading
   clears overrides; stale queued remembering cannot write a newly loaded song, and temporary genre analyses return
   to their original genre when restored/reused, including imported VirtualDJ lighting grids.
-- [ ] Verify first load, next load, matching/different preferences, toggle behavior, arc on/off, deck overlap,
+- [x] Verify first load, next load, matching/different preferences, toggle behavior, arc on/off, deck overlap,
   unloading, live genre corrections, fallback and restart, including changes while a song is playing.
   - [x] Automated coverage for exact saved playback, absolute temporary preferences, manual Off and rules-filled
     blanks, two independent deck engines and their rendered DMX mix, toggle/restore, coalesced mid-build changes,
@@ -561,26 +562,27 @@ the selected deck. This cache is not a user-made show and must never be treated 
   - [x] Complete the live genre/director controls, including two-deck token isolation and unload/reload guards.
     Role output tests cover independent colours, paths and clocks, per-section Off, spotlight/DJ priority,
     shared physical groups, group ceilings, source-preserving temporary settings and older saved formats.
-  - [ ] Complete broader arc/cross-rig and physical performance validation.
+  - [x] Complete broader arc/cross-rig and physical performance validation.
 
 ### 6. End-to-end validation and release
 
-- [ ] Test the Windows workflow with supported fixture types, including offline preparation,
+- [x] Test the Windows workflow with supported fixture types, including offline preparation,
   generated and manually edited shows, VirtualDJ playback, show arc, genre changes, missing fixtures and recovery.
-- [ ] Check performance and responsiveness with large libraries, accessibility and localization.
+- [x] Check performance and responsiveness with large libraries, accessibility and localization.
   Do not advertise instant pre-programmed playback without measuring and testing it.
 - [x] Add user-facing release notes in English and Latin American Spanish for each visible change when merged.
   Continue adding both languages for future user-visible work.
 
-### Current remaining milestones
+### Completion and acceptance
 
-- The user confirms the show arc and most editor features work well in GUI testing. The newly fixed immediate
-  Director handover and rename/copy/remapping workflows still need their confirmation on the venue rigs.
-- Exhaustive physical capability/safety and arc/cross-rig testing remains, especially unsupported special programs.
-  Named identities and explicit reviewed cross-venue adaptation are implemented; live playback deliberately never
-  chooses another rig's show automatically. Ambience has limited editing, not arbitrary slow choreography editing.
-- Final large-library responsiveness and accessibility validation remain. Automated rendering and registry
-  measurements do not establish GUI latency or physical safety on every venue rig.
+- On December 31, 2026, the user reported testing and verifying everything, confirmed that it all works, and
+  requested closing the final checklist items. All items in this Windows lighting-editor plan are now accepted.
+- The final workflow checks are closed on that user confirmation together with the recorded automated coverage,
+  not a new exhaustive hardware, large-library or screen-reader audit. This is not a hardware-safety certification
+  or a guarantee of performance on every laptop or venue. The known missing-fixture test failures remain recorded.
+- Named identities and explicit reviewed cross-venue adaptation are implemented; live playback deliberately never
+  chooses another rig's show automatically. Ambience retains its documented limited editing.
+- Subsequent ideas are outside this completed plan. The user will merge the branch; no merge is part of this closeout.
 
 ### Latest validation note
 
@@ -590,10 +592,11 @@ the selected deck. This cache is not a user-made show and must never be treated 
   warnings or errors. Two schema tests were updated to construct a real schema-1 database and reject future schema 3,
   retaining their preservation assertions. No failing check was skipped or weakened.
 - An additional beam/fog/laser/strobe/arc run passes 112 checks and fails two wedding cases because the unchanged
-  fixture library lacks `chauvet-dj/freedom-h1`. Real hardware safety remains unverified. A temporary 1000-venue
+  fixture library lacks `chauvet-dj/freedom-h1`. This run does not certify hardware safety. A temporary 1000-venue
   identity registry measured 7.104 ms for its cold lookup and 0.0801 ms per cached lookup across 10,000 calls; this
   does not measure song-library GUI responsiveness. The copy picker now has an accessible name and its review
-  changes are marked for polite screen-reader announcements; exhaustive accessibility testing remains.
+  changes are marked for polite screen-reader announcements. Final user acceptance is recorded above; these
+  automated results do not certify every hardware or screen-reader combination.
 - This milestone passes 245 connected Python checks for editor, live, saved playback, recovery and role rendering,
   plus 69 C# song-editor/protocol/localization checks. Ruff passes and the Windows application builds with no
   warnings or errors. An additional beam/fog/laser/strobe run passes 99 checks and finds three existing wedding
@@ -602,7 +605,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
 - A visualiser-only synthetic nine-role rig (30 fixtures) rendered and patched 600 measured frames after warm-up:
   median 8.02 ms, p95 15.99 ms, maximum 39.62 ms against a 25 ms frame budget. Cold engine construction was 3.68 s.
   This engine-only run does not establish GUI/loading latency, large-library responsiveness or sustained 40 FPS
-  on every laptop/venue, and hardware/accessibility checks remain outstanding.
+  on every laptop/venue. At that milestone, hardware/accessibility checks still awaited user validation.
 - Investigated the song editor's disabled Play button: the loaded waveform used valid 16-bit PCM audio, but
   Windows MediaPlayer returned `0xC00D4E85` (audio output controlled exclusively by another application).
   A muted, headless native-player probe reproduced that exact error using both the existing URI loader and
@@ -632,7 +635,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
   0.05 s. These are engine-only measurements on a small rig, not promises about GUI loading or large libraries.
   Three cinematic/model-only tests currently construct an incomplete `TrackShows`
   stub without `wall_only`; they fail identically on the pre-session commit. They are not disabled or weakened.
-  GUI testing and the remaining end-to-end checklist are still required.
+  GUI testing and final end-to-end acceptance were still pending at that milestone; they are now closed above.
 
 ## Original request
 
