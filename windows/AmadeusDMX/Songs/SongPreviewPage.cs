@@ -153,12 +153,14 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                     if (!_closed && session.PlaybackState == MediaPlaybackState.Playing) _follow.PlaybackStarted();
                 });
             };
-            _player.MediaFailed += (_, args) =>
+            _player.MediaFailed += (player, args) =>
             {
-                var message = args.ErrorMessage;
+                var message = SongPreview.PlaybackErrorDetails(args.ErrorMessage, args.Error.ToString(),
+                    args.ExtendedErrorCode?.HResult);
                 _playbackError.DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!_closed) _playbackError.Text = L("Could not play this song: {0}", message);
+                    if (!_closed && ReferenceEquals(_player, player))
+                        _playbackError.Text = L("Could not play this song: {0}", message);
                 });
             };
         }

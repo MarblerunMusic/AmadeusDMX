@@ -13,6 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** the song editor now explains when another application has exclusive control of your audio output and shows useful playback error details instead of an empty message.
 - **Windows:** fixed slower performance playback with independent fixture-role looks, especially on larger rigs, without changing your saved lighting or physical formations.
 - **Windows:** **Section lighting** now includes independent primary, secondary and tertiary mover, wash and spotlight looks. Edit each role, inherit the shared lighting or turn a role off; selected rules/AI fills, undo and saving work for these controls too.
 - **Windows:** generated and saved role looks now reach performance lighting, including independent paths, clocks, colours and effects. Existing shows remain readable; physical groups, spotlight targets, brightness limits, Room and DJ lighting retain their protections.
@@ -147,6 +148,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** el editor de canciones ahora te avisa cuando otra aplicación tiene el control exclusivo de tu salida de audio y muestra detalles útiles de los errores de reproducción, en lugar de un mensaje vacío.
 - **Windows:** corregimos la reproducción lenta en vivo con looks independientes por rol, especialmente en rigs grandes, sin cambiar tu iluminación guardada ni las formaciones físicas.
 - **Windows:** **Iluminación de secciones** ahora incluye looks independientes para cabezas móviles, washes y spots principales, secundarios y terciarios. Edita cada rol, hereda la iluminación compartida o apágalo; también puedes completar campos seleccionados con reglas o IA, deshacer y guardar.
 - **Windows:** los looks de roles generados y guardados ahora se usan en la iluminación de la presentación, con rutas, relojes, colores y efectos independientes. Los shows anteriores siguen siendo compatibles; se conservan las protecciones de los grupos físicos, los objetivos de los spots, los límites de brillo y la iluminación de Sala y del DJ.

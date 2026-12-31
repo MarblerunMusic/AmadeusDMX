@@ -529,6 +529,13 @@ the selected deck. This cache is not a user-made show and must never be treated 
 
 ### Latest validation note
 
+- Investigated the song editor's disabled Play button: the loaded waveform used valid 16-bit PCM audio, but
+  Windows MediaPlayer returned `0xC00D4E85` (audio output controlled exclusively by another application).
+  A muted, headless native-player probe reproduced that exact error using both the existing URI loader and
+  StorageFile loading, so the speculative loader change was removed. Playback now explains the exclusive-audio
+  conflict and retains error codes even when Windows supplies an empty message. No DJ or Windows audio settings
+  were changed; use shared audio in the DJ software, or release the output device, then reopen the song.
+  The existing 29 song-editor checks and eight focused error-detail/localization checks passed.
 - Fixed the independent-role rendering regression reported after GUI testing: each PAR/head now renders its
   own look once per scene instead of rendering the entire rig again for every role. Physical fixture indices,
   groups and formations remain shared. Regression tests compare fixture states and DMX with the previous

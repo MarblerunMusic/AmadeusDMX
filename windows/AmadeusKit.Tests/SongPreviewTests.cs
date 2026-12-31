@@ -6,6 +6,28 @@ namespace AmadeusKit.Tests;
 
 public sealed class SongPreviewTests
 {
+    [Theory]
+    [InlineData("")]
+    [InlineData("Source not supported")]
+    public void ExclusiveAudioExplainsWhyTheEditorCannotPlay(string message)
+    {
+        var details = SongPreview.PlaybackErrorDetails(message, "SourceNotSupported", unchecked((int)0xC00D4E85));
+        Assert.Contains("exclusive control", details);
+        Assert.Contains("DJ software", details);
+        Assert.Contains("reopen this song", details);
+        Assert.Contains("0xC00D4E85", details);
+    }
+
+    [Fact]
+    public void PlaybackFailuresRetainNativeDetailsAndNeverDisplayAnEmptyError()
+    {
+        Assert.Equal("Missing codec (0x80004005)",
+            SongPreview.PlaybackErrorDetails("Missing codec", "Unknown", unchecked((int)0x80004005)));
+        Assert.Equal("SourceNotSupported (0x80004005)",
+            SongPreview.PlaybackErrorDetails(" ", "SourceNotSupported", unchecked((int)0x80004005)));
+        Assert.Equal("Unknown", SongPreview.PlaybackErrorDetails(null, "Unknown", null));
+    }
+
     [Fact]
     public void PlayheadFollowKeepsTheTwentyPercentAnchorAndClampsToBothEnds()
     {

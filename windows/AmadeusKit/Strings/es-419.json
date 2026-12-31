@@ -402,6 +402,7 @@
   "The update installs after the show stops and unsaved song changes are resolved.": "La actualización se instalará después de detener el show y resolver los cambios de canciones sin guardar.",
   "Timeline zoom": "Zoom de la línea de tiempo",
   "Could not play this song: {0}": "No se pudo reproducir esta canción: {0}",
+  "Another application has exclusive control of the audio output. Use shared audio in your DJ software or close the other application, then reopen this song.": "Otra aplicación tiene el control exclusivo de la salida de audio. Usa audio compartido en tu software de DJ o cierra la otra aplicación y vuelve a abrir esta canción.",
   "Back to songs": "Volver a canciones",
   "Choose an engine workspace to open songs.": "Elige un espacio de trabajo del motor para abrir canciones.",
   "The workspace changed. Return to songs and open this track again.": "El espacio de trabajo cambió. Vuelve a canciones y abre este track de nuevo.",

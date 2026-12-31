@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using static AmadeusKit.Strings;
 
 namespace AmadeusKit;
 
@@ -92,6 +93,14 @@ public sealed class SongTimelineFollow
 
 public static class SongPreview
 {
+    public static string PlaybackErrorDetails(string? message, string fallback, int? hresult)
+    {
+        var details = hresult == unchecked((int)0xC00D4E85)
+            ? L("Another application has exclusive control of the audio output. Use shared audio in your DJ software or close the other application, then reopen this song.")
+            : string.IsNullOrWhiteSpace(message) ? fallback : message;
+        return hresult is { } code ? $"{details} (0x{code:X8})" : details;
+    }
+
     public static async Task<SongPreviewData> Read(Workspace workspace, string path, CancellationToken cancellation)
         => Parse(await Run(workspace, path, "amadeus.audio.song_preview", null, cancellation));
 
