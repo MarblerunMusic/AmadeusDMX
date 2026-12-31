@@ -529,6 +529,8 @@ class LiveShow:
     analysis: Analysis
     plan: list[Decision]
     intensity: int
+    record: dict | None = None
+    sections: list[dict] | None = None
 
 
 def _record(audio_path: str | os.PathLike, selection: Selection):
@@ -561,7 +563,7 @@ def load_live(
     current, sections = _current_form(original, source, cache_dir, song_edits)
     record = adapt(show.data, current, original, rig, application, sections) or show.data
     plan = resolve(record, current, original, rig, application, current_sections=sections, strict=False)
-    return LiveShow(show.revision, current, plan, show.data["settings"]["intensity"])
+    return LiveShow(show.revision, current, plan, show.data["settings"]["intensity"], record, sections)
 
 
 def load_engine(

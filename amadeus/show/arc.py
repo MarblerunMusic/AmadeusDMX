@@ -597,6 +597,7 @@ class ShowArc:
         self.uncle_joe = False  # the uplighting never goes dark (engine/uplights.py; joe() here, whatever plays)
         self.show_blackout = False
         self.prefs = dict(show_prefs.DEFAULT)  # the operator's taste for the whole night (show/prefs.py)
+        self.use_song_settings = True
         self.joe_colour: dict[str, tuple[float, float, float]] = {}  # each uplighter's last colour
         self.fast = self.slow = None  # heat, followed quickly and slowly
         self.bpm_fast = self.bpm_slow = None
@@ -1343,6 +1344,8 @@ class ShowArc:
             if self.prefs != was:
                 changed = ", ".join(f"{k} {v}" for k, v in self.prefs.items() if was.get(k) != v)
                 print(f"  ☾ show arc: preferences: {changed}", flush=True)
+        if isinstance(msg.get("use_song_settings"), bool):
+            self.use_song_settings = msg["use_song_settings"]
         if "level" in msg:
             try:
                 level = int(msg["level"])
@@ -1393,6 +1396,7 @@ class ShowArc:
             "show_blackout": self.show_blackout,
             "uplighters": len(self.uplighters),
             "prefs": show_prefs.snapshot(self.prefs),
+            "use_song_settings": self.use_song_settings,
         }
 
     def blackout(self, states: dict[str, State]) -> None:
@@ -1430,6 +1434,7 @@ class ShowArc:
             "level": self.level,
             "uncle_joe": self.uncle_joe,
             "prefs": self.prefs,
+            "use_song_settings": self.use_song_settings,
             "revealed": sorted(getattr(self, "revealed", ())),
             "countdowns": self.countdowns,
             "heat": [self.fast, self.slow],
@@ -1456,6 +1461,7 @@ class ShowArc:
         self.level = d.get("level") if d.get("level") in LEVELS else DEFAULT_LEVEL  # (the operator's: it stays)
         self.uncle_joe = bool(d.get("uncle_joe", False))  # (a safety setting: it stays, night after night)
         self.prefs = show_prefs.clean(d.get("prefs"))  # (the operator's taste: it stays, night after night)
+        self.use_song_settings = d.get("use_song_settings", True) is not False
         recent = now - float(d.get("seen") or 0) <= NEW_NIGHT_AFTER_S
         if recent:
             self.seen = float(d["seen"])

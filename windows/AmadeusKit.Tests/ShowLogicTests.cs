@@ -193,6 +193,35 @@ public class ShowLogicTests
     }
 
     [Fact]
+    public void SongSettingsControlsHaveDeckScopeAndDescribeTheirState()
+    {
+        var older = Arc(ArcJson);
+        Assert.Null(older.UseSongSettings);
+        Assert.Null(older.SettingsSong);
+        const string more = """, "use_song_settings": true, "settings_song": {"deck": 2, "track": "B - Two", "saved": true, "temporary": false}""";
+        var got = Arc(ArcJson[..ArcJson.LastIndexOf('}')] + more + "}");
+        Assert.True(got.UseSongSettings);
+        Assert.Equal("Deck 2: B - Two — Using the song's saved settings.", Night.SongSettingsStatus(got));
+        Assert.Contains("Temporary settings", Night.SongSettingsStatus(got with { SettingsSong = got.SettingsSong! with { Temporary = true } }));
+        Assert.Contains("keeps playing: failed", Night.SongSettingsStatus(got with { SettingsSong = got.SettingsSong! with { Error = "failed" } }));
+        Assert.Contains("Timecode", Night.SongSettingsStatus(got with { Timecode = true }));
+        var preparingTimecode = got with { SettingsSong = got.SettingsSong! with { Timecode = true } };
+        Assert.True(Night.SongSettingsRest(preparingTimecode));
+        Assert.Contains("Timecode", Night.SongSettingsStatus(preparingTimecode));
+        Assert.NotEqual(got, got with { SettingsSong = got.SettingsSong! with { Temporary = true } });
+        Assert.NotEqual(got, got with { UseSongSettings = false });
+        Assert.Equal("""{"type":"arc","use_song_settings":true}""", ArcMessage.Json(ArcMessage.UseSongSettings(true)));
+        var change = ArcMessage.Level(5);
+        Assert.Equal("""{"type":"arc","level":5,"deck":2,"track":"B - Two"}""",
+            ArcMessage.Json(ArcMessage.ForSong(change, got.SettingsSong)));
+        Assert.False(change.ContainsKey("deck"));
+        Assert.Equal("""{"type":"arc","level":5,"deck":2,"track":"B - Two","token":"new-load"}""",
+            ArcMessage.Json(ArcMessage.ForSong(change, got.SettingsSong! with { Token = "new-load" })));
+        Assert.Equal("""{"type":"arc","restore_song_settings":true,"deck":2,"track":"B - Two"}""",
+            ArcMessage.Json(ArcMessage.ForSong(ArcMessage.RestoreSongSettings(), got.SettingsSong)));
+    }
+
+    [Fact]
     public void TheTimecodeShowThatPlaysAsTheEngineSendsIt()
     {
         Assert.Null(Arc(ArcJson).Timecode);

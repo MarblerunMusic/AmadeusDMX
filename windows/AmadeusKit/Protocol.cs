@@ -654,6 +654,26 @@ public sealed record RoomLightStatus(RoomLightLook Shared, IReadOnlyList<RoomLig
     public override int GetHashCode() => HashCode.Combine(Shared, Fixtures.Count);
 }
 
+public sealed record LiveSongSettings
+{
+    public int Deck { get; init; }
+    public string Track { get; init; } = "";
+    public bool Saved { get; init; }
+    public bool Temporary { get; init; }
+    public string? Error { get; init; }
+    public string? Token { get; init; }
+    public bool Timecode { get; init; }
+
+    public static LiveSongSettings From(JsonElement c) => new()
+    {
+        Deck = J.Req(c, "deck", J.Int), Track = J.Req(c, "track", J.String),
+        Saved = J.Req(c, "saved", J.Bool), Temporary = J.Req(c, "temporary", J.Bool),
+        Error = J.Ref(c, "error", J.String),
+        Token = J.Ref(c, "token", J.String),
+        Timecode = J.Val(c, "timecode", J.Bool) ?? false,
+    };
+}
+
 /// The show arc (live mode): the night's clock, the stage the music is in, and the knobs
 /// (amadeus/show/arc.py). Every value is 0..1; `Manual` names the knobs the operator holds.
 public sealed record ArcStatus
@@ -710,6 +730,8 @@ public sealed record ArcStatus
     public int? Uplighters { get; init; }
     /// The operator's show preferences, in order (amadeus/show/prefs.py; null: an engine without them).
     public IReadOnlyList<ShowPref>? Prefs { get; init; }
+    public bool? UseSongSettings { get; init; }
+    public LiveSongSettings? SettingsSong { get; init; }
     /// The tracks being planned again after a change, or the playing track's new plan waiting for the next phrase
     /// (null: nothing on its way).
     public Replan? Replan { get; init; }
@@ -751,6 +773,8 @@ public sealed record ArcStatus
             ShowBlackout = J.Val(c, "show_blackout", J.Bool),
             RoomLights = J.Ref(c, "room", RoomLightStatus.From),
             Prefs = J.Ref(c, "prefs", J.ArrayOf(ShowPref.From)),
+            UseSongSettings = J.Val(c, "use_song_settings", J.Bool),
+            SettingsSong = J.Ref(c, "settings_song", LiveSongSettings.From),
             Replan = J.Ref(c, "replan", AmadeusKit.Replan.From),
         };
     }
@@ -767,6 +791,7 @@ public sealed record ArcStatus
         && Timecode == o.Timecode && Lightshow == o.Lightshow && Named == o.Named && Level == o.Level && Levels == o.Levels
         && UncleJoe == o.UncleJoe && ShowBlackout == o.ShowBlackout && Uplighters == o.Uplighters && RoomLights == o.RoomLights
         && (Prefs is null ? o.Prefs is null : o.Prefs is not null && Prefs.SequenceEqual(o.Prefs)) && Replan == o.Replan
+        && UseSongSettings == o.UseSongSettings && SettingsSong == o.SettingsSong
         && (NamedShows is null ? o.NamedShows is null : o.NamedShows is not null && NamedShows.SequenceEqual(o.NamedShows));
 
     public override int GetHashCode() => HashCode.Combine(Stage, Heat, Elapsed, Manual.Count, Values.Count);

@@ -13,6 +13,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** **Use each song's saved settings** is now available above the live Night preferences. Each prepared song starts with its own settings; live changes are temporary, and *Restore song settings* brings back the saved lighting.
+- **Windows:** live preference changes keep the current show playing while the latest change is prepared. Rapid changes are combined, failed changes are explained, and leaving the decks clears the song's temporary settings without overwriting its saved show.
 - **Windows:** **Generate lighting** now lets you choose the set's director, Rules, OpenAI or a local Ollama model, without changing your set.
 - **Windows:** start a blank lighting draft, select fields and sections, then *Fill with rules* or *Fill with director*. AI uses your current choices as guidance; fills have separate settings, undo and explicit saving.
 - **Windows:** blank lighting choices have red section borders and text warnings. Beam and gobo controls now follow the moving heads' actual modes; *Use generated values* resets only your selected fields.
@@ -142,6 +144,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** **Usar la configuración guardada de cada canción** ahora está disponible arriba de las preferencias de la noche en vivo. Cada canción preparada comienza con su propia configuración; los cambios en vivo son temporales y *Restaurar configuración de la canción* recupera la iluminación guardada.
+- **Windows:** al cambiar preferencias en vivo, el show actual sigue reproduciéndose mientras se prepara el último cambio. Los cambios rápidos se combinan, los errores se explican y al sacar una canción de los decks se borra su configuración temporal sin sobrescribir el show guardado.
 - **Windows:** **Generar iluminación** ahora te permite elegir el director del set, Reglas, OpenAI o un modelo local de Ollama, sin cambiar tu set.
 - **Windows:** empieza con un borrador de iluminación vacío, selecciona campos y secciones y usa *Completar con reglas* o *Completar con director*. La IA usa tus opciones actuales como guía; puedes usar ajustes separados, deshacer y guardar explícitamente.
 - **Windows:** las opciones de iluminación vacías muestran bordes rojos y avisos de texto. Los controles de haz y gobo siguen los modos reales de las cabezas móviles; *Usar valores generados* restablece solo los campos seleccionados.

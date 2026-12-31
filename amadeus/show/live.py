@@ -230,6 +230,60 @@ def replan_status(shows: TrackShows, waiting: dict, deck: int | None, t: float) 
     return {}
 
 
+def settings_control(m: dict, arc: ShowArc, shows: TrackShows, decks: dict, current) -> bool:
+    """Scope preference/intensity changes to the deck the operator saw, rejecting a replaced song."""
+    if "token" in m and "deck" not in m:
+        raise ValueError("A song settings token needs its deck and track.")
+    if "deck" in m or "track" in m:
+        current = decks.get(m.get("deck"))
+        if current is None or not current.file or deck_track(current) != m.get("track"):
+            print("  ⚠ ignored settings for a song no longer on that deck", flush=True)
+            return False
+        if "token" in m and shows.settings_tokens.get(current.file) != m["token"]:
+            print("  ⚠ ignored settings from an older song load", flush=True)
+            return False
+    if "use_song_settings" in m and not isinstance(m["use_song_settings"], bool):
+        raise ValueError("use_song_settings must be true or false")
+    if "restore_song_settings" in m and not isinstance(m["restore_song_settings"], bool):
+        raise ValueError("restore_song_settings must be true or false")
+    if (current is not None and current.file and shows._timecode(current.file)
+            and ("prefs" in m or "level" in m or m.get("restore_song_settings"))):
+        print("  ⚠ ignored regular show settings while this song uses timecode", flush=True)
+        return False
+    if current is not None and current.file and ("prefs" in m or "level" in m or m.get("restore_song_settings")):
+        target = shows.settings(current.file)
+        if m.get("restore_song_settings"):
+            base = shows.bases.get(current.file)
+            if base is None or shows._timecode(current.file):
+                raise ValueError("There is no regular saved show to restore on this deck.")
+            target = base.record["settings"]
+            m = {**m, "level": target["intensity"], "prefs": prefs.clean(target)}
+        arc.control({"level": target["intensity"], "prefs": prefs.clean(target)})
+    arc.control(m)
+    shows.set_song_settings(arc.use_song_settings)
+    if current is not None and current.file and ("prefs" in m or "level" in m):
+        shows.change_settings(current.file, {"intensity": arc.level, **arc.prefs})
+    shows.set_shape(arc.plan_shape(), {"intensity": arc.level, **arc.prefs})
+    return True
+
+
+def follow_settings(arc: ShowArc, shows: TrackShows, deck) -> dict | None:
+    """Display the active song's settings; remember them as the fallback for the next unprepared song."""
+    if deck is None or not deck.file:
+        return None
+    target = shows.settings(deck.file)
+    if arc.level != target["intensity"] or arc.prefs != prefs.clean(target):
+        arc.control({"level": target["intensity"], "prefs": prefs.clean(target)})
+    base = shows.bases.get(deck.file)
+    return {
+        "deck": deck.deck, "track": deck_track(deck), "saved": base is not None,
+        "temporary": base is not None and target != base.record["settings"],
+        "error": shows.settings_errors.get(deck.file),
+        "token": shows.settings_token(deck.file),
+        "timecode": shows._timecode(deck.file),
+    }
+
+
 async def run(
     rig: dict,
     director: str | None,
@@ -295,6 +349,9 @@ async def run(
     feed = feedlib.Feed(rig, real, period)
     mixer, bands = Mixer(rig), Bands()
     arc = ShowArc(rig)  # the night: its stages and the operator's knobs
+    shows.set_song_settings(arc.use_song_settings)
+    shows.set_shape(arc.plan_shape(), {"intensity": arc.level, **arc.prefs})
+    settings_deck = None
     room = RoomLights(rig)
     dj_spots = DjSpots(rig)  # the lights on the DJ (engine/djspot.py)
     pad_taps = PadTaps(shows)  # the expressive pads: taps that train the song's show (show/padlive.py)
@@ -303,7 +360,8 @@ async def run(
     def on_message(m: dict):
         if m.get("type") == "arc":
             was_running = arc.started is not None
-            arc.control(m)
+            if not settings_control(m, arc, shows, listener.decks, settings_deck):
+                return
             if not was_running and arc.started is not None:
                 room.start()
             elif was_running and arc.started is None:
@@ -374,8 +432,7 @@ async def run(
                 heard.sort(key=lambda d: -d.vol)
                 on_deck = [d.file for d in listener.decks.values() if d.file] if alive else []
                 shows.follow((d.file for d in heard if d.file), on_deck)
-                if alive:  # newly saved sections and genres, without restarting the show
-                    shows.apply_saved(set(on_deck), {d.file for d in heard if d.file})
+                shows.apply_saved(set(on_deck), {d.file for d in heard if d.file})
                 if fetcher := getattr(listener, "fetcher", None):
                     fetcher.prefer(d.title for d in heard)
 
@@ -531,9 +588,15 @@ async def run(
                     states, i, t = {eid: State() for eid in ids}, 0, 0.0
                     pad_taps.playing(None, 0.0, 1.0, 0, now)
                     looks.playing(None, "", "", None)
+                settings_deck = deck if parts else next((d for d in heard if d.file), None)
+                if settings_deck is None and alive:
+                    settings_deck = next(
+                        (d for d in sorted(listener.decks.values(), key=lambda d: d.deck) if d.file), None
+                    )
+                settings_song = follow_settings(arc, shows, settings_deck)
                 wall = time.time()
                 shows.repertoire.set_night(arc.started)  # Start Night: the repertoire's memory starts again
-                shows.set_shape(arc.plan_shape())  # calmer heads, fewer look changes (rebuilt in the background)
+                shows.set_shape(arc.plan_shape(), {"intensity": arc.level, **arc.prefs})
                 shows.set_lightshow(arc.lightshow)
                 shows.set_named(arc.named)  # the DJ's named show (every track rebuilt in its style, in the background)
                 arc.timecode = bool(parts) and used == SHOW_PIECE
@@ -574,7 +637,7 @@ async def run(
                         "phrase": i,
                         "decks": decks,
                         "bp": round(b + ph, 3),
-                        "arc": {**arc.snapshot(wall), "room": room.snapshot(),
+                        "arc": {**arc.snapshot(wall), "settings_song": settings_song, "room": room.snapshot(),
                                 **replan_status(shows, waiting, deck.deck if parts else None, t)},
                         **({"link": listener.status()} if remote else {}),
                         **({"guard": guard} if guard else {}),

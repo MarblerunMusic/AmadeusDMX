@@ -451,12 +451,33 @@ the selected deck. This cache is not a user-made show and must never be treated 
   - [x] File playback and DJ decks use matching saved shows without directing; shared blanks use temporary rules,
     and the existing automatic path remains for songs without a saved show. Damaged saved shows report errors
     rather than generating replacements. Independent role looks and cross-rig adaptation remain.
-- [ ] Add a performance checkbox above the Night preferences to use each pre-programmed song's own settings. The
+- [x] Add a performance checkbox above the Night preferences to use each pre-programmed song's own settings. The
   exact saved settings use the saved show without regeneration. Live changes apply to that song only; the next
   pre-programmed song returns to its own settings. A song without a saved show uses the last used settings.
+  Windows live DJ performance has *Use each song's saved settings*, on by default and remembered between sessions.
+  The Night card displays the deck/song the controls apply to, its saved or temporary status and any failed change.
+  *Restore song settings* returns that song to its saved choices. Turning the checkbox off applies the displayed
+  Night settings to all songs; turning it on resets prepared songs to their own settings. Timecode uses its own show
+  and disables intensity/preference controls while it is preparing or playing. Automatic songs snapshot the
+  last-used settings when their show is loaded, keeping them while another deck plays; live changes are scoped to them too.
+  File playback still loads its saved settings directly.
 - [ ] For changed live settings, derive a temporary show using the saved show as its base; revert to the saved
   show when settings match. Do not write live changes to the saved show. Define responsiveness and behavior while
   any temporary recalculation is running, including two decks and rapid setting changes.
+  - [x] Shared saved shows derive temporary intensity, movement and sequencing from retained source decisions,
+    then keep manual choices and temporary rules fallback for blanks. Matching settings use the exact saved plan
+    without shaping its preferences a second time. Each prepared song has independent settings before deck mixing.
+    The last-used intensity is preserved even while Ambience rests it.
+  - [x] Coalesce rapid changes into at most one queued/running preference job per song; obsolete builds do not take
+    over. Keep the current show while the latest one is built, then use the existing next-phrase transition.
+    Explicit failures keep the current engine and permit restoring/retrying settings. Unloaded songs do no further
+    preference work; unloading clears live overrides, and reloading restores the song's own settings.
+  - [x] Scope Windows intensity/preference messages to the displayed deck, title and unique load token.
+    Reject messages from a replaced song, another copy with the same title, or an earlier load. Timecode remains
+    independent, and live changes never add saved-show revisions. Older source-less shows remain playable unchanged
+    but explicitly reject temporary settings changes.
+  - [ ] Support temporary Ambience on manually edited lighting: the existing resolver rejects edits to an ambience
+    look. Unedited shows can switch Ambience temporarily; unsupported changes report an error and keep playing.
 - [x] Make show-arc use opt-in/off by default as agreed, with a safe migration for current users. When enabled on
   a pre-programmed song, adjust lighting directions around the saved reference without changing section timing or
   labels and without saving the temporary result. Discard temporary adaptations on unload.
@@ -465,6 +486,11 @@ the selected deck. This cache is not a user-made show and must never be treated 
   live correction for future performances; define deck scope with the user before implementation.
 - [ ] Verify first load, next load, matching/different preferences, toggle behavior, arc on/off, deck overlap,
   unloading, live genre corrections, fallback and restart, including changes while a song is playing.
+  - [x] Automated coverage for exact saved playback, absolute temporary preferences, manual Off and rules-filled
+    blanks, two independent deck engines and their rendered DMX mix, toggle/restore, coalesced mid-build changes,
+    failures/retry, stale load tokens, unload/reload, last-used Ambience intensity and toggle persistence.
+    Existing timecode and standalone saved-file playback regressions remain covered.
+  - [ ] Complete the live genre/director controls and broader arc/cross-rig/role-specific validation.
 
 ### 6. End-to-end validation and release
 
@@ -479,8 +505,16 @@ the selected deck. This cache is not a user-made show and must never be treated 
 
 - Independent complete looks for the three mover, wash and spotlight roles, from directors through saved playback.
 - Broader capability/safety coverage, stable rig identity and explicit cross-rig/moved-copy recovery.
-- Per-song live settings controls, complete temporary-settings responsiveness and live genre/director corrections.
+- Live genre/director corrections, temporary Ambience with manual edits, and broader arc/cross-rig validation.
 - Ambience editing, fully reviewed reanalysis/reset remapping, and final large-library/accessibility validation.
+
+### Latest validation note
+
+- 211 directly affected Python checks and 56 C# controls/protocol/localization tests passed; the Windows build is
+  clean. Saved-show and timecode checks cover the new song-settings workflow.
+  Three cinematic/model-only tests currently construct an incomplete `TrackShows`
+  stub without `wall_only`; they fail identically on the pre-session commit. They are not disabled or weakened.
+  GUI testing and the remaining end-to-end checklist are still required.
 
 ## Original request
 
