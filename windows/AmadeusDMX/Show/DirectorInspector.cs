@@ -161,7 +161,7 @@ public sealed class DirectorInspector(AppModel model)
             UI.Text(label is null ? Director.Value(d, key) : label(d[key])).Secondary()), Confidence(d, key)));
 
     bool Scoped(Hello h) => model.Feed.Arc?.SettingsSong is { Token.Length: > 0, Timecode: false } song
-        && song.Track == h.Title && song.Token == h.LiveToken && h.Written.Count == 0 && h.Program.Length == 0;
+        && song.Token == h.LiveToken && h.Written.Count == 0 && h.Program.Length == 0;
 
     bool Editable(Hello h, string field) => Scoped(h) && h.LightingFields.Any(f => f.Name == field);
 
