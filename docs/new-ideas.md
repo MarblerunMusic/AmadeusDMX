@@ -161,8 +161,9 @@ prepared lighting, and check items only after implementation and verification.
 - 354 connected Python ownership/Room/saved-playback/moment/feedback/editor/source/release-note tests and
   117 native editor/protocol/localization checks pass. Runtime transport tests use a real isolated loopback
   HTTP/UDP service without lighting hardware. Ruff and the Windows build pass with zero compiler warnings/errors.
-- Publish the final fresh development build separately from prior/running builds. Close the existing app before
-  launching it; a second app is not launched by the agent because startup stops leftover engines.
+- Published development build 0.1.1052 from `02aefad` in a fresh session output folder. Its executable reports
+  file version 0.1.1052.1052 and points to this checkout. Close the existing app before launching it; a second
+  app was not launched by the agent because startup stops leftover engines.
 - Only the explicit operator acceptance item above remains. Prior missing-wedding-fixture baseline failures
   are not fixed, hidden or weakened by this roadmap; main remains untouched.
 
