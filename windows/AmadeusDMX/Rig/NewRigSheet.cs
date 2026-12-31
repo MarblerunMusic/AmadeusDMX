@@ -142,7 +142,7 @@ public sealed class NewRigSheet(AppModel model)
             finally { deferral.Complete(); }
         };
         Pick(RigTemplate.Club);
-        await _dialog.ShowAsync();
+        await Dialogs.Show(_dialog);
     }
 
     Border TemplateCard(RigTemplate t)
@@ -273,7 +273,7 @@ public sealed class MountPromptSheet(AppModel model, string rig, string set)
                        false, () => { _dialog?.Hide(); model.Section = Section.Rig; }),
                 UI.HStack(8, _error.Grow(), _spinner)).Frame(width: 480),
         };
-        await _dialog.ShowAsync();
+        await Dialogs.Show(_dialog);
     }
 
     Button Choice(string symbol, string title, string text, bool prominent, Action action)

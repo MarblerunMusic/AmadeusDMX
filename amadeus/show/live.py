@@ -390,6 +390,9 @@ async def run(
     shows.set_shape(arc.plan_shape(), {"intensity": arc.level, **arc.prefs})
     settings_deck = None
     room = RoomLights(rig)
+    if not wall_only:
+        room.start(fade_on_music=False)
+        feed.set_hello(feedlib.hello(None, [], rig, real, title="", director=director))
     dj_spots = DjSpots(rig)  # the lights on the DJ (engine/djspot.py)
     pad_taps = PadTaps(shows)  # the expressive pads: taps that train the song's show (show/padlive.py)
     looks = LookLog(listener=shows.repertoire.played)  # every phrase played, written down; the repertoire counts

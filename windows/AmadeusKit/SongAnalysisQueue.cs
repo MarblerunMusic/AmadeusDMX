@@ -14,6 +14,8 @@ public sealed record SongAnalysisItem(string Path, SongAnalysisState State, stri
 
 public sealed record SongPreparationProgress(string Stage, int? Percent);
 
+public sealed record SongAnalysisSong(string Path, SongAnalysisState State, IReadOnlyList<SongAnalysisItem> Steps);
+
 internal interface ISongAnalysisJob : IDisposable
 {
     Task<string?> Completion { get; }
@@ -43,6 +45,28 @@ public sealed class SongAnalysisQueue
     public bool StopRequested { get { lock (_gate) return _stopRequested; } }
     public string? StopError { get; private set; }
     public bool CanRetry => !IsRunning && _items.Any(item => item.State is SongAnalysisState.Failed or SongAnalysisState.Cancelled);
+
+    public static IReadOnlyList<SongAnalysisSong> Summarize(IEnumerable<SongAnalysisItem> items) =>
+        items.GroupBy(item => item.Path, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            .Select(group =>
+            {
+                var steps = group.ToArray();
+                var state = steps.Any(step => step.State == SongAnalysisState.Running) ? SongAnalysisState.Running
+                    : steps.Any(step => step.State == SongAnalysisState.Queued) ? SongAnalysisState.Queued
+                    : steps.Any(step => step.State == SongAnalysisState.Failed) ? SongAnalysisState.Failed
+                    : steps.Any(step => step.State == SongAnalysisState.Cancelled) ? SongAnalysisState.Cancelled
+                    : SongAnalysisState.Complete;
+                return new SongAnalysisSong(group.Key, state, steps);
+            }).ToArray();
+
+    public async Task WaitForCompletion()
+    {
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void ChangedState() { if (!IsRunning) settled.TrySetResult(); }
+        Changed += ChangedState;
+        try { ChangedState(); await settled.Task; }
+        finally { Changed -= ChangedState; }
+    }
 
     public void Start(Workspace workspace, IEnumerable<string> paths, IEnumerable<SongPreparationKind>? kinds = null)
     {

@@ -73,7 +73,7 @@ public sealed class AddFixturesView(AppModel model, RigEditorModel editor)
             finally { spinner.Visible(false); }
         };
         modes.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = _key is not null && modes.SelectedItem is string;
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && _key is { } key && modes.SelectedItem is string mode)
+        if (await Dialogs.Show(dialog) == ContentDialogResult.Primary && _key is { } key && modes.SelectedItem is string mode)
             editor.AddFixtures(key, mode, (int)Math.Clamp(double.IsNaN(count.Value) ? 4 : count.Value, 1, 48));
     }
 }

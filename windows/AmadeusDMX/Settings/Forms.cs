@@ -2,6 +2,7 @@
 // sections on cards with a header above and a footer below, rows of a label and its control (LabeledContent),
 // and the alerts and confirmation dialogs the Mac shows (ContentDialog here). Built on Shared/UI.cs.
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 
 namespace AmadeusDMX;
 
@@ -160,12 +161,51 @@ public static class Dialogs
 
     /// One ContentDialog at a time per window: WinUI refuses a second one while another is open.
     static readonly SemaphoreSlim One = new(1, 1);
+    public static bool IsOpen => One.CurrentCount == 0;
 
     public static async Task<ContentDialogResult> Show(ContentDialog d)
     {
         await One.WaitAsync();
-        try { return await d.ShowAsync(); }
+        try
+        {
+            var focusCancel = d.DefaultButton == ContentDialogButton.Close && d.PrimaryButtonText.Length > 0;
+            if (focusCancel) d.DefaultButton = ContentDialogButton.None;
+            if (d.PrimaryButtonText.Length > 0)
+                d.PrimaryButtonStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+            void Arrange(ContentDialog sender, ContentDialogOpenedEventArgs args)
+            {
+                var primary = DialogButton(sender, "PrimaryButton");
+                var secondary = DialogButton(sender, "SecondaryButton");
+                var close = DialogButton(sender, "CloseButton");
+                if (primary is not null && close is not null
+                    && VisualTreeHelper.GetParent(primary) is FrameworkElement footer
+                    && ReferenceEquals(footer, VisualTreeHelper.GetParent(close)))
+                {
+                    footer.FlowDirection = FlowDirection.RightToLeft;
+                    foreach (var button in new[] { close, secondary, primary }.OfType<Button>())
+                    {
+                        button.FlowDirection = sender.FlowDirection;
+                        button.TabIndex = ReferenceEquals(button, close) ? 0 : ReferenceEquals(button, secondary) ? 1 : 2;
+                    }
+                }
+                else if (sender.PrimaryButtonText.Length > 0 && sender.CloseButtonText.Length > 0)
+                    CrashLog.Write("Amadeus DMX", new InvalidOperationException("The native dialog footer could not be arranged."),
+                        "arranging confirmation buttons");
+                if (focusCancel) close?.Focus(FocusState.Programmatic);
+            }
+            d.Opened += Arrange;
+            try { return await d.ShowAsync(); }
+            finally { d.Opened -= Arrange; }
+        }
         finally { One.Release(); }
+    }
+
+    static Button? DialogButton(DependencyObject parent, string name)
+    {
+        if (parent is Button button && button.Name == name) return button;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            if (DialogButton(VisualTreeHelper.GetChild(parent, i), name) is { } found) return found;
+        return null;
     }
 
     /// Opens a folder in File Explorer, with a file selected (the Mac's "Show in Finder").

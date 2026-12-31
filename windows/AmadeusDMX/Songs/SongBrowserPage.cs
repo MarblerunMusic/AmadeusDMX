@@ -512,7 +512,19 @@ public sealed class SongBrowserPage
         }
         try
         {
-            var inspection = await SongLightingBatch.Inspect(workspace, paths, selection, Progress, cancellation.Token);
+            var inspecting = new SongPreparationDialog(root, L("Checking song lighting"), paths, cancellation.Cancel);
+            var checkedFailures = new List<SongLightingFailure>();
+            var inspection = await inspecting.Run(view => SongLightingBatch.Inspect(workspace, paths, selection,
+                (index, total, path) => { Progress(index, total, path); view.Start(path, L("Checking song lighting")); },
+                cancellation.Token, (path, error) =>
+                {
+                    view.Set(path, error is null ? SongAnalysisState.Complete : SongAnalysisState.Failed, error ?? "");
+                    if (error is not null)
+                    {
+                        checkedFailures.Add(new(path, error));
+                        _lightingFailures = checkedFailures.ToArray();
+                    }
+                }));
             _lightingFailures = inspection.Failures;
             if (inspection.Candidates.Count == 0)
             {
@@ -536,13 +548,27 @@ public sealed class SongBrowserPage
             if (workspace != _model.Workspace || selection != _model.SongLightingTarget.Selection
                 || _model.EngineRunning || _model.Feed.State == FeedState.Connected)
                 throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
-            var result = await SongLightingBatch.Generate(workspace, inspection, selection,
-                settings with { Environment = _model.EngineEnvironment }, Progress, cancellation.Token, path =>
+            var preparing = new SongPreparationDialog(root, L("Generating lighting…"),
+                inspection.Candidates.Select(candidate => candidate.Path), cancellation.Cancel, betweenSongs: true);
+            var generated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var result = await preparing.Run(async view =>
+            {
+                var result = await SongLightingBatch.Generate(workspace, inspection, selection,
+                settings with { Environment = _model.EngineEnvironment },
+                (index, total, path) => { Progress(index, total, path); view.Start(path, L("Generating lighting…")); },
+                cancellation.Token, path =>
                 {
+                    generated.Add(path);
+                    view.Set(path, SongAnalysisState.Complete, "");
                     if (_isLoaded && workspace == _model.Workspace && selection == _model.SongLightingTarget.Selection
                         && _rows.TryGetValue(path, out var rows))
                         foreach (var row in rows) row.ShowGenerated(settings.Regular, settings.Timecode);
-                });
+                }, (path, error) => view.Set(path, SongAnalysisState.Failed, error));
+                foreach (var candidate in inspection.Candidates)
+                    if (!generated.Contains(candidate.Path) && !result.Failures.Any(failure => failure.Path == candidate.Path))
+                        view.Set(candidate.Path, SongAnalysisState.Cancelled, "");
+                return result;
+            });
             _lightingFailures = result.Failures;
             _preparationNotice = result.Stopped
                 ? L("Lighting preparation stopped: {0} saved, {1} skipped or failed. Check preparation errors before retrying.", result.Completed, result.Failures.Count)
@@ -695,8 +721,12 @@ public sealed class SongBrowserPage
                 _preparationNotice = L("Song preparation could not start because the show or workspace changed.");
                 return;
             }
-            if (retryInstruments is null) _model.SongAnalysis.Start(workspace, files, kinds);
-            else _model.SongAnalysis.RetryUnfinished();
+            await SongPreparationDialog.RunQueue(root, _model.SongAnalysis,
+                retryInstruments is null ? files : _model.SongAnalysis.Items.Select(item => item.Path).ToArray(), () =>
+            {
+                if (retryInstruments is null) _model.SongAnalysis.Start(workspace, files, kinds);
+                else _model.SongAnalysis.RetryUnfinished();
+            });
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested)
         {
@@ -730,7 +760,8 @@ public sealed class SongBrowserPage
             _queueStatus.Text = L("Song preparation could not start because the show or workspace changed.");
             return;
         }
-        _model.SongAnalysis.DownloadModel(workspace);
+        await SongPreparationDialog.RunQueue(root, _model.SongAnalysis, [""],
+            () => _model.SongAnalysis.DownloadModel(workspace));
     }
 
     void StopAnalysis()
@@ -752,7 +783,8 @@ public sealed class SongBrowserPage
         var unfinished = queue.Items.Where(item => item.State is SongAnalysisState.Failed or SongAnalysisState.Cancelled).ToList();
         if (unfinished.All(item => item.Kind == SongPreparationKind.ModelDownload))
         {
-            queue.RetryUnfinished();
+            if (_prepareButton?.XamlRoot is { } root)
+                await SongPreparationDialog.RunQueue(root, queue, [""], queue.RetryUnfinished);
             return;
         }
         var instruments = unfinished.Where(item => item.Kind == SongPreparationKind.Instruments)
@@ -818,7 +850,7 @@ public sealed class SongBrowserPage
         _retryButton.IsEnabled = CanPrepare && queue.Workspace == _model.Workspace && queue.CanRetry;
         if (_lightingCancellation is not null)
         {
-            _queueProgress.Visibility = Visibility.Visible;
+            _queueProgress.Visibility = Visibility.Collapsed;
             _queueProgress.Maximum = Math.Max(1, _lightingTotal);
             _queueProgress.Value = Math.Min(_lightingDone, _lightingTotal);
             _queueStatus.Text = _lightingMessage ?? L("Preparing song lighting…");
@@ -827,7 +859,7 @@ public sealed class SongBrowserPage
         var current = queue.Items.FirstOrDefault(item => item.State == SongAnalysisState.Running);
         var done = queue.Items.Count(item => item.State == SongAnalysisState.Complete);
         var failures = queue.Items.Where(item => item.State == SongAnalysisState.Failed).ToList();
-        _queueProgress.Visibility = queue.IsRunning && queue.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _queueProgress.Visibility = Visibility.Collapsed;
         _queueProgress.Maximum = Math.Max(1, queue.Items.Count);
         _queueProgress.Value = done + failures.Count;
         var downloadingModel = queue.Items.Count == 1 && queue.Items[0].Kind == SongPreparationKind.ModelDownload;
@@ -871,7 +903,7 @@ public sealed class SongBrowserPage
                 : " " + L("Last error in {0}: {1}", System.IO.Path.GetFileName(failed.Path), DisplayError(failed.Error));
     }
 
-    static string DisplayError(string? error) => error switch
+    internal static string DisplayError(string? error) => error switch
     {
         "The instrument separation model is not available locally. Use Download instrument model while online." =>
             L("The instrument separation model is not available locally. Use Download instrument model while online."),

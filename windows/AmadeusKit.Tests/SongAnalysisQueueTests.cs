@@ -128,12 +128,15 @@ public sealed class SongAnalysisQueueTests
         var jobs = new List<Job>();
         var queue = new SongAnalysisQueue((_, _) => { var job = new Job(); jobs.Add(job); return job; });
         queue.Start(workspace.Ws, ["first.wav", "next.wav"]);
+        var settled = queue.WaitForCompletion();
+        Assert.False(settled.IsCompleted);
         Assert.True(queue.StopAndWait());
         Assert.True(jobs[0].Stopped);
         await Until(queue, () => !queue.IsRunning);
         Assert.Single(jobs);
         Assert.True(queue.WasStopped);
         Assert.All(queue.Items, item => Assert.Equal(SongAnalysisState.Cancelled, item.State));
+        await settled.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     [Fact]
@@ -143,13 +146,53 @@ public sealed class SongAnalysisQueueTests
         var job = new Job { FailStop = true };
         var queue = new SongAnalysisQueue((_, _) => job);
         queue.Start(workspace.Ws, ["song.wav"]);
+        var settled = queue.WaitForCompletion();
         Assert.False(queue.StopAndWait());
         Assert.Equal("cannot stop", queue.StopError);
         Assert.True(queue.IsRunning);
+        Assert.False(settled.IsCompleted);
         job.FailStop = false;
         Assert.True(queue.StopAndWait());
         await Until(queue, () => !queue.IsRunning);
         Assert.Null(queue.StopError);
+        await settled.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public void SongSummaryDoesNotCheckOffAnUnfinishedInstrumentStep()
+    {
+        var progress = new SongPreparationProgress("instruments", 37);
+        SongAnalysisItem[] items =
+        [
+            new("song.wav", SongAnalysisState.Failed, "audio error"),
+            new("song.wav", SongAnalysisState.Running, Kind: SongPreparationKind.Instruments, Progress: progress),
+        ];
+        var song = Assert.Single(SongAnalysisQueue.Summarize(items));
+        Assert.Equal(SongAnalysisState.Running, song.State);
+        Assert.Equal("audio error", song.Steps[0].Error);
+        Assert.Equal(progress, song.Steps[1].Progress);
+        Assert.Equal(SongAnalysisState.Queued, Assert.Single(SongAnalysisQueue.Summarize(
+            [items[0] with { State = SongAnalysisState.Complete }, items[1] with { State = SongAnalysisState.Queued }])).State);
+    }
+
+    [Fact]
+    public void SongSummaryRetainsCompletedWorkAndFailuresAfterCancellation()
+    {
+        SongAnalysisItem[] items =
+        [
+            new("done.wav", SongAnalysisState.Complete),
+            new("bad.wav", SongAnalysisState.Failed, "model unavailable", SongPreparationKind.Instruments),
+            new("done.wav", SongAnalysisState.Complete, Kind: SongPreparationKind.Instruments),
+            new("bad.wav", SongAnalysisState.Cancelled),
+            new("partial.wav", SongAnalysisState.Complete),
+            new("partial.wav", SongAnalysisState.Cancelled, Kind: SongPreparationKind.Instruments),
+        ];
+        var songs = SongAnalysisQueue.Summarize(items);
+        Assert.Equal(["done.wav", "bad.wav", "partial.wav"], songs.Select(song => song.Path));
+        Assert.Equal([SongAnalysisState.Complete, SongAnalysisState.Failed, SongAnalysisState.Cancelled],
+            songs.Select(song => song.State));
+        Assert.Equal("model unavailable", songs[1].Steps[0].Error);
+        Assert.Equal(SongAnalysisState.Complete, songs[2].Steps[0].State);
     }
 
     [Fact]

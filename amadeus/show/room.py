@@ -83,7 +83,7 @@ class RoomLights:
         self.armed = False
         self.fade: tuple[float, float, dict[str, float]] | None = None
 
-    def start(self) -> None:
+    def start(self, *, fade_on_music: bool = True) -> None:
         self.shared = {
             "color": list(self.config[0] if self.config else DEFAULT_LOOK[0]),
             "brightness": self.config[1] if self.config else 0.0,
@@ -93,7 +93,7 @@ class RoomLights:
             if self.valid[fid] else {}
             for fid, fixture in self.fixtures.items()
         }
-        self.fade, self.armed = None, True
+        self.fade, self.armed = None, fade_on_music
 
     def music(self, now: float) -> None:
         if self.armed:
@@ -138,7 +138,7 @@ class RoomLights:
                        or not 0 <= v <= 1 for v in values)):
                 raise ValueError(f"Invalid Room {key}")
         self.advance(now)
-        self.fade = None
+        self.fade, self.armed = None, False
         target = self.shared if fid is None else self.overrides[fid]
         for key in keys:
             if change[key] is None:

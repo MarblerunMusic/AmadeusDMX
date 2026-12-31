@@ -536,7 +536,7 @@ public sealed class RigMenu(AppModel model, RigEditorModel editor)
             XamlRoot = root, Title = L("Rename the Rig"), Content = field, PrimaryButtonText = L("Rename"), CloseButtonText = L("Cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };
-        if (await d.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await Dialogs.Show(d) != ContentDialogResult.Primary) return;
         var (old, to) = (model.EditingRig, field.Text);
         Run(async () =>
         {

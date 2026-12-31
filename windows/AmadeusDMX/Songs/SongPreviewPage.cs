@@ -409,9 +409,19 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             return;
         }
         var activity = model.BeginSongActivity(L("Loading song…"));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_cancellation.Token);
         try
         {
-            var result = await SongPreview.Read(workspace, path, _cancellation.Token);
+            if (_timeline.XamlRoot is not { } root) throw new InvalidOperationException(L("Could not open the confirmation dialog."));
+            var progress = new SongPreparationDialog(root, L("Loading song…"), [path], cancellation.Cancel);
+            var result = await progress.Run(async view =>
+            {
+                view.Start(path, L("Loading song…"));
+                var read = await SongPreview.Read(workspace, path, cancellation.Token);
+                view.Set(path, read.Form == "error" ? SongAnalysisState.Failed : SongAnalysisState.Complete,
+                    read.Form == "missing" ? L("Audio analysis is not cached. Prepare this song to see its phrases.") : read.Error ?? "");
+                return read;
+            });
             if (_cancellation.IsCancellationRequested) return;
             if (workspace != model.Workspace)
             {
@@ -449,7 +459,10 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             Draw();
             InvalidateLighting();
         }
-        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (!_closed) _status.Text = L("Song loading cancelled. Return to songs and open it again.");
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
                                   or InvalidOperationException or JsonException)
         {
@@ -788,8 +801,16 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
             started = true;
             _editStatus.Text = L("Generating lighting…");
-            await SongLighting.Generate(workspace, path, snapshot, confirmed.Sections, selection, opened,
-                settings with { Environment = model.EngineEnvironment });
+            using var stop = new CancellationTokenSource();
+            var progress = new SongPreparationDialog(root, L("Generating lighting…"), [path], stop.Cancel, betweenSongs: true);
+            await progress.Run(async view =>
+            {
+                view.Start(path, L("Generating lighting…"));
+                var result = await SongLighting.Generate(workspace, path, snapshot, confirmed.Sections, selection, opened,
+                    settings with { Environment = model.EngineEnvironment });
+                view.Set(path, SongAnalysisState.Complete, "");
+                return result;
+            });
             if (!_closed)
                 _editStatus.Text = L("Lighting saved.");
         }
@@ -886,18 +907,29 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         var activity = model.BeginSongActivity(L("Filling selected lighting…"));
         UpdateScope();
         RefreshLightingPanel();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_cancellation.Token);
         try
         {
-            var operations = await SongLighting.Fill(workspace, path, snapshot, selection, draft.Data, sections, fields,
-                draft.Operations(), (_fillSettings ?? draft.Data.Settings) with { Environment = model.EngineEnvironment },
-                rules, _cancellation.Token);
+            var progress = new SongPreparationDialog(root, L("Filling selected lighting…"), [path], cancellation.Cancel);
+            var operations = await progress.Run(async view =>
+            {
+                view.Start(path, L("Filling selected lighting…"));
+                var result = await SongLighting.Fill(workspace, path, snapshot, selection, draft.Data, sections, fields,
+                    draft.Operations(), (_fillSettings ?? draft.Data.Settings) with { Environment = model.EngineEnvironment },
+                    rules, cancellation.Token);
+                view.Set(path, SongAnalysisState.Complete, L("Review your changes and choose Save lighting."));
+                return result;
+            });
             if (_closed || workspace != model.Workspace || selection != EditingSelection)
                 throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
             draft.Apply(operations);
             _editStatus.Text = L("Selected lighting filled. Review it and choose Save lighting.");
             Draw();
         }
-        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (!_closed) _editStatus.Text = L("Lighting fill cancelled; your changes are still open.");
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
                                   or InvalidOperationException or JsonException)
         {
@@ -944,8 +976,16 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             {
                 var opened = new SongLightingInfo(true, draft.Data.Rig, draft.Data.RigLabel, path,
                     draft.Data.Revision, draft.Data.Settings);
-                await SongLighting.Generate(workspace, path, snapshot, confirmed.Sections, selection, opened,
-                    settings with { Environment = model.EngineEnvironment });
+                using var stop = new CancellationTokenSource();
+                var progress = new SongPreparationDialog(root, L("Generating lighting…"), [path], stop.Cancel, betweenSongs: true);
+                await progress.Run(async view =>
+                {
+                    view.Start(path, L("Generating lighting…"));
+                    var result = await SongLighting.Generate(workspace, path, snapshot, confirmed.Sections, selection, opened,
+                        settings with { Environment = model.EngineEnvironment });
+                    view.Set(path, SongAnalysisState.Complete, "");
+                    return result;
+                });
             }
             else
                 await SongLighting.KeepSettings(workspace, path, snapshot, selection, draft.Data, settings);
@@ -1799,7 +1839,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     async Task AutoAnalyse()
     {
         if (_processing || _analysing || _leaving || _state is not { } state || _confirmed is not { } confirmed
-            || _snapshot is not { } snapshot || _data is not { } data || _workspace is not { } workspace || _selected.Count == 0) return;
+            || _snapshot is not { } snapshot || _data is not { } data || _workspace is not { } workspace
+            || _timeline.XamlRoot is not { } root || _selected.Count == 0) return;
         if (LightingDraftBlocksForm()) return;
         var selected = _selected.Order().ToArray();
         _analysing = true;
@@ -1807,15 +1848,26 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         var activity = model.BeginSongActivity(L("Analysing selected sections…"));
         if (_back is not null) _back.IsEnabled = false;
         _editStatus.Text = L("Analysing selected sections…");
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_cancellation.Token);
         try
         {
-            var names = await SongPreview.Reanalyse(workspace, path, snapshot,
-                selected.Select(i => state.Sections[i]).ToArray(), confirmed.Sections, state.Edits, state.Labels,
-                _cancellation.Token);
+            var progress = new SongPreparationDialog(root, L("Analysing selected sections…"), [path], cancellation.Cancel);
+            var names = await progress.Run(async view =>
+            {
+                view.Start(path, L("Analysing selected sections…"));
+                var result = await SongPreview.Reanalyse(workspace, path, snapshot,
+                    selected.Select(i => state.Sections[i]).ToArray(), confirmed.Sections, state.Edits, state.Labels,
+                    cancellation.Token);
+                view.Set(path, SongAnalysisState.Complete, "");
+                return result;
+            });
             if (_closed) return;
             Submit(SongFormEditor.Label(state, data.Automatic, snapshot.Duration, selected, names));
         }
-        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (!_closed) _editStatus.Text = L("Section analysis cancelled; your changes are still open.");
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
                                   or InvalidOperationException or JsonException)
         {

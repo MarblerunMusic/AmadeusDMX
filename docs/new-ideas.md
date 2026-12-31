@@ -29,24 +29,45 @@ prepared lighting, and check items only after implementation and verification.
 
 ### 2. Modal preparation progress
 
-- [ ] Reuse preparation jobs for analysis, instrument separation and lighting generation.
-- [ ] Show a modal song list, current-song progress, completed checks and explicit failures instead of the top bar.
-- [ ] Block other app actions while work runs; enable **Done** only when the queue has finished.
-- [ ] Provide **Cancel**, accurately distinguishing stopping between songs from cancellable current operations.
+- [x] Reuse preparation jobs for analysis, instrument separation and lighting generation.
+- [x] Show a modal song list, current-song progress, completed checks and explicit failures instead of the top bar.
+- [x] Block other app actions while work runs; enable **Done** only when the queue has finished.
+- [x] Provide **Cancel**, accurately distinguishing stopping between songs from cancellable current operations.
 - [ ] Preserve finished work, unsaved edits and failed-job details; verify close/cancel/retry and workspace changes.
+  The existing queue retains completed steps and retries only unfinished ones. Its modal groups steps by song,
+  shows real stage percentages when available, and waits for the worker to settle before enabling Done.
+  Lighting preflight and generation use separate modals around the existing settings confirmation, avoiding
+  nested dialogs. Generation cancellation finishes the active song before stopping; no estimated percentage
+  is invented. Editor loading, selected-section analysis, rules/AI fills and regeneration also use the modal.
+  Cancellation uses operation-local tokens so it does not disable the editor's later loading/saving.
+  Failures remain in the preparation queue or batch error list, including cancelled preflight checks.
+  Window/tray exit is blocked until the active dialog is closed, preventing an orphaned generation worker
+  or a second close-confirmation waiting on the dialog semaphore.
+  Automated queue/cancellation/retry, batch callbacks, stale requests and draft-preservation checks pass;
+  final mouse/keyboard/workspace GUI acceptance remains open.
 
 ### 3. Lighting-editor cleanup
 
-- [ ] Review toolbar grouping, section selection, role controls and settings/recovery actions.
-- [ ] Make the layout easier to scan at laptop sizes without hiding roles or losing scrolling and selection.
-- [ ] Preserve multi-section edits, fills, undo, explicit saving and unsaved-change protection.
+- [x] Review toolbar grouping, section selection, role controls and settings/recovery actions.
+- [x] Make the layout easier to scan at laptop sizes without hiding roles or losing scrolling and selection.
+- [x] Preserve multi-section edits, fills, undo, explicit saving and unsaved-change protection.
 - [ ] Verify keyboard navigation, accessible names, readable warnings and English/es-419 wording.
+  Save/Undo/Redo stay in the fixed header. Shorter fill rows, warnings and every fixture-role group scroll
+  together; saved settings, recovery, discard, reload and cross-rig copy are grouped in an expander.
+  Existing field/section selection and draft callbacks are unchanged. New progress labels include accessible
+  names and live announcements; visible new wording is translated into es-419. Laptop/keyboard GUI acceptance
+  still needs the user.
 
 ### 4. Confirmation buttons
 
-- [ ] Put unhighlighted **Cancel** on the left and the main action on the right.
-- [ ] Reuse the shared dialog mechanism; handle three-button dialogs and non-destructive default actions consistently.
+- [x] Put unhighlighted **Cancel** on the left and the main action on the right.
+- [x] Reuse the shared dialog mechanism; handle three-button dialogs and non-destructive default actions consistently.
 - [ ] Verify mouse, keyboard, Escape, Enter and screen-reader behavior without mirroring dialog content.
+  Only the native footer is reversed; labels and dialog content retain their original direction. Tab order
+  follows Cancel / secondary / primary. The main action uses the accent style, while destructive confirmations
+  focus Cancel without making it the highlighted default action. Non-destructive Enter defaults are preserved.
+  An unsupported native footer is logged rather than silently accepted. Native GUI acceptance remains open.
+  Rig/fixture editors, New Rig, DJ linking, OS2L settings and main-window dialogs now use the shared mechanism too.
 
 ### 5. Persistent DMX output
 
@@ -59,10 +80,17 @@ prepared lighting, and check items only after implementation and verification.
 
 ### 6. Immediate Room control
 
-- [ ] Make the configured Room look and controls available as soon as performance starts, before any song.
-- [ ] Preserve the desired Room behavior when a song stops/ends and respect manual changes.
+- [x] Make the configured Room look and controls available as soon as performance starts, before any song.
+- [x] Preserve the desired Room behavior when a song stops/ends and respect manual changes.
 - [ ] Integrate with persistent DMX ownership; keep Room isolated from automatic lighting and show blackout.
 - [ ] Verify startup, no-song operation, first song, stopped song, rig changes and safety limits.
+  Live startup now announces the real rig without a fabricated song and initializes the configured Room look.
+  Starting performance does not arm the optional Start Night music fade; explicit Start Night keeps that existing
+  behavior. Manual controls cancel pending automatic fades. A live-loop test verifies Room output and control
+  messages before any deck plays; further tests cover first music, stopping, master/group ceilings, incompatible
+  hardware, automatic-show exclusion and Show Blackout. LED-wall-only behavior remains unchanged.
+  Physical adapters and rig-change GUI acceptance still need verification. No second DMX sender was introduced:
+  always-on output outside performance remains a separate, unfinished dependency.
 
 ### 7. Special moments
 
@@ -85,24 +113,28 @@ prepared lighting, and check items only after implementation and verification.
 ### 9. Release and verification
 
 - [x] Add bilingual release notes for each implemented user-visible change.
-  Done for generation modes; continue for subsequent batches.
+  Done for generation modes and the modal/editor/dialog/Room batch; continue for subsequent batches.
 - [x] Run focused Python/native tests, localization checks and a Windows build for each completed batch.
-  Done for the first batch; repeat for subsequent batches.
+  Done for both implementation batches; repeat for subsequent batches.
 - [x] Record known baseline failures separately; publish a fresh test build without replacing a running app.
   First batch published as 0.1.1048 from `fa60087`; repeat for subsequent batches.
 - [ ] Obtain user verification before marking hardware/GUI acceptance complete.
 
 ## Current milestone
 
-- Implemented the complete regular/timecode generation-choice batch on `feature-new-ideas-generation`.
-- Published and verified test build 0.1.1048 in a fresh output folder; no running application was replaced.
-- 177 connected Python preparation/playback/persistence tests pass; six worker-dispatch/failure cases were rerun
-  after the final test update. All 76 native editor/protocol/batch/localization checks pass. Ruff and the Windows
-  build pass, with no compiler warnings or errors. Six release-note checks also pass.
-- Next: modal preparation progress, followed by editor/dialog cleanup. Persistent DMX/Room ownership, special
-  moments and live AI feedback remain explicitly planned above, not implemented by this batch.
-- Physical/GUI acceptance of the new mode chooser is still required. Prior missing-wedding-fixture failures from
-  the completed lighting-editor work are not fixed or hidden by this roadmap.
+- The user accepted the generation-choice batch (build 0.1.1048). Continue on the same reviewable
+  `feature-new-ideas-generation` branch; main remains untouched.
+- The second batch implements modal preparation, grouped/scrollable lighting controls, shared confirmation
+  footers and immediate Room operation before the first song.
+- 91 native queue/editor/batch/protocol/localization checks pass. The connected Python live/Room/LED-wall/
+  director/prepared-playback/release-note run passes (82 tests), including a real no-song live-loop test.
+  After the final startup-look update, all 40 focused Room/LED-wall/release-note checks and five localization
+  checks pass. Ruff and the Windows build pass with no compiler warnings or errors.
+- Next: persistent single-owner DMX outside performance, then durable special moments and whole-song AI
+  feedback. These are still genuinely unfinished, not checked off as part of the UI batch.
+- Final GUI/hardware acceptance of this batch remains open. Prior missing-wedding-fixture failures from the
+  completed lighting-editor work are not fixed or hidden by this roadmap. A second app was not launched for
+  GUI testing because its startup stops leftover engines, which could interrupt the user's running application.
 
 ## Original notes
 

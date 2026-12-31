@@ -615,12 +615,17 @@ public sealed class SongPreviewTests
             Task.FromResult(new SongLightingInfo(true, "rig", "set on rig",
                 path.StartsWith("shared") ? "shared" : path, path == "shared-a" ? "old" : null,
                 path == "shared-a" ? new SongLightingSettings(2, "auto", "auto", "off") : null));
+        var inspected = new List<(string Path, string? Error)>();
         var result = await SongLightingBatch.Inspect(workspace,
-            ["shared-a", "shared-b", "copy-a", "copy-b", "unanalysed"], selection, null, CancellationToken.None, Read, Inspect);
+            ["shared-a", "shared-b", "copy-a", "copy-b", "unanalysed"], selection, null, CancellationToken.None, Read, Inspect,
+            (path, error) => inspected.Add((path, error)));
         Assert.Equal(new[] { "shared-a", "copy-a", "copy-b" }, result.Candidates.Select(c => c.Path));
         Assert.Equal("old", result.Candidates[0].Info.Revision);
         Assert.Equal(1, result.Duplicates);
         Assert.Equal("unanalysed", Assert.Single(result.Failures).Path);
+        Assert.Equal(["shared-a", "shared-b", "copy-a", "copy-b", "unanalysed"], inspected.Select(item => item.Path));
+        Assert.All(inspected.Take(4), item => Assert.Null(item.Error));
+        Assert.Equal(result.Failures[0].Error, inspected[4].Error);
     }
 
     [Fact]
@@ -674,13 +679,18 @@ public sealed class SongPreviewTests
             path == "stale" ? Task.FromException<SongLightingGenerationResult>(new InvalidOperationException("changed"))
                 : Task.FromResult(new SongLightingGenerationResult(regular ? "saved" : null, regular, timecode));
         var generated = new List<string>();
+        var failed = new List<(string Path, string Error)>();
+        var notifications = new List<string>();
         var result = await SongLightingBatch.Generate(workspace, inspection, selection, settings, null, CancellationToken.None,
-            Generate, generated.Add);
+            Generate, path => { generated.Add(path); notifications.Add(path); },
+            (path, error) => { failed.Add((path, error)); notifications.Add(path); });
         Assert.Equal(1, result.Completed);
         Assert.False(result.Stopped);
         Assert.Equal(new[] { "missing", "stale" }, result.Failures.Select(f => f.Path));
         Assert.Equal(new[] { "good" }, generated);
         Assert.Equal("changed", result.Failures[1].Error);
+        Assert.Equal(("stale", "changed"), Assert.Single(failed));
+        Assert.Equal(["stale", "good"], notifications);
     }
 
     [Fact]

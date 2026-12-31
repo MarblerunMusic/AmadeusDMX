@@ -28,6 +28,6 @@ public static class Os2lSettingsSheet
                 e.Cancel = true;
             }
         };
-        await dialog.ShowAsync();
+        await Dialogs.Show(dialog);
     }
 }
