@@ -65,6 +65,8 @@ def test_version_one_database_retains_legacy_records_when_writing_new_records(tr
     db = tmp_path / "shows.db"
     legacy = saved.save(track, "rig", "shared", show, None, database=db)
     with sqlite3.connect(db) as connection:
+        connection.execute("DROP TABLE rig_identity")
+        connection.execute("PRAGMA user_version = 1")
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
     upgraded = copy.deepcopy(show)
     upgraded["version"] = 2
@@ -75,18 +77,20 @@ def test_version_one_database_retains_legacy_records_when_writing_new_records(tr
     restored = saved.restore(track, "rig", "shared", legacy.revision, current.revision, database=db)
     assert restored.data == show
     with sqlite3.connect(db) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
 def test_newer_database_format_is_never_modified(track, show, tmp_path):
     db = tmp_path / "shows.db"
     original = saved.save(track, "rig", "shared", show, None, database=db)
     with sqlite3.connect(db) as connection:
-        connection.execute("PRAGMA user_version = 2")
-    with pytest.raises(saved.UnsupportedShow, match="database version 2"):
+        connection.execute("PRAGMA user_version = 3")
+    with pytest.raises(saved.UnsupportedShow, match="database version 3"):
         saved.save(track, "rig", "shared", show, original.revision, database=db)
+    with pytest.raises(saved.UnsupportedShow, match="database version 3"):
+        saved.load(track, "rig", "shared", database=db)
     with sqlite3.connect(db) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
         assert connection.execute("SELECT revision FROM shows").fetchone()[0] == original.revision
 
 

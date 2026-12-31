@@ -214,6 +214,28 @@ def test_moving_a_boundary_keeps_the_right_sections_lighting(prepared):
     assert resolved[1].palette == resolved[2].palette == "cool"
 
 
+def test_relabelled_merge_keeps_original_start_lighting_and_archives_both_choices(prepared, tmp_path):
+    song, analysis, rig, record = prepared
+    record["edits"] = [
+        {"section": 0, "role": "shared", "values": {"palette": "warm", "head_light": "off"}},
+        {"section": 1, "role": "shared", "values": {"palette": "cool"}},
+    ]
+    first, second = record["sections"][:2]
+    assert first["name"] != second["name"]
+    sections = [{**first, "end": second["end"], "name": second["name"]}, *record["sections"][2:]]
+    for phrase in analysis.phrases[:2]:
+        phrase.manual_section = second["name"]
+    adapted = playback.adapt(record, analysis, song, rig, "test-v1", sections)
+    assert adapted["edits"] == [record["edits"][0]]
+    plan = playback.resolve(adapted, analysis, song, rig, "test-v1", current_sections=sections)
+    assert plan[0].palette == plan[1].palette == "warm"
+    assert plan[0].head_light == plan[1].head_light == "off"
+    track, database = edits.identify(song), tmp_path / "shows.sqlite3"
+    original = saved.save(track, "rig", "shared", record, None, database=database)
+    saved.save(track, "rig", "shared", adapted, original.revision, database=database)
+    assert saved.history(track, "rig", "shared", database=database) == [original]
+
+
 @pytest.mark.parametrize("name", ["verse", "chorus", "groove"])
 def test_reanalysis_or_reset_remapping_preserves_manual_lighting_by_time_not_old_section_name(prepared, name):
     song, analysis, rig, record = prepared

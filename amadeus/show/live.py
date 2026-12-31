@@ -213,6 +213,13 @@ def handover_s(old: tuple | None, new: tuple) -> float:
     return AMBIENCE_HANDOVER_S if slow else HANDOVER_S
 
 
+def plan_change_at(shows: TrackShows, file: str, old: tuple, new: tuple, t: float) -> float:
+    """Direct phrase edits must take over before the phrase they edit has ended."""
+    if getattr(old[2], "live_lighting_key", ()) != getattr(new[2], "live_lighting_key", ()):
+        return t
+    return next_phrase(new[1], t, allow_last=file in shows.genre_versions)
+
+
 def deck_track(deck) -> str:
     """The track on a deck as the apps show it."""
     if deck.file and not deck.stream and not (deck.artist and feedlib.COPY_ID.search(deck.file)):
@@ -537,8 +544,7 @@ async def run(
                         if deck.deck in waiting:
                             new, at, since_t = waiting[deck.deck]
                             if at is None:
-                                at, since_t = next_phrase(new[1], t, allow_last=deck.file in shows.live_controls
-                                                         or deck.file in shows.genre_versions), t
+                                at, since_t = plan_change_at(shows, deck.file, show, new, t), t
                                 waiting[deck.deck] = (new, at, since_t)
                             if t >= at or t < since_t - SWITCH_SEEK_S:
                                 del waiting[deck.deck]

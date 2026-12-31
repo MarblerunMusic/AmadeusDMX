@@ -88,7 +88,7 @@ def _choices(field: str, groups: list[dict], show: dict, rig: dict | None = None
     return ["auto", *values] if field == "move_clock" else values
 
 
-def _load(path: str | Path, snapshot: dict, selection: dict, cache: Path):
+def _load(path: str | Path, snapshot: dict, selection: dict, cache: Path, *, review: list[str] | None = None):
     original, track, song_edits, _, source = prepare_song._context(path, snapshot, cache)
     chosen = prepare_song._selection(selection)
     rig_id = saved.rig_identifier(chosen)
@@ -98,6 +98,12 @@ def _load(path: str | Path, snapshot: dict, selection: dict, cache: Path):
     if show is None:
         raise ValueError("Generate lighting for this song and rig before editing it.")
     analysis, sections = playback._current_form(original, source, cache, song_edits)
+    if review is not None:
+        review.extend(saved.outdated(show, playback.provenance(
+            analysis, original, rig, version("amadeus-dmx"), show.data["settings"]
+        )))
+        if show.data["sections"] != sections:
+            review.append("sections")
     show = playback.refresh(track, rig_id, scope, show, analysis, original, rig, version("amadeus-dmx"), sections)
     plan = playback.resolve(show.data, analysis, original, rig, version("amadeus-dmx"), current_sections=sections,
                             strict=False)
@@ -186,8 +192,11 @@ def recover_location(path: str | Path, snapshot: dict, location: str, revisions:
 
 
 def rig_copies(path: str | Path, snapshot: dict, selection: dict, cache: Path = paths.CACHE):
-    _, track, song_edits, _, _ = prepare_song._context(path, snapshot, cache)
-    current = saved.rig_identifier(prepare_song._selection(selection))
+    original, track, song_edits, _, source = prepare_song._context(path, snapshot, cache)
+    chosen = prepare_song._selection(selection)
+    current = saved.rig_identifier(chosen)
+    rig = load_rig(chosen)
+    analysis, sections = playback._current_form(original, source, cache, song_edits)
     records = saved.for_song(track, prepare_song._scope(track, song_edits))
     def label(identifier):
         if not identifier.startswith("["):
@@ -199,16 +208,73 @@ def rig_copies(path: str | Path, snapshot: dict, selection: dict, cache: Path = 
         if not isinstance(values, list) or any(not isinstance(value, str) or not value for value in values):
             raise ValueError("A saved lighting show's rig identifier is not supported.")
         if len(values) == 3 and values[0] == "set-rig":
-            return f"{values[1]} on {values[2]}"
+            return saved.rig_label(values)
         if len(values) == 2 and values[0] == "file":
             return values[1]
         raise ValueError("A saved lighting show's rig identifier is not supported.")
-    return [{"rig": identifier, "label": label(identifier), "revision": show.revision}
-            for identifier, show in records.items() if identifier != current]
+    result = []
+    for identifier, show in records.items():
+        if identifier == current:
+            continue
+        try:
+            data, review = _rig_copy(show.data, analysis, original, rig, sections)
+            target = data["provenance"]["rig"]
+            error = ""
+        except ValueError as exc:
+            review, error, target = [], str(exc), ""
+        result.append({"rig": identifier, "label": label(identifier), "revision": show.revision,
+                       "review": review, "error": error, "target": target})
+    return result
+
+
+def _rig_copy(record: dict, analysis, original: Path, rig: dict, sections: list[dict]) -> tuple[dict, list[str]]:
+    application = version("amadeus-dmx")
+    result = playback.adapt(record, analysis, original, rig, application, sections) or copy.deepcopy(record)
+    review = {"form"} if result != record else set()
+    provenance = playback.provenance(analysis, original, rig, application, result["settings"])
+    if record["provenance"]["rig"] != provenance["rig"]:
+        groups = playback._rig_features(rig)[2]
+        names = {group[key] for group in groups for key in ("name", "cls")}
+        effects, _ = _head_capabilities(rig)
+        roles = role_looks.describe(rig)
+        fields = set(editable_fields(rig))
+        if result["settings"]["ambience"] == "on":
+            fields = {field for field in fields if playback.ambient_field(*role_looks.split(field))}
+        for layer in ("generated", "source_generated"):
+            for decision in result.get(layer, []):
+                if decision["featured"] and decision["featured"] not in names:
+                    decision.update(grouping="unison", featured="", layer_split="none")
+                    review.add("featured")
+                if decision["beam_fx"] not in effects:
+                    decision["beam_fx"] = "open"
+                    review.add("beam_fx")
+                for role, look in decision.get("role_looks", {}).items():
+                    if role not in roles:
+                        continue
+                    for field in list(look):
+                        if field not in roles[role] or field == "beam_fx" and look[field] not in roles[role][field]:
+                            del look[field]
+                            review.add(f"{role}{role_looks.SEP}{field}")
+        for entry in result["edits"]:
+            role, values = entry["role"], entry["values"]
+            invalid_group = role == "shared" and values.get("featured") not in (None, "", *names)
+            for name in list(values):
+                field = name if role == "shared" else f"{role}{role_looks.SEP}{name}"
+                value = values[name]
+                if field not in fields or invalid_group and name in {"featured", "grouping", "layer_split"} \
+                        or value is not None and role_looks.text(value) not in _choices(
+                            field, groups, result, rig, roles
+                        ):
+                    del values[name]
+                    review.add(field)
+        result["edits"] = [entry for entry in result["edits"] if entry["values"]]
+        result["provenance"]["rig"] = provenance["rig"]
+    playback.resolve(result, analysis, original, rig, application, current_sections=sections, strict=False)
+    return result, sorted(review)
 
 
 def copy_rig(path: str | Path, snapshot: dict, selection: dict, source_rig: str, revision: str,
-             cache: Path = paths.CACHE):
+             cache: Path = paths.CACHE, *, target: str | None = None):
     original, track, song_edits, _, source = prepare_song._context(path, snapshot, cache)
     chosen = prepare_song._selection(selection)
     target_rig = saved.rig_identifier(chosen)
@@ -218,19 +284,21 @@ def copy_rig(path: str | Path, snapshot: dict, selection: dict, source_rig: str,
         raise saved.ShowConflict("The original lighting show changed. Open copying again.")
     rig = load_rig(chosen)
     analysis, sections = playback._current_form(original, source, cache, song_edits)
-    playback.resolve(show.data, analysis, original, rig, version("amadeus-dmx"),
-                     current_sections=sections, strict=False)
+    data, review = _rig_copy(show.data, analysis, original, rig, sections)
+    if review and target is None or target is not None and target != data["provenance"]["rig"]:
+        raise saved.ShowConflict("The destination rig changed. Open copying and review the changes again.")
     with edits._guard(track, None):
         if edits._load(track, None) != song_edits or prepare_song._selection(selection) != chosen \
                 or load_rig(chosen) != rig:
             raise saved.ShowConflict("The song, set or rig changed. Open copying again.")
-        return saved.copy_for_rig(track, source_rig, target_rig, scope, show)
+        return saved.copy_for_rig(track, source_rig, target_rig, scope, show, data=data)
 
 
 def open_editor(path: str | Path, snapshot: dict, selection: dict, cache: Path = paths.CACHE) -> dict:
     """Open a compatible saved show and describe supported controls and current choices."""
+    review = []
     original, _, _, _, chosen, rig_id, rig, _, show, analysis, sections, fields, mapping = _load(
-        path, snapshot, selection, cache
+        path, snapshot, selection, cache, review=review
     )
     baseline = copy.deepcopy(show.data)
     baseline["edits"] = []
@@ -258,9 +326,9 @@ def open_editor(path: str | Path, snapshot: dict, selection: dict, cache: Path =
         "rig_label": chosen.label,
         "revision": show.revision,
         "settings": show.data["settings"],
-        "review": list(saved.outdated(show, playback.provenance(
+        "review": list(dict.fromkeys([*review, *saved.outdated(show, playback.provenance(
             analysis, original, rig, version("amadeus-dmx"), show.data["settings"]
-        ))),
+        ))])),
         "fields": [control(field) for field in fields],
         "sections": [{
             field: {
@@ -554,10 +622,11 @@ def main() -> None:
             result = {"recovered": len(recovered)}
         elif set(request) == {"action", "snapshot", "selection"} and request["action"] == "rig_copies":
             result = {"copies": rig_copies(sys.argv[1], request["snapshot"], request["selection"])}
-        elif set(request) == {"action", "snapshot", "selection", "source_rig", "revision"} \
+        elif set(request) in ({"action", "snapshot", "selection", "source_rig", "revision"},
+                              {"action", "snapshot", "selection", "source_rig", "revision", "target"}) \
                 and request["action"] == "copy_rig":
             copied = copy_rig(sys.argv[1], request["snapshot"], request["selection"],
-                              request["source_rig"], request["revision"])
+                              request["source_rig"], request["revision"], target=request.get("target"))
             result = {"revision": copied.revision}
         elif set(request) == {"action", "snapshot", "selection", "rig", "expected", "fingerprint", "revision"} \
                 and request["action"] == "restore":

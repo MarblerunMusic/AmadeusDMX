@@ -65,6 +65,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     readonly Stack<SongFormState> _undo = [], _redo = [];
     bool _processing, _analysing, _generating, _leaving, _seeking, _saveFailed, _drawing, _drawQueued, _genreLoading;
     string? _followProblem;
+    bool _followedLighting;
     Task<bool>? _saveTask, _leaveTask, _scopeTask;
     Task? _saveDialogTask;
     int _dragIndex = -1;
@@ -1055,8 +1056,10 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 string.Join(", ", reviewed.Data.Review.Select(input => input switch
                 {
                     "analysis" => L("Analysis"), "beatgrid" => L("Beatgrid"), "rig" => L("Rig"),
-                    "application" => L("Version"), _ => input,
+                    "application" => L("Version"), "sections" => L("Sections"), _ => input,
                 })));
+        if (_lightingDraft?.Data.Review.Contains("sections") == true)
+            message += " " + L("Review remapped lighting: timing takes priority over section names, merges keep the first section's choices, and earlier lighting is available in history.");
         var selected = _lightingDraft is null || formDirty ? []
             : _selected.Where(index => index >= 0 && index < _lightingDraft.Data.Sections.Length).Order().ToArray();
         _lightingPanel.Show(_lightingDraft, selected, message, enabled,
@@ -1250,15 +1253,31 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         {
             var candidates = await SongLighting.RigCopies(workspace, path, snapshot, selection, _cancellation.Token);
             var choices = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(choices, L("Source lighting set and rig"));
             foreach (var candidate in candidates)
-                choices.Items.Add(new ComboBoxItem { Content = candidate.Label, Tag = candidate });
+                choices.Items.Add(new ComboBoxItem
+                {
+                    Content = candidate.Error.Length == 0 ? candidate.Label : $"{candidate.Label} — {candidate.Error}",
+                    Tag = candidate, IsEnabled = candidate.Error.Length == 0,
+                });
+            var review = UI.Text("", Font.Callout).Foreground(Tint.Orange).Wrap();
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(review,
+                Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
             var dialog = new ContentDialog
             {
                 XamlRoot = root, Title = L("Copy lighting from another rig"),
-                Content = UI.VStack(8, UI.Text(L("Choose the source set and rig. The original stays unchanged and an existing destination show is never replaced. Review the copied lighting for this venue."), Font.Callout).Wrap(), choices),
+                Content = UI.VStack(8, UI.Text(L("Choose the source set and rig. The original stays unchanged and an existing destination show is never replaced. Review the copied lighting for this venue."), Font.Callout).Wrap(), choices, review),
                 PrimaryButtonText = L("Copy lighting"), CloseButtonText = L("Cancel"), IsPrimaryButtonEnabled = false,
             };
-            choices.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = choices.SelectedItem is ComboBoxItem;
+            choices.SelectionChanged += (_, _) =>
+            {
+                dialog.IsPrimaryButtonEnabled = choices.SelectedItem is ComboBoxItem { IsEnabled: true };
+                review.Text = choices.SelectedItem is ComboBoxItem { Tag: SongLighting.RigCopy source }
+                    && source.Review.Length > 0
+                    ? L("This copy adapts these choices to the destination. Unsupported manual choices remain in the original: {0}",
+                        string.Join(", ", source.Review.Select(field => field == "form" ? L("Sections")
+                            : SongLightingPanel.FieldName(field)))) : "";
+            };
             if (candidates.Length == 0) _editStatus.Text = L("No saved lighting was found on another rig.");
             if (candidates.Length == 0 || await Dialogs.Show(dialog) != ContentDialogResult.Primary
                 || choices.SelectedItem is not ComboBoxItem { Tag: SongLighting.RigCopy source }) return;
@@ -1684,7 +1703,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             }
             if (formChanged)
                 _editStatus.Text = _followProblem is null
-                    ? L("Sections saved. Saved shows now follow them.")
+                    ? L("Sections saved. Saved shows now follow them.") + (_followedLighting ? " " +
+                        L("Review remapped lighting: timing takes priority over section names, merges keep the first section's choices, and earlier lighting is available in history.") : "")
                     : L("Sections saved, but the saved shows could not be updated: {0}", _followProblem);
             return true;
         }
@@ -1727,11 +1747,12 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     async Task FollowSections(Workspace workspace, SongEditSnapshot snapshot)
     {
         _followProblem = null;
+        _followedLighting = false;
         if (EditingSelection.Rig.Length == 0 || EditingSelection.Set.Length == 0 || !model.BeginLightingPreparation()) return;
         try
         {
             _editStatus.Text = L("Updating the saved shows…");
-            await SongLighting.Follow(workspace, path, snapshot,
+            _followedLighting = await SongLighting.Follow(workspace, path, snapshot,
                 EditingSelection, model.EngineEnvironment);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception

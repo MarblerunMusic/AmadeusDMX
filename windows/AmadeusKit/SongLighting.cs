@@ -103,7 +103,12 @@ public static class SongLighting
     public sealed record RigCopy(
         [property: JsonPropertyName("rig")] string Rig,
         [property: JsonPropertyName("label")] string Label,
-        [property: JsonPropertyName("revision")] string Revision);
+        [property: JsonPropertyName("revision")] string Revision)
+    {
+        [JsonPropertyName("review")] public string[] Review { get; init; } = [];
+        [JsonPropertyName("error")] public string Error { get; init; } = "";
+        [JsonPropertyName("target")] public string Target { get; init; } = "";
+    }
 
     public static async Task<RigCopy[]> RigCopies(Workspace workspace, string path, SongEditSnapshot snapshot,
         SongLightingSelection selection, CancellationToken cancellation)
@@ -116,7 +121,10 @@ public static class SongLighting
             throw new JsonException("Invalid lighting copy response.");
         var copies = items.Deserialize<RigCopy[]>() ?? throw new JsonException("Missing lighting copies.");
         if (copies.Any(item => item is null || string.IsNullOrWhiteSpace(item.Rig)
-            || string.IsNullOrWhiteSpace(item.Label) || string.IsNullOrWhiteSpace(item.Revision)))
+            || string.IsNullOrWhiteSpace(item.Label) || string.IsNullOrWhiteSpace(item.Revision)
+            || item.Review is null || item.Error is null || item.Target is null
+            || item.Error.Length == 0 && string.IsNullOrWhiteSpace(item.Target)
+            || item.Review.Any(string.IsNullOrWhiteSpace)))
             throw new JsonException("Invalid lighting copy candidates.");
         return copies;
     }
@@ -126,7 +134,7 @@ public static class SongLighting
     {
         var json = await SongPreview.Run(workspace, path, "amadeus.show.edit_song",
             JsonSerializer.Serialize(new { action = "copy_rig", snapshot, selection, source_rig = source.Rig,
-                revision = source.Revision }), cancellation);
+                revision = source.Revision, target = source.Target }), cancellation);
         using var document = JsonDocument.Parse(json);
         if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True
             || !document.RootElement.TryGetProperty("revision", out var revision)
@@ -178,16 +186,19 @@ public static class SongLighting
     }
 
     /// After the sections were saved: moves the regular show onto them and writes the timecode show again.
-    public static async Task Follow(Workspace workspace, string path, SongEditSnapshot snapshot,
+    public static async Task<bool> Follow(Workspace workspace, string path, SongEditSnapshot snapshot,
         SongLightingSelection selection, IReadOnlyDictionary<string, string>? environment = null)
     {
         var request = JsonSerializer.Serialize(new { action = "follow", snapshot, selection });
         var json = await SongPreview.Run(workspace, path, "amadeus.show.prepare_song", request, CancellationToken.None,
             environment);
         using var document = JsonDocument.Parse(json);
-        if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True)
+        if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True
+            || !document.RootElement.TryGetProperty("show", out var show)
+            || show.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             throw new JsonException("Invalid lighting update response.");
         ThrowTimecodeError(document.RootElement);
+        return show.GetBoolean();
     }
 
     static void ThrowTimecodeError(JsonElement response)

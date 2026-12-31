@@ -370,9 +370,12 @@ class TrackShows:
         if director == SHOW_PIECE:
             return AS_MADE, self._timecode(file)
         target = self.settings(file)
-        controls = tuple((index, tuple(sorted(fields.items())))
-                         for index, fields in sorted(self.live_controls.get(file, {}).items()))
+        controls = self._lighting_key(file)
         return self._shape(director, file), target["intensity"], prefs.key(target), self._timecode(file), controls
+
+    def _lighting_key(self, file: str) -> tuple:
+        return tuple((index, tuple(sorted(fields.items())))
+                     for index, fields in sorted(self.live_controls.get(file, {}).items()) if fields)
 
     def _reshape(self, file: str, retry: bool = False):
         """At most one queued/running preference job per song; it picks up the latest target."""
@@ -977,7 +980,9 @@ class TrackShows:
             t.daemon = True
             t.start()
         try:
-            return self._engine_of(file, a, played, director, options)
+            engine = self._engine_of(file, a, played, director, options)
+            engine.live_lighting_key = self._lighting_key(file)
+            return engine
         finally:
             for t in timers:
                 t.cancel()

@@ -523,6 +523,73 @@ def test_editor_reports_changed_rig_provenance_without_changing_saved_lighting(s
     assert saved.load(edits.identify(song), editor["rig"], "shared") == original
 
 
+def test_other_venue_copy_previews_adaptation_and_rejects_stale_destination(show_preparation, monkeypatch):
+    from amadeus.rig import store
+    from amadeus.rig.loader import load_rig
+    from amadeus.show import edit_song, playback, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    generated = prepare_song.generate(song, preview["snapshot"], preview["sections"],
+                                      settings, opened["rig"], None, cache)
+    data = generated.data
+    data["generated"][0].update(grouping="solo", featured="missing-group", beam_fx="gobo_spin")
+    data["source_generated"][0].update(grouping="solo", featured="missing-group", beam_fx="gobo_spin")
+    data = saved.edit_values(data, [0], "shared", {"beam_fx": "gobo_spin", "featured": "missing-group",
+                                                "grouping": "solo", "layer_split": "alternate"})
+    data = saved.edit_values(data, [1], "shared", {"grouping": "per_group", "featured": ""})
+    track = edits.identify(song)
+    original = saved.save(track, opened["rig"], "shared", data, generated.revision)
+    target = cache / "other-venue.json"
+    destination = json.loads(store.current().file.read_text(encoding="utf-8"))
+    for fixture in destination["fixtures"]:
+        if fixture["fixture"] == "beamz/fuze75b-beam":
+            fixture["fixture"] = "beamz/mhl-74-wash-7x10w-4in1-rgbw"
+    target.write_text(json.dumps(destination), encoding="utf-8")
+    monkeypatch.setattr(store, "current", lambda: store.Selection(file=target))
+    rig = load_rig(store.current())
+    rig["safety"]["master"] = 0.4
+    monkeypatch.setattr(edit_song, "load_rig", lambda _: rig)
+    candidate, = edit_song.rig_copies(song, preview["snapshot"], None, cache)
+    assert candidate["error"] == ""
+    assert {"beam_fx", "featured", "grouping", "layer_split"} <= set(candidate["review"])
+    rig["safety"]["master"] = 0.3
+    with pytest.raises(saved.ShowConflict, match="destination rig changed"):
+        edit_song.copy_rig(song, preview["snapshot"], None, candidate["rig"], candidate["revision"],
+                          cache, target=candidate["target"])
+    rig["safety"]["master"] = 0.4
+    copied = edit_song.copy_rig(song, preview["snapshot"], None, candidate["rig"], candidate["revision"],
+                               cache, target=candidate["target"])
+    assert saved.load(track, opened["rig"], "shared") == original
+    assert copied.data["edits"] == [{"section": 1, "role": "shared",
+                                   "values": {"grouping": "per_group", "featured": ""}}]
+    assert copied.data["generated"][0]["beam_fx"] == "open"
+    current, sections = playback._current_form(song, song, cache, edits.load_file(song))
+    plan = playback.resolve(copied.data, current, song, rig, "test", current_sections=sections, strict=False)
+    assert plan[0].grouping == "unison" and plan[0].featured == ""
+    from amadeus.engine import Engine
+
+    engine = Engine(current, plan, rig, real_output=False)
+    assert engine.dmx(engine.render(current.phrases[1].start + 2)[1])
+
+
+def test_open_editor_reviews_changed_sections_before_refresh_and_preserves_history(show_preparation, monkeypatch):
+    from amadeus.show import edit_song, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    original = prepare_song.generate(song, preview["snapshot"], preview["sections"],
+                                     settings, opened["rig"], None, cache)
+    sections = copy.deepcopy(original.data["sections"])
+    sections[0]["name"] = "chorus" if sections[0]["name"] != "chorus" else "verse"
+    current, _ = edit_song.playback._current_form(song, song, cache, edits.load_file(song))
+    current.phrases[0].manual_section = sections[0]["name"]
+    monkeypatch.setattr(edit_song.playback, "_current_form", lambda *args: (current, sections))
+    editor = edit_song.open_editor(song, preview["snapshot"], None, cache)
+    assert "sections" in editor["review"]
+    assert saved.history(edits.identify(song), opened["rig"], "shared") == [original]
+
+
 def test_copy_recovery_lists_lighting_and_rejects_changed_or_conflicting_shows(show_preparation):
     from amadeus.show import edit_song, prepare_song, saved
 

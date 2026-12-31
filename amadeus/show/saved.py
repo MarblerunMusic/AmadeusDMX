@@ -15,6 +15,7 @@ import stat
 import uuid
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, fields
+from functools import lru_cache
 from pathlib import Path
 
 from amadeus import paths
@@ -25,7 +26,7 @@ from amadeus.rig.store import Selection, safe_name
 from amadeus.show import prefs
 
 VERSION = 4
-DATABASE_VERSION = 1
+DATABASE_VERSION = 2
 DATABASE = paths.CONFIG / "lighting-shows.sqlite3"
 _DECISION_FIELDS = {field.name for field in fields(Decision)}
 _ROLES = {
@@ -321,7 +322,71 @@ def rig_identifier(selection: Selection) -> str:
         or safe_name(selection.rig) != selection.rig or safe_name(selection.set) != selection.set
     ):
         raise ValueError("A valid set and rig selection is required.")
-    return json.dumps(["set-rig", selection.set, selection.rig], separators=(",", ":"))
+    names, _ = _rig_identities()
+    return json.dumps(["set-rig", names.get(("set", selection.set), selection.set),
+                       names.get(("rig", selection.rig), selection.rig)], separators=(",", ":"))
+
+
+@lru_cache(maxsize=8)
+def _identity_index(path: Path, modified: int, size: int) -> tuple[dict, dict]:
+    with _database(path, write=False) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'rig_identity'").fetchone():
+            return {}, {}
+        rows = db.execute("SELECT kind, identity, label, name FROM rig_identity").fetchall()
+    return ({(kind, name): identity for kind, identity, _, name in rows if name is not None},
+            {(kind, identity): label if name is not None else f"{label} (archived)"
+             for kind, identity, label, name in rows})
+
+
+def _rig_identities() -> tuple[dict, dict]:
+    if not _exists(DATABASE):
+        return {}, {}
+    state = DATABASE.stat()
+    return _identity_index(DATABASE, state.st_mtime_ns, state.st_size)
+
+
+def rig_label(values: list[str]) -> str:
+    """Names remain presentation only once a venue or set has a durable identity."""
+    _, labels = _rig_identities()
+    return f"{labels.get(('set', values[1]), values[1])} on {labels.get(('rig', values[2]), values[2])}"
+
+
+@contextmanager
+def rig_name_change(kind: str, old: str, new: str | None):
+    """Bind legacy records to an immutable ID, holding the transaction across the file operation."""
+    if kind not in {"rig", "set"}:
+        raise ValueError("Choose a set or rig to rename.")
+    try:
+        with _database(DATABASE, write=True) as db:
+            row = db.execute("SELECT identity FROM rig_identity WHERE kind = ? AND name = ?", (kind, old)).fetchone()
+            identity = row[0] if row else "@" + uuid.uuid4().hex
+            try:
+                if row:
+                    db.execute("UPDATE rig_identity SET name = ?, label = ? WHERE kind = ? AND identity = ?",
+                               (new, new or old, kind, identity))
+                else:
+                    db.execute("INSERT INTO rig_identity (kind, identity, label, name) VALUES (?, ?, ?, ?)",
+                               (kind, identity, new or old, new))
+                position = 1 if kind == "set" else 2
+                for table in ("shows", "history", "damaged"):
+                    if not db.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
+                        continue
+                    for identifier, in db.execute(f"SELECT DISTINCT rig FROM {table}").fetchall():
+                        if not identifier.startswith('["set-rig",'):
+                            continue
+                        values = json.loads(identifier)
+                        if len(values) != 3 or values[position] != old:
+                            continue
+                        values[position] = identity
+                        target = json.dumps(values, separators=(",", ":"))
+                        db.execute(f"UPDATE {table} SET rig = ? WHERE rig = ?", (target, identifier))
+            except sqlite3.IntegrityError as exc:
+                raise ShowConflict(
+                    "This set or rig name conflicts with existing saved lighting. Nothing was replaced."
+                ) from exc
+            yield
+    finally:
+        _identity_index.cache_clear()
 
 
 @contextmanager
@@ -345,8 +410,14 @@ def _database(path: Path, *, write: bool):
                 "PRIMARY KEY (song, location, rig, revision))"
             )
             db.execute(f"PRAGMA user_version = {DATABASE_VERSION}")
-        elif version != DATABASE_VERSION:
+        elif version not in (1, DATABASE_VERSION):
             raise UnsupportedShow(f"Unsupported lighting show database version {version}: {path}")
+        if write:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS rig_identity (kind TEXT NOT NULL, identity TEXT NOT NULL, "
+                "label TEXT NOT NULL, name TEXT, PRIMARY KEY (kind, identity), UNIQUE (kind, name))"
+            )
+            db.execute(f"PRAGMA user_version = {DATABASE_VERSION}")
         yield db
 
 
@@ -612,13 +683,15 @@ def recover_location(track: edits.Track, source_path: str, expected: dict[str, S
 
 
 def copy_for_rig(track: edits.Track, source_rig: str, target_rig: str, scope: str, expected: SavedShow,
-                 *, database: Path | None = None) -> SavedShow:
+                 *, data: dict | None = None, database: Path | None = None) -> SavedShow:
     """Explicitly copy a show to a renamed rig identifier without replacing either rig's existing work."""
     source, target = _key(track, source_rig, scope), _key(track, target_rig, scope)
     if source == target:
         raise ValueError("Choose a different destination rig.")
     if not isinstance(expected, SavedShow):
         raise ValueError("A source lighting show snapshot is required.")
+    if data is not None:
+        _validate(data)
     path = DATABASE if database is None else Path(database)
     edits._check(track)
     if not _exists(path):
@@ -632,13 +705,14 @@ def copy_for_rig(track: edits.Track, source_rig: str, target_rig: str, scope: st
             raise ShowConflict("The original lighting show changed. Search again.")
         if _current(db, target) is not None:
             raise ShowConflict("The destination rig already has a lighting show for this song.")
+        raw = row[1] if data is None else json.dumps(data, ensure_ascii=False, allow_nan=False)
         revision = uuid.uuid4().hex
         db.execute(
             "INSERT INTO shows (song, location, rig, revision, data) VALUES (?, ?, ?, ?, ?)",
-            (*target, revision, row[1]),
+            (*target, revision, raw),
         )
         edits._check(track)
-    return _decode(revision, row[1])
+    return _decode(revision, raw)
 
 
 def for_song(track: edits.Track, scope: str, *, database: Path | None = None) -> dict[str, SavedShow]:

@@ -10,7 +10,7 @@ import pytest
 from amadeus import pipeline
 from amadeus.audio import edits, genre
 from amadeus.show import playback, saved, tracks
-from amadeus.show.live import director_control, next_phrase
+from amadeus.show.live import director_control, next_phrase, plan_change_at
 from tests.test_saved_show_live import live, settings_live  # noqa: F401
 from tests.test_saved_show_playback import prepared  # noqa: F401
 
@@ -52,6 +52,39 @@ def test_live_lighting_is_scoped_coalesced_and_never_changes_saved_shows(live, s
     assert state.shows.shows[state.file][1][0].palette == live.record["generated"][0]["palette"]
     assert saved.load(edits.identify(live.song), "rig", "shared") == before
 
+
+def test_current_phrase_edit_and_restore_reach_rendered_dmx_before_the_next_phrase(live, settings_live):  # noqa: F811
+    state = settings_live
+    original = state.shows.shows[state.file]
+    decision = original[1][0]
+    t = decision.start + 2
+    before = original[2].dmx(original[2].render(t)[1])
+    for field, value in (("palette", "neon"), ("par_base", "full")):
+        assert _control(state, phrase=0, start=decision.start, end=decision.end, field=field, value=value)
+    state.settle()
+    corrected = state.shows.shows[state.file]
+    at = plan_change_at(state.shows, state.file, original, corrected, t)
+    playing = corrected if t >= at else original
+    assert at == t
+    assert playing[2].dmx(playing[2].render(t)[1]) != before
+    assert _control(state, restore=True)
+    state.settle()
+    restored = state.shows.shows[state.file]
+    assert plan_change_at(state.shows, state.file, corrected, restored, t) == t
+    assert restored[2].dmx(restored[2].render(t)[1]) == before
+    assert saved.load(edits.identify(live.song), "rig", "shared").data == live.record
+
+
+def test_preferences_keep_phrase_handover_after_an_earlier_live_lighting_edit(settings_live):  # noqa: F811
+    state = settings_live
+    decision = state.shows.shows[state.file][1][0]
+    assert _control(state, phrase=0, start=decision.start, end=decision.end, field="palette", value="neon")
+    state.settle()
+    old = state.shows.shows[state.file]
+    state.shows.change_settings(state.file, {**state.shows.settings(state.file), "movement": "flowing"})
+    state.settle()
+    t = decision.start + 2
+    assert plan_change_at(state.shows, state.file, old, state.shows.shows[state.file], t) == next_phrase(old[1], t)
 
 @pytest.mark.parametrize("change", [
     {"token": "older-load"}, {"track": "another-song"}, {"deck": True},

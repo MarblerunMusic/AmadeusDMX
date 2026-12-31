@@ -116,17 +116,48 @@ class _Kind:
     def delete(self, name: str):
         if len(self.names()) <= 1:
             raise SystemExit(f"Can't delete the only {self.noun}")
-        self.path(name).unlink(missing_ok=True)
-        if self.active() == name:
-            self.switch(self.names()[0])
+        from amadeus.show import saved
+
+        path = self.path(name)
+        original = path.read_bytes()
+        active = self.active()
+        active_text = self.active_file.read_bytes() if self.active_file.exists() else None
+        try:
+            with saved.rig_name_change(self.noun, name, None):
+                path.unlink()
+                if active == name:
+                    self.switch(self.names()[0])
+        except BaseException:
+            path.write_bytes(original)
+            if active_text is not None:
+                self.active_file.write_bytes(active_text)
+            else:
+                self.active_file.unlink(missing_ok=True)
+            print(f"Could not delete {self.noun} {name}; its configuration and lighting were retained.", flush=True)
+            raise
 
     def rename(self, old: str, new: str) -> str:
         new = safe_name(new)
         if new in self.names():
             raise SystemExit(f"A {self.noun} '{new}' already exists")
-        self.path(old).rename(self.path(new))
-        if self.active_file.exists() and self.active_file.read_text(encoding="utf-8").strip() == old:
-            self.active_file.write_text(new + "\n", encoding="utf-8")
+        from amadeus.show import saved
+
+        source, target = self.path(old), self.path(new)
+        active_text = self.active_file.read_bytes() if self.active_file.exists() else None
+        moved = False
+        try:
+            with saved.rig_name_change(self.noun, old, new):
+                source.rename(target)
+                moved = True
+                if active_text is not None and active_text.decode("utf-8").strip() == old:
+                    self.active_file.write_text(new + "\n", encoding="utf-8")
+        except BaseException:
+            if moved:
+                target.rename(source)
+            if active_text is not None:
+                self.active_file.write_bytes(active_text)
+            print(f"Could not rename {self.noun} {old}; its configuration and lighting were retained.", flush=True)
+            raise
         return new
 
 

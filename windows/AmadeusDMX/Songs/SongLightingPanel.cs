@@ -26,7 +26,7 @@ sealed class SongLightingPanel
         _save = UI.Button(L("Save lighting"), save);
         _recover = UI.Button(L("Recover previous lighting…"), recover);
         _copy = UI.Button(L("Copy lighting from another rig…"), copy)
-            .Tooltip(L("Choose a source show explicitly. Copying never replaces an existing destination show; incompatible shows are rejected."));
+            .Tooltip(L("Choose a source show explicitly and review unsupported choices before copying. Existing destination shows are never replaced; unusable shows are rejected."));
         _discard = UI.Button(L("Discard lighting changes…"), discard);
         _reload = UI.Button(L("Retry loading"), reload);
         _undo = UI.Button(L("Undo lighting"), () => { _draft?.Undo(); Render(); _changed(); });

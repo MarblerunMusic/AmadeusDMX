@@ -33,8 +33,8 @@ including manual lighting. The reserved space in the existing song editor is the
 - [`tracks.py`](../amadeus/show/tracks.py), [`pipeline.py`](../amadeus/pipeline.py), and
   [`timecode documentation`](timecode.md) cover existing generation, live loading and caches. A cached automatic
   show must not be mistaken for a deliberately pre-programmed show.
-- The Director inspector shows per-phrase choices, including palette, intensity, PAR effects, mover path, formation,
-  aim, colour, beam and other rig-dependent effects; it currently displays rather than edits them. The Night card's
+- The Director inspector shows and temporarily edits per-phrase choices, including palette, intensity, PAR effects,
+  mover path, formation, aim, colour, beam and other rig-dependent effects. The Night card's
   Preferences are Movement, Sequencing and Ambience. Other Night controls, such as intensity, named shows and arc
   controls, are separate from those preferences. The inspector now offers temporary, displayed-deck/load-scoped
   lighting corrections and an optional remembered genre correction for automatic regular shows.
@@ -291,7 +291,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
 
 ### 2. Durable pre-programmed show foundation
 
-- [ ] Define a versioned, durable per-song/per-rig show record: explicit pre-programmed status, saved generation
+- [x] Define a versioned, durable per-song/per-rig show record: explicit pre-programmed status, saved generation
   settings, selected section intervals, generated decisions and a separate user-edit layer. Specify validation,
   provenance and compatibility with the current song-ID/shared/independent-copy model.
   - [x] Add an internal versioned show store, separate from analysis caches and Timecode Shows. It records the
@@ -300,20 +300,24 @@ the selected deck. This cache is not a user-made show and must never be treated 
     retained as a choice. Room is not an editable show role.
   - [x] Copy shared records when the song editor makes a tagged or untagged copy independent, without replacing
     existing independent work. Tagged IDs follow moves; untagged independent records remain location-specific.
-  - [x] Define unambiguous internal identifiers for a set on a rig and for a legacy combined rig file. A rename
-    still changes the identifier: explicit copying preserves the original and refuses to replace a destination show.
+  - [x] Define unambiguous internal identifiers for a set on a rig and for a legacy combined rig file. Named sets
+    and rigs acquire immutable identities on rename/delete, migrating current, historical and quarantined records
+    without changing their payloads or revisions. Repeated renames keep the identity; deletion archives it so a
+    recreated name does not inherit old shows. Filesystem failures and identity conflicts roll back.
+    Combined-file paths still require explicit copying. Database schema 2 reads and upgrades schema 1; older apps
+    reject the newer schema rather than writing inconsistent name-keyed records.
   - [x] Snapshot the actual audio bytes, analysis, beatgrid, rig, fixture definitions, application version and
     generation settings for the internal resolver. File paths are excluded so unchanged files can move. A tag
     rewrite changes the audio bytes and conservatively requires review; preserving playback through tagging still
     needs an audio-content identity independent of metadata.
-  - [ ] Connect the store to the editor and generation, define stable rig identifiers and calculate provenance
+  - [x] Connect the store to the editor and generation, define stable rig identifiers and calculate provenance
     from the actual analysis, form, beatgrid, rig and application version. Validate all generated decisions and
     map the final capability-aware role controls before using stored data for output.
     - [x] Connect durable records to generation, the Windows editor and performance. Version 4 records add optional
       role looks; versions 1, 2 and 3 remain readable with neutral defaults and unchanged output. Version 3 records
       distinguish the settings that shaped the retained source lighting from the current saved settings; versions
-      1 and 2 remain readable. Explicit compatible-rig copying is available in Windows; automatic stable rig
-      identity through renames remains outstanding.
+      1 and 2 remain readable. Named-rig identity now follows renames, and Windows offers explicit capability-aware
+      copying with a pre-copy review. It never automatically chooses another venue's lighting.
 - [x] Distinguish blank/missing from a deliberately selected None/Off in every applicable field. Define completeness
   only for relevant, available roles and fields; do not turn an omitted value into an accidental blackout or success.
   - [x] Shared editor fields distinguish generated inheritance, explicit blank and Off/None. Blank drafts play
@@ -334,7 +338,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
       reject the restore. Older versions can still need review against the current song or rig.
     - [x] Opening section lighting compares the actual current inputs with saved provenance and names changed
       inputs without discarding generated decisions, manual edits or prior revisions.
-- [ ] Define and test matching, explicit recovery and invalidation for moved songs, shared and independent copies,
+- [x] Define and test matching, explicit recovery and invalidation for moved songs, shared and independent copies,
   changed sections or beatgrids, analysis, fixture roles, rigs, settings and application versions. Preserve manual
   edits and warn or request review when their timing or meaning no longer matches.
   - [x] Provide internal, explicit recovery of an untagged copy's shows at a chosen old location, checking all
@@ -345,9 +349,12 @@ the selected deck. This cache is not a user-made show and must never be treated 
     Windows copy-edit recovery optionally recovers that chosen old location's lighting too. Source revisions are
     rechecked and destination conflicts reject the entire lighting copy. Section JSON and lighting SQLite recovery
     are separate transactions: partial/unconfirmed lighting recovery is explicitly reported, not called success.
-    Empty editing venues also offer an explicitly chosen compatible other-rig show. The source remains intact,
-    and an existing destination is never replaced. Incompatible rig/form copies fail rather than approximate.
-- [ ] Build a shared path that resolves a complete saved show to actual lighting decisions and output. Verify the
+    Empty editing venues also offer an explicitly chosen other-rig show. Unsupported beam effects become Open;
+    unavailable featured groups become unison, and unavailable manual controls are removed from the copy only.
+    The source remains intact and the UI previews affected choices before copying. Destination changes invalidate
+    the preview; source revisions and destination conflicts are checked transactionally. Unsupported programs or
+    unresolvable forms are shown as unavailable sources, never silently replaced by newly generated lighting.
+- [x] Build a shared path that resolves a complete saved show to actual lighting decisions and output. Verify the
   complete saved show is available immediately on load, without waiting for show generation; report unavailable
   audio, data or unsupported settings rather than claiming instant playback.
   - [x] Add an internal resolver for shared decisions, with explicit incompatibility and missing-audio errors.
@@ -370,11 +377,13 @@ the selected deck. This cache is not a user-made show and must never be treated 
     settings twice. Re-read the current form and check the show revision again after building the engine. This is now
     available to live playback. File playback and DJ decks prefer saved lighting without directing or separating
     again; live adaptation is read-only. Engine construction still takes time, so instant playback is not promised.
-  - [ ] Connect this restricted resolver to live playback; support independent role looks, section
+  - [x] Connect this restricted resolver to live playback; support independent role looks, section
     boundaries inside a phrase, incomplete-draft fallback and the remaining safety and compatibility cases.
     - [x] Resolve and play role looks, including applicable blank rules fallback, explicit shared inheritance and
       whole-role Off, without changing the saved record. Source shaping also derives temporary role preferences;
       section-scoped Off cannot carry into another section when the arc holds a look.
+    - [x] Prepare phrase-aligned analysis at the user's boundaries before resolution, without adding extra visible
+      song sections. Incomplete-draft fallback stays offline and temporary; unsupported programs report errors.
 - [x] Keep existing Timecode Show generation and storage separate from the user-made show; ensure enabling or
   regenerating timecode cannot overwrite the user's main show. The per-song switch selects the timecode path when on;
   when off, follow the normal pre-programmed-show/fallback rules.
@@ -459,7 +468,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
   AI needs a connection, model, key or paid service.
   Fill settings have Intensity, Movement and Sequencing. Ambience is excluded because it replaces the whole
   program, rather than filling chosen fields. Online fills require explicit confirmation about OpenAI charges.
-- [ ] Provide draft editing, undo/redo, save and unsaved-change protection; apply edits only after saving. Define
+- [x] Provide draft editing, undo/redo, save and unsaved-change protection; apply edits only after saving. Define
   and test editing across split, merged, moved, reanalysed and reset song sections without losing user work.
   - [x] Add an internal multi-section manual-value operation that keeps unrelated choices, distinguishes explicit
     blank, Off and inherited values, validates the whole change, and uses the existing revision-checked store.
@@ -469,13 +478,16 @@ the selected deck. This cache is not a user-made show and must never be treated 
   - [x] Add internal split, move and merge transformations that carry manual choices with their sections, copy
     choices to both halves of a split and keep the first section's choices on merge. Generated decisions and
     provenance remain unchanged until compatibility is reviewed; revision history preserves the original.
-  - [ ] Connect those transformations to song-form edits and handle reanalysis and reset without losing choices.
+  - [x] Connect those transformations to song-form edits and handle reanalysis and reset without losing choices.
     - [x] Explicitly saved song-form changes refresh regular lighting and existing timecode shows. Splits copy
-      manual choices; merged sections retain the first matching section's choices. Playback does any needed
-      adaptation in memory without writing. Reanalysis/reset and ambiguous correspondence still need broader review.
+      manual choices; merged sections retain the first section's choices. Playback does any needed
+      adaptation in memory without writing.
     - [x] Regression checks cover renamed/reclassified analysed sections retaining manual palette and Off choices
-      on their original time interval without changing the source record. Split/move/merge coverage remains;
-      arbitrarily changed timing and ambiguous correspondence are still not fully reviewed.
+      on their original time interval without changing the source record. Retained timing edges take priority
+      over labels; greatest overlap and the earliest tie resolve remaining ambiguity. A relabeled merged interval
+      cannot take a later section's manual lighting just because its name matches. Opening a changed form captures
+      review warnings before refresh, and saving changed form also reports when saved lighting was followed;
+      earlier revisions retain both sections' original choices for recovery.
 - [x] Show the resulting lighting decisions, distinguish generated and manual values, and allow explicit revision
   or reset without erasing unrelated choices. Exercise the saved result through the lighting output pipeline.
   Shared controls show the generated values beside the current override. Explicit revision recovery and targeted
@@ -489,7 +501,8 @@ the selected deck. This cache is not a user-made show and must never be treated 
   deliberately pre-programmed show.
   - [x] File playback and DJ decks use matching saved shows without directing; shared blanks use temporary rules,
     and the existing automatic path remains for songs without a saved show. Damaged saved shows report errors
-    rather than generating replacements. Role looks and blanks also play without writing; cross-rig adaptation remains.
+    rather than generating replacements. Role looks and blanks also play without writing; cross-rig copying is
+    explicit and reviewed rather than an automatic live source selection.
 - [x] Add a performance checkbox above the Night preferences to use each pre-programmed song's own settings. The
   exact saved settings use the saved show without regeneration. Live changes apply to that song only; the next
   pre-programmed song returns to its own settings. A song without a saved show uses the last used settings.
@@ -532,7 +545,10 @@ the selected deck. This cache is not a user-made show and must never be treated 
   look; different files remain isolated. Genre corrections retain an explicitly chosen night-wide named style.
   Shared and role looks are temporary and phrase-scoped, with individual/all-lighting restore and coalesced
   background work. The current engine keeps playing during preparation; corrections can take over in the final
-  phrase. A genre correction affects automatic regular shows only and is remembered only when explicitly chosen.
+  phrase. Direct lighting edits and restores now take over as soon as ready, before the current phrase ends.
+  Preference-only changes retain their next-phrase handover, including after earlier direct edits. Rendered-DMX
+  regression tests prove the edit and restoration affect output without adding saved-show revisions.
+  A genre correction affects automatic regular shows only and is remembered only when explicitly chosen.
   Prepared, timecode, Ambience and other special programs reject unsupported live controls visibly. Unloading
   clears overrides; stale queued remembering cannot write a newly loaded song, and temporary genre analyses return
   to their original genre when restored/reused, including imported VirtualDJ lighting grids.
@@ -558,16 +574,26 @@ the selected deck. This cache is not a user-made show and must never be treated 
 
 ### Current remaining milestones
 
-- GUI verification of independent mover, wash and spotlight looks on the user's rigs; the connected implementation
-  and automated coverage are complete.
-- Stable rig identity through renames and automatic adaptation between incompatible venue rigs. Explicit
-  compatible other-rig copying and moved-copy lighting recovery are implemented; neither is automatic adaptation.
-- Broader capability/safety and arc/cross-rig validation, including real hardware and unsupported special programs.
-- Fully reviewed reanalysis/reset mapping when timing changes ambiguously, plus final large-library/accessibility
-  validation. Ambience now has deliberately limited editing, not arbitrary slow-program choreography editing.
+- The user confirms the show arc and most editor features work well in GUI testing. The newly fixed immediate
+  Director handover and rename/copy/remapping workflows still need their confirmation on the venue rigs.
+- Exhaustive physical capability/safety and arc/cross-rig testing remains, especially unsupported special programs.
+  Named identities and explicit reviewed cross-venue adaptation are implemented; live playback deliberately never
+  chooses another rig's show automatically. Ambience has limited editing, not arbitrary slow choreography editing.
+- Final large-library responsiveness and accessibility validation remain. Automated rendering and registry
+  measurements do not establish GUI latency or physical safety on every venue rig.
 
 ### Latest validation note
 
+- This finalization passes 377 connected Python checks, including legacy schema migration, current/history/
+  quarantine identity preservation, collision rollback, copied venue DMX, ambiguous relabeled merges and immediate
+  live edits/restoration. The 69 C# song-editor/protocol/localization checks pass; the Windows UI compiles without
+  warnings or errors. Two schema tests were updated to construct a real schema-1 database and reject future schema 3,
+  retaining their preservation assertions. No failing check was skipped or weakened.
+- An additional beam/fog/laser/strobe/arc run passes 112 checks and fails two wedding cases because the unchanged
+  fixture library lacks `chauvet-dj/freedom-h1`. Real hardware safety remains unverified. A temporary 1000-venue
+  identity registry measured 7.104 ms for its cold lookup and 0.0801 ms per cached lookup across 10,000 calls; this
+  does not measure song-library GUI responsiveness. The copy picker now has an accessible name and its review
+  changes are marked for polite screen-reader announcements; exhaustive accessibility testing remains.
 - This milestone passes 245 connected Python checks for editor, live, saved playback, recovery and role rendering,
   plus 69 C# song-editor/protocol/localization checks. Ruff passes and the Windows application builds with no
   warnings or errors. An additional beam/fog/laser/strobe run passes 99 checks and finds three existing wedding

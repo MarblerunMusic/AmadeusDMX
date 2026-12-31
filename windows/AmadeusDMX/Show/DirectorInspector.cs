@@ -222,7 +222,7 @@ public sealed class DirectorInspector(AppModel model)
         return ShowUI.FormSection(L("Live corrections"),
             song is not null ? UI.Text(L("Deck {0}: {1}", song.Deck, song.Track), Font.Caption).Secondary().Wrap() : null,
             ShowUI.Labeled(L("Genre"), genre), remember, restore,
-            UI.Text(L("Lighting changes are temporary for this load and take over at the next phrase. Saved shows are never overwritten."), Font.Caption).Secondary().Wrap(),
+            UI.Text(L("Lighting changes are temporary for this load and take over as soon as they are ready. Shared choices affect roles that inherit them. Saved shows are never overwritten."), Font.Caption).Secondary().Wrap(),
             string.IsNullOrEmpty(song?.Error) ? null : UI.Text(song.Error, Font.Caption).Foreground(Tint.Orange).Wrap(),
             h.LightingFields.Any(f => f.Name.Contains("__")) ? new Expander
             {

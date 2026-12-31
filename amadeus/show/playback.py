@@ -525,12 +525,11 @@ def adapt(
             old for old, previous in enumerate(old_sections)
             if previous["start"] < section["end"] and section["start"] < previous["end"]
         ]
-        matching = [old for old in overlapping if old_sections[old]["name"] == section["name"]] or overlapping
         # Retained edges identify moves and splits; a merged interval keeps the section at its original start.
-        old = max(matching, key=lambda old: (
+        old = max(overlapping, key=lambda old: (
             old_sections[old]["start"] == section["start"], old_sections[old]["end"] == section["end"],
             min(old_sections[old]["end"], section["end"]) - max(old_sections[old]["start"], section["start"]),
-        )) if matching else _covering(old_sections, (section["start"] + section["end"]) / 2)
+        )) if overlapping else _covering(old_sections, (section["start"] + section["end"]) / 2)
         manual += [{**copy.deepcopy(e), "section": index} for e in show["edits"] if e["section"] == old]
     settings = show["settings"]
     source_settings = show.get("source_settings", settings)

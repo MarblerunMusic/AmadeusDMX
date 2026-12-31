@@ -13,6 +13,10 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** **Director** lighting changes and *Restore lighting* now take effect as soon as ready, instead of waiting until the section you edited has ended. Night preference changes keep their existing transitions.
+- **Windows:** saved lighting now follows renamed sets and rigs, including earlier versions. Deleting and recreating a venue no longer reuses its old shows.
+- **Windows:** copying another venue's lighting now previews unsupported choices and adapts beam effects and groups for the destination. Originals stay intact, existing shows are never replaced, and changed destinations require a new review.
+- **Windows:** reanalysis keeps manual lighting anchored to section timing rather than matching names. Relabeled merges retain the first section's choices, with review warnings and earlier lighting available in history.
 - **Windows:** **Director** now lets you make temporary lighting corrections for the displayed deck and phrase, including independent roles, then restore them. Correct an automatic song's genre live, and choose whether to remember it; prepared shows are never overwritten.
 - **Windows:** temporary **Ambience** can now use your manually edited show while preserving its palette and Off choices. Saved Ambience shows offer limited palette, Off/steady heads, Off/fade PARs, fog and whole-role controls; their slow choreography stays automatic.
 - **Windows:** copy a compatible saved show from another rig into an empty editing venue, or optionally recover lighting with a moved copy's section edits. You choose the source; existing destination shows and original copies stay intact, and incomplete recovery is clearly reported.
@@ -152,6 +156,11 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - Between songs the app says your DJ software is connected, instead of showing how to set it up again.
 
 ### Español
+
+- **Windows:** los cambios de iluminación en **Director** y *Restaurar iluminación* ahora se aplican en cuanto están listos, sin esperar a que termine la sección que editaste. Los cambios de preferencias de la noche conservan sus transiciones.
+- **Windows:** la iluminación guardada ahora sigue a los sets y rigs cuando los renombras, incluidas sus versiones anteriores. Eliminar y volver a crear un lugar ya no reutiliza sus shows anteriores.
+- **Windows:** al copiar la iluminación de otro lugar, ahora puedes revisar las opciones no compatibles y adaptar los efectos de haz y los grupos al destino. Los originales se conservan, nunca se reemplazan shows existentes y los cambios del destino requieren otra revisión.
+- **Windows:** el reanálisis conserva la iluminación manual según los tiempos de las secciones, no sus nombres. Las uniones con otro nombre mantienen las opciones de la primera sección, con avisos de revisión y la iluminación anterior disponible en el historial.
 
 - **Windows:** **Director** ahora te permite hacer correcciones temporales de iluminación para el deck y la frase que ves, incluidos roles independientes, y luego restaurarlas. Corrige en vivo el género de una canción automática y elige si quieres recordarlo; tus shows preparados nunca se sobrescriben.
 - **Windows:** **Ambiente** temporal ahora puede usar tu show editado a mano y conservar su paleta y las opciones de apagado. Los shows de Ambiente guardados ofrecen controles limitados de paleta, cabezas apagadas o fijas, PARs apagados o con desvanecimiento, humo y roles completos; su coreografía lenta sigue siendo automática.
