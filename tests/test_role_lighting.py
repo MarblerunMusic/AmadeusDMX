@@ -83,6 +83,28 @@ def test_whole_role_off_survives_cues_and_only_affects_selected_section(prepared
     assert all(state.lit == 0 for state in chosen.render(5)[1].values())
 
 
+def test_temporary_ambience_retains_role_off_and_restores_the_manual_show_without_writing(prepared):
+    _, a, rig, record = prepared
+    record["edits"] = [
+        {"section": 0, "role": "primary_mover", "values": {"enabled": False}},
+        {"section": 0, "role": "primary_wash", "values": {"enabled": False}},
+        {"section": 0, "role": "shared", "values": {"palette": "cool"}},
+    ]
+    before = copy.deepcopy(record)
+    regular = resolved(prepared)
+    temporary = resolved(prepared, settings={**record["settings"], "ambience": "on"})
+    chosen = Engine(a, temporary, rig)
+    assert temporary[0].palette == "cool"
+    for t in (2, 5, 8):
+        states = chosen.render(t)[1]
+        assert all(states[eid].lit == states[eid].strobe_hz == 0 for eid in ("aura1", "flat1"))
+    assert chosen.render(temporary[1].start + 2)[1]["flat1"].lit > 0
+    assert resolved(prepared) == regular
+    rig["safety"]["master"] = 0
+    assert all(state.lit == 0 for state in chosen.render(5)[1].values())
+    assert record == before
+
+
 def test_role_generated_inherited_blank_and_manual_values_are_distinct(prepared, monkeypatch):
     _, _, _, record = prepared
     record["source_generated"][0]["role_looks"] = {"primary_wash": {"palette": "warm"}}

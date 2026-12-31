@@ -465,12 +465,16 @@ public sealed partial class Hello
     public string Program { get; init; } = "";
     /// The genre whose house style the plan follows: in a live set the set's genre, which can differ.
     public string Style { get; init; } = "";
+    public IReadOnlyList<string> Genres { get; init; } = [];
+    public IReadOnlyList<SongLightingField> LightingFields { get; init; } = [];
+    public string LiveToken { get; init; } = "";
     /// The pictures on the heads' gobo wheels; a frame's `gobo` points into this list.
     public IReadOnlyList<GoboPicture> Gobos { get; init; } = [];
 
     public static Hello From(JsonElement c) => new()
     {
         Track = J.Ref(c, "track", J.String) ?? "",
+        LiveToken = J.Ref(c, "live_token", J.String) ?? "",
         Duration = J.Val(c, "duration", J.Double) ?? 0,
         Bpm = J.Val(c, "bpm", J.Double) ?? 120,
         Director = J.Ref(c, "director", J.String) ?? "rules",
@@ -486,6 +490,9 @@ public sealed partial class Hello
         Trusses = J.Try(() => J.Ref(c, "trusses", J.ArrayOf(Truss.From))) ?? [],
         Genre = J.Try(() => J.Ref(c, "genre", J.String)) ?? "",
         GenreSource = J.Try(() => J.Ref(c, "genre_source", J.String)) ?? "",
+        Genres = J.Ref(c, "genres", J.ArrayOf(J.String)) ?? [],
+        LightingFields = J.Ref(c, "lighting_fields", J.ArrayOf(e =>
+            new SongLightingField(J.Req(e, "name", J.String), J.Req(e, "choices", J.ArrayOf(J.String))))) ?? [],
         Program = J.Try(() => J.Ref(c, "program", J.String)) ?? "",
         Style = J.Try(() => J.Ref(c, "style", J.String)) ?? "",
         Zones = J.Try(() => J.Ref(c, "zones", J.ArrayOf(Zone.From))) ?? [],
@@ -663,6 +670,8 @@ public sealed record LiveSongSettings
     public string? Error { get; init; }
     public string? Token { get; init; }
     public bool Timecode { get; init; }
+    public string? GenreChoice { get; init; }
+    public bool LightingTemporary { get; init; }
 
     public static LiveSongSettings From(JsonElement c) => new()
     {
@@ -671,6 +680,8 @@ public sealed record LiveSongSettings
         Error = J.Ref(c, "error", J.String),
         Token = J.Ref(c, "token", J.String),
         Timecode = J.Val(c, "timecode", J.Bool) ?? false,
+        GenreChoice = J.Ref(c, "genre_choice", J.String),
+        LightingTemporary = J.Val(c, "lighting_temporary", J.Bool) ?? false,
     };
 }
 

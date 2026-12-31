@@ -13,6 +13,10 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** **Director** now lets you make temporary lighting corrections for the displayed deck and phrase, including independent roles, then restore them. Correct an automatic song's genre live, and choose whether to remember it; prepared shows are never overwritten.
+- **Windows:** temporary **Ambience** can now use your manually edited show while preserving its palette and Off choices. Saved Ambience shows offer limited palette, Off/steady heads, Off/fade PARs, fog and whole-role controls; their slow choreography stays automatic.
+- **Windows:** copy a compatible saved show from another rig into an empty editing venue, or optionally recover lighting with a moved copy's section edits. You choose the source; existing destination shows and original copies stay intact, and incomplete recovery is clearly reported.
+- **Windows:** opening **Section lighting** now flags changed saved-show inputs without erasing your choices. Laser Off no longer marks unused movement and colour choices as missing.
 - **Windows:** choose an **Editing lighting** set and rig above the Songs list or in the song editor. Changing Show updates both selectors, but editing another venue never changes the active show. You can edit and save another venue's prepared lighting during performance; generation still waits until the show stops.
 - **Windows:** the song editor now explains when another application has exclusive control of your audio output and shows useful playback error details instead of an empty message.
 - **Windows:** fixed slower performance playback with independent fixture-role looks, especially on larger rigs, without changing your saved lighting or physical formations.
@@ -149,6 +153,10 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** **Director** ahora te permite hacer correcciones temporales de iluminación para el deck y la frase que ves, incluidos roles independientes, y luego restaurarlas. Corrige en vivo el género de una canción automática y elige si quieres recordarlo; tus shows preparados nunca se sobrescriben.
+- **Windows:** **Ambiente** temporal ahora puede usar tu show editado a mano y conservar su paleta y las opciones de apagado. Los shows de Ambiente guardados ofrecen controles limitados de paleta, cabezas apagadas o fijas, PARs apagados o con desvanecimiento, humo y roles completos; su coreografía lenta sigue siendo automática.
+- **Windows:** copia un show guardado compatible desde otro rig a un lugar de edición vacío, o recupera opcionalmente su iluminación junto con las ediciones de secciones de una copia movida. Tú eliges el origen; los shows de destino existentes y las copias originales se conservan, y se informa claramente si la recuperación quedó incompleta.
+- **Windows:** al abrir **Iluminación de secciones**, ahora ves si cambiaron los datos del show guardado, sin perder tus opciones. Apagar el láser ya no marca como faltantes sus opciones de movimiento y color que no se usan.
 - **Windows:** elige el set y el rig de **Editando iluminación** arriba de la lista de canciones o en el editor. Cambiar Show actualiza ambos selectores, pero editar otro lugar nunca cambia el show activo. Puedes editar y guardar la iluminación preparada de otro lugar durante una presentación; para generar iluminación, aún debes detener el show.
 - **Windows:** el editor de canciones ahora te avisa cuando otra aplicación tiene el control exclusivo de tu salida de audio y muestra detalles útiles de los errores de reproducción, en lugar de un mensaje vacío.
 - **Windows:** corregimos la reproducción lenta en vivo con looks independientes por rol, especialmente en rigs grandes, sin cambiar tu iluminación guardada ni las formaciones físicas.

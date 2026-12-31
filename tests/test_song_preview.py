@@ -458,6 +458,96 @@ def test_shared_lighting_editor_saves_selected_values_and_preserves_history(show
     assert restored.data["edits"][0]["values"] == {"dynamics": None}
 
 
+def test_ambience_editor_off_and_colour_controls_reach_output_and_keep_history(show_preparation):
+    from amadeus.show import edit_song, playback, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    original = prepare_song.generate(song, preview["snapshot"], preview["sections"],
+                                     {**settings, "ambience": "on"}, opened["rig"], None, cache)
+    editor = edit_song.open_editor(song, preview["snapshot"], None, cache)
+    assert {field["name"] for field in editor["fields"]} == {"palette", "head_light", "par_base"}
+    assert next(field["choices"] for field in editor["fields"] if field["name"] == "head_light") == ["steady", "off"]
+    edited = edit_song.save_editor(song, preview["snapshot"], None, editor["rig"], editor["revision"],
+                                  [{"sections": [0], "field": "palette", "inherit": False, "value": "warm"},
+                                   {"sections": [0], "field": "head_light", "inherit": False, "value": "off"}], cache)
+    assert saved.history(edits.identify(song), editor["rig"], "shared") == [original]
+    reopened = edit_song.open_editor(song, preview["snapshot"], None, cache)
+    assert reopened["sections"][0]["palette"]["value"] == "warm"
+    from amadeus.rig import store
+    from amadeus.rig.loader import load_rig
+    rig = load_rig(store.current())
+    current, sections = playback._current_form(song, song, cache, edits.load_file(song))
+    plan = playback.resolve(edited.data, current, song, rig, "test", current_sections=sections, strict=False)
+    assert plan[0].ambience and plan[0].head_light == "off" and plan[0].palette == "warm"
+    with pytest.raises(ValueError, match="not available"):
+        edit_song.save_editor(song, preview["snapshot"], None, editor["rig"], edited.revision,
+                             [{"sections": [0], "field": "movement", "inherit": False, "value": "bounce"}], cache)
+
+
+def test_explicit_copy_to_a_renamed_rig_keeps_the_source_and_refuses_replacement(show_preparation, monkeypatch):
+    from amadeus.rig import store
+    from amadeus.show import edit_song, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    original = prepare_song.generate(song, preview["snapshot"], preview["sections"],
+                                     settings, opened["rig"], None, cache)
+    target = cache / "renamed-rig.json"
+    target.write_bytes(store.current().file.read_bytes())
+    monkeypatch.setattr(store, "current", lambda: store.Selection(file=target))
+    choices = edit_song.rig_copies(song, preview["snapshot"], None, cache)
+    assert len(choices) == 1 and choices[0]["revision"] == original.revision
+    copied = edit_song.copy_rig(song, preview["snapshot"], None, choices[0]["rig"], choices[0]["revision"], cache)
+    assert copied.data == original.data and copied.revision != original.revision
+    assert saved.load(edits.identify(song), opened["rig"], "shared") == original
+    assert edit_song.open_editor(song, preview["snapshot"], None, cache)["revision"] == copied.revision
+    with pytest.raises(saved.ShowConflict, match="destination rig"):
+        edit_song.copy_rig(song, preview["snapshot"], None, choices[0]["rig"], choices[0]["revision"], cache)
+
+
+def test_editor_reports_changed_rig_provenance_without_changing_saved_lighting(show_preparation, monkeypatch):
+    from amadeus.rig import store
+    from amadeus.rig.loader import load_rig
+    from amadeus.show import edit_song, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    original = prepare_song.generate(song, preview["snapshot"], preview["sections"],
+                                     settings, opened["rig"], None, cache)
+    rig = load_rig(store.current())
+    rig["safety"]["master"] = 0.4
+    monkeypatch.setattr(edit_song, "load_rig", lambda _: rig)
+    editor = edit_song.open_editor(song, preview["snapshot"], None, cache)
+    assert "rig" in editor["review"]
+    assert saved.load(edits.identify(song), editor["rig"], "shared") == original
+
+
+def test_copy_recovery_lists_lighting_and_rejects_changed_or_conflicting_shows(show_preparation):
+    from amadeus.show import edit_song, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    show = prepare_song.generate(song, preview["snapshot"], preview["sections"], settings, opened["rig"], None, cache)
+    old = song.with_name("previous-name.wav")
+    old.write_bytes(song.read_bytes())
+    original_track = edits.identify(old)
+    source_edits = edits.SongEdits(preview["duration"], ())
+    edits.save(original_track, source_edits, scope="copy")
+    original = saved.save(original_track, opened["rig"], "copy", show.data, None)
+    old.unlink()
+    candidate = song_section_edit.recovery_candidates(song, preview["snapshot"], cache)["candidates"][0]
+    assert candidate["lighting_revisions"] == {opened["rig"]: original.revision}
+    result = song_section_edit.recover_copy(song, preview["snapshot"], preview["sections"], candidate, cache)
+    current_snapshot = {**preview["snapshot"], "saved": result["saved"]}
+    with pytest.raises(saved.ShowConflict, match="original lighting shows changed"):
+        edit_song.recover_location(song, current_snapshot, str(old), {opened["rig"]: "stale"}, cache)
+    assert saved.load(edits.identify(song), opened["rig"], "copy") is None
+    recovered = edit_song.recover_location(song, current_snapshot, str(old), candidate["lighting_revisions"], cache)
+    assert recovered[opened["rig"]].data == original.data
+    with pytest.raises(saved.ShowConflict, match="already has"):
+        edit_song.recover_location(song, current_snapshot, str(old), candidate["lighting_revisions"], cache)
+
 def test_editing_another_venue_keeps_active_selection_and_its_saved_show(show_preparation, monkeypatch):
     from amadeus.rig import store
     from amadeus.show import edit_song, prepare_song, saved

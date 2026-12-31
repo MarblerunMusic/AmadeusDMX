@@ -196,7 +196,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         _lightingPanel = new SongLightingPanel(() => _ = SaveWithDialog(), () => _ = RecoverLighting(),
             () => _ = DiscardLighting(), InvalidateLighting, LightingChanged,
             (rules, fields) => _ = FillLighting(rules, fields), () => _ = ChooseFillSettings(),
-            () => _ = ChangeLightingSettings());
+            () => _ = ChangeLightingSettings(), () => _ = CopyLighting());
         var future = _lightingPanel.Build();
         RefreshLightingPanel();
         _followButton = new ToggleButton { Content = L("Follow playhead"), IsChecked = true }
@@ -1046,8 +1046,17 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 ? CanAccessLighting
                     ? L("You can edit and save this rig's prepared lighting without changing the active show. Generation and director fills require stopping the show.")
                     : L("Stop the show before editing its lighting, or choose another set and rig.")
+            : _lightingDraft?.Data.Settings.Ambience == "on"
+                ? L("Ambience controls colour, fog and fixture Off here. Its slow choreography stays automatic; director fills are unavailable.")
             : _lightingDraft is not null ? L("Changes are saved only when you choose Save lighting. The saved show plays in performance.")
             : _lightingStatus;
+        if (_lightingDraft is { Data.Review.Length: > 0 } reviewed)
+            message += " " + L("Review saved lighting: {0} changed. Your choices are preserved.",
+                string.Join(", ", reviewed.Data.Review.Select(input => input switch
+                {
+                    "analysis" => L("Analysis"), "beatgrid" => L("Beatgrid"), "rig" => L("Rig"),
+                    "application" => L("Version"), _ => input,
+                })));
         var selected = _lightingDraft is null || formDirty ? []
             : _selected.Where(index => index >= 0 && index < _lightingDraft.Data.Sections.Length).Order().ToArray();
         _lightingPanel.Show(_lightingDraft, selected, message, enabled,
@@ -1222,6 +1231,57 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         }
     }
 
+    async Task CopyLighting()
+    {
+        if (_processing || _analysing || _leaving || _lightingDraft is not null || _workspace is not { } workspace
+            || _snapshot is not { } snapshot || _timeline.XamlRoot is not { } root
+            || _state is not { } draft || _confirmed is not { } confirmed) return;
+        if (_genre.Dirty || !SongFormEditor.SameEdits(draft, confirmed))
+        {
+            _editStatus.Text = L("Save or undo your song changes before editing lighting.");
+            return;
+        }
+        if (!model.BeginLightingPreparation()) return;
+        var selection = EditingSelection;
+        _processing = true;
+        UpdateScope();
+        RefreshLightingPanel();
+        try
+        {
+            var candidates = await SongLighting.RigCopies(workspace, path, snapshot, selection, _cancellation.Token);
+            var choices = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            foreach (var candidate in candidates)
+                choices.Items.Add(new ComboBoxItem { Content = candidate.Label, Tag = candidate });
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root, Title = L("Copy lighting from another rig"),
+                Content = UI.VStack(8, UI.Text(L("Choose the source set and rig. The original stays unchanged and an existing destination show is never replaced. Review the copied lighting for this venue."), Font.Callout).Wrap(), choices),
+                PrimaryButtonText = L("Copy lighting"), CloseButtonText = L("Cancel"), IsPrimaryButtonEnabled = false,
+            };
+            choices.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = choices.SelectedItem is ComboBoxItem;
+            if (candidates.Length == 0) _editStatus.Text = L("No saved lighting was found on another rig.");
+            if (candidates.Length == 0 || await Dialogs.Show(dialog) != ContentDialogResult.Primary
+                || choices.SelectedItem is not ComboBoxItem { Tag: SongLighting.RigCopy source }) return;
+            if (workspace != model.Workspace || selection != EditingSelection)
+                throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
+            await SongLighting.CopyRig(workspace, path, snapshot, selection, source, _cancellation.Token);
+            _editStatus.Text = L("Lighting copied. Review it for this venue before performing.");
+            InvalidateLighting();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                  or InvalidOperationException or JsonException or OperationCanceledException)
+        {
+            if (_closed) CrashLog.Write("Amadeus DMX", e, "copying lighting between rigs");
+            else _editStatus.Text = L("Could not copy lighting. Existing shows are unchanged; if the worker stopped, check the destination before retrying: {0}", e.Message);
+        }
+        finally
+        {
+            model.EndLightingPreparation();
+            _processing = false;
+            if (!_closed) { UpdateScope(); RefreshLightingPanel(); if (_lightingReloadRequested) _ = LoadLighting(); }
+        }
+    }
+
     async Task<bool> ChangeScope()
     {
         if (_scopeTask is { } existing) return await existing;
@@ -1360,7 +1420,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     {
         if (_workspace is not { } workspace || _snapshot is not { } snapshot || _state is not { } draft
             || _confirmed is not { } confirmed || _data is null || snapshot.Saved?.Scope == "copy") return false;
-        if (!SongFormEditor.SameEdits(draft, confirmed))
+        if (_lightingDraft?.Dirty == true || _genre.Dirty || !SongFormEditor.SameEdits(draft, confirmed))
         {
             _editStatus.Text = L("Save or undo your section changes before recovering copy edits.");
             return false;
@@ -1387,6 +1447,10 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 ? L("No independent edits were found for a byte-identical song.")
                 : L("Choose the original location. The selected edits will become independent at this location; shared edits and the original record will not change.");
             var content = UI.VStack(8, UI.Text(description, Font.Callout).Wrap(), choices);
+            var recoverLighting = new CheckBox { Content = L("Also recover this location's lighting shows"), IsEnabled = false };
+            var lightingNote = UI.Text("", Font.Caption).Secondary().Wrap();
+            content.Children.Add(recoverLighting);
+            content.Children.Add(lightingNote);
             if (matches.Unreadable > 0)
                 content.Children.Add(UI.Text(L("{0} saved edit records could not be read. Some matches may be missing.", matches.Unreadable), Font.Caption).Wrap());
             var dialog = new ContentDialog
@@ -1395,7 +1459,14 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 PrimaryButtonText = L("Recover edits"), CloseButtonText = L("Cancel"),
                 IsPrimaryButtonEnabled = false,
             };
-            choices.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = choices.SelectedItem is ComboBoxItem;
+            choices.SelectionChanged += (_, _) =>
+            {
+                dialog.IsPrimaryButtonEnabled = choices.SelectedItem is ComboBoxItem;
+                var selected = (choices.SelectedItem as ComboBoxItem)?.Tag as SongRecoveryCandidate;
+                recoverLighting.IsChecked = false;
+                recoverLighting.IsEnabled = selected?.LightingRevisions.Count > 0;
+                lightingNote.Text = selected?.LightingError ?? "";
+            };
             if (await Dialogs.Show(dialog) != ContentDialogResult.Primary
                 || choices.SelectedItem is not ComboBoxItem { Tag: SongRecoveryCandidate selected }) return false;
             if (workspace != model.Workspace)
@@ -1409,12 +1480,28 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 result.Saved?.Edits.Labels ?? []);
             _state = _confirmed;
             _selected.Clear(); _anchor = -1; _undo.Clear(); _redo.Clear();
+            if (recoverLighting.IsChecked == true)
+            {
+                try
+                {
+                    await SongLighting.RecoverLocation(workspace, path, _snapshot, selected, _cancellation.Token);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                          or InvalidOperationException or JsonException or OperationCanceledException)
+                {
+                    _editStatus.Text = L("Section edits were recovered, but lighting recovery could not be confirmed. Original shows remain intact; check this copy before retrying: {0}", e.Message);
+                    InvalidateLighting();
+                    if (!_closed) Draw();
+                    return false;
+                }
+            }
             if (_openMenu is { } menu)
             {
                 foreach (var item in menu.Items.OfType<MenuFlyoutItem>()) item.IsEnabled = false;
                 _redrawAfterMenu = true;
             }
             else if (!_closed) Draw();
+            InvalidateLighting();
             _editStatus.Text = L("Copy edits recovered. The change applies when the song next loads.");
             return true;
         }

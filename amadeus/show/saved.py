@@ -641,6 +641,21 @@ def copy_for_rig(track: edits.Track, source_rig: str, target_rig: str, scope: st
     return _decode(revision, row[1])
 
 
+def for_song(track: edits.Track, scope: str, *, database: Path | None = None) -> dict[str, SavedShow]:
+    """Available venue records for an explicit copy; reading never chooses a source."""
+    song, location, _ = _key(track, "lookup", scope)
+    path = DATABASE if database is None else Path(database)
+    edits._check(track)
+    if not _exists(path):
+        return {}
+    with _database(path, write=False) as db:
+        rows = db.execute("SELECT rig, revision, data FROM shows WHERE song = ? AND location = ? ORDER BY rig",
+                          (song, location)).fetchall()
+        result = {rig: _decode(revision, raw) for rig, revision, raw in rows}
+        edits._check(track)
+    return result
+
+
 def outdated(show: SavedShow, provenance: dict) -> tuple[str, ...]:
     """Report changed inputs; a mismatch never modifies or replaces the saved show."""
     _validate_provenance(provenance)

@@ -76,6 +76,7 @@ public sealed record SongLightingEditorData(
     [property: JsonPropertyName("sections")] Dictionary<string, SongLightingCell>[] Sections)
 {
     [JsonPropertyName("settings")] public SongLightingSettings Settings { get; init; } = new(2, "auto", "auto", "off");
+    [JsonPropertyName("review")] public string[] Review { get; init; } = [];
 }
 
 public sealed record SongLightingOperation(
@@ -99,6 +100,53 @@ public sealed record SongLightingHistory(
 
 public static class SongLighting
 {
+    public sealed record RigCopy(
+        [property: JsonPropertyName("rig")] string Rig,
+        [property: JsonPropertyName("label")] string Label,
+        [property: JsonPropertyName("revision")] string Revision);
+
+    public static async Task<RigCopy[]> RigCopies(Workspace workspace, string path, SongEditSnapshot snapshot,
+        SongLightingSelection selection, CancellationToken cancellation)
+    {
+        var json = await SongPreview.Run(workspace, path, "amadeus.show.edit_song",
+            JsonSerializer.Serialize(new { action = "rig_copies", snapshot, selection }), cancellation);
+        using var document = JsonDocument.Parse(json);
+        if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True
+            || !document.RootElement.TryGetProperty("copies", out var items))
+            throw new JsonException("Invalid lighting copy response.");
+        var copies = items.Deserialize<RigCopy[]>() ?? throw new JsonException("Missing lighting copies.");
+        if (copies.Any(item => item is null || string.IsNullOrWhiteSpace(item.Rig)
+            || string.IsNullOrWhiteSpace(item.Label) || string.IsNullOrWhiteSpace(item.Revision)))
+            throw new JsonException("Invalid lighting copy candidates.");
+        return copies;
+    }
+
+    public static async Task CopyRig(Workspace workspace, string path, SongEditSnapshot snapshot,
+        SongLightingSelection selection, RigCopy source, CancellationToken cancellation)
+    {
+        var json = await SongPreview.Run(workspace, path, "amadeus.show.edit_song",
+            JsonSerializer.Serialize(new { action = "copy_rig", snapshot, selection, source_rig = source.Rig,
+                revision = source.Revision }), cancellation);
+        using var document = JsonDocument.Parse(json);
+        if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True
+            || !document.RootElement.TryGetProperty("revision", out var revision)
+            || revision.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(revision.GetString()))
+            throw new JsonException("Invalid lighting copy result.");
+    }
+
+    public static async Task RecoverLocation(Workspace workspace, string path, SongEditSnapshot snapshot,
+        SongRecoveryCandidate source, CancellationToken cancellation)
+    {
+        var json = await SongPreview.Run(workspace, path, "amadeus.show.edit_song",
+            JsonSerializer.Serialize(new { action = "recover_location", snapshot, location = source.Location,
+                revisions = source.LightingRevisions }), cancellation);
+        using var document = JsonDocument.Parse(json);
+        if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True
+            || !document.RootElement.TryGetProperty("recovered", out var recovered)
+            || !recovered.TryGetInt32(out var count) || count != source.LightingRevisions.Count)
+            throw new JsonException("Incomplete lighting location recovery.");
+    }
+
     public static async Task<SongLightingInfo> Inspect(Workspace workspace, string path, SongEditSnapshot snapshot,
         SongLightingSelection selection, CancellationToken cancellation)
     {
@@ -172,6 +220,7 @@ public static class SongLighting
         var data = JsonSerializer.Deserialize<SongLightingEditorData>(json) ?? throw new JsonException("Empty lighting editor response.");
         if (!data.Ok || string.IsNullOrWhiteSpace(data.Rig) || string.IsNullOrWhiteSpace(data.RigLabel)
             || string.IsNullOrWhiteSpace(data.Revision) || data.Fields is null || data.Sections is null
+            || data.Review is null || data.Review.Any(string.IsNullOrWhiteSpace)
             || data.Sections.Length != sectionCount || data.Fields.Any(field => field is null
                 || string.IsNullOrWhiteSpace(field.Name) || field.Choices is null || field.Choices.Length == 0
                 || field.Choices.Any(value => value is null || field.Name != "featured" && string.IsNullOrWhiteSpace(value))

@@ -546,6 +546,15 @@ class Engine(
                   and values.get("par_accent") == "none")
             if off and eid in states:
                 states[eid].dimmer = states[eid].white = states[eid].strobe_hz = 0.0
+        if self.program == AMBIENCE:
+            for element in self.heads + self.pars:
+                eid = element["id"]
+                values = decision.role_looks.get(self.look_roles.get(eid, ""), {})
+                off = (element["kind"] == "head" and values.get("head_light", decision.head_light) == "off") or (
+                    element["kind"] == "par" and values.get("par_base", decision.par_base) == "off"
+                    and values.get("par_accent", decision.par_accent) == "none")
+                if off:
+                    states[eid].dimmer = states[eid].white = states[eid].strobe_hz = 0.0
         if self.lasers and not peek:  # the very last word: nothing after this may light a laser again
             self._laser_guard(states, t)
         states.update({eid: State() for eid in self.room_ids})

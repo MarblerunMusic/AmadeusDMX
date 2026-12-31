@@ -9,7 +9,7 @@ sealed class SongLightingPanel
     readonly TextBlock _message = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly TextBlock _selection = UI.Text("", Font.Caption).Secondary().Wrap();
     readonly Button _save, _undo, _redo, _recover, _discard, _reload, _fillRules, _fillDirector, _fillSettings,
-        _reset, _selectFields, _showSettings;
+        _reset, _selectFields, _showSettings, _copy;
     readonly HashSet<string> _fillFields = [];
     readonly TextBlock _missing = UI.Text("", Font.Caption).Foreground(Tint.Red).Wrap();
     readonly List<Action> _updateMissing = [];
@@ -20,11 +20,13 @@ sealed class SongLightingPanel
     int _columns;
 
     public SongLightingPanel(Action save, Action recover, Action discard, Action reload, Action changed,
-        Action<bool, string[]> fill, Action fillSettings, Action showSettings)
+        Action<bool, string[]> fill, Action fillSettings, Action showSettings, Action copy)
     {
         _changed = changed;
         _save = UI.Button(L("Save lighting"), save);
         _recover = UI.Button(L("Recover previous lighting…"), recover);
+        _copy = UI.Button(L("Copy lighting from another rig…"), copy)
+            .Tooltip(L("Choose a source show explicitly. Copying never replaces an existing destination show; incompatible shows are rejected."));
         _discard = UI.Button(L("Discard lighting changes…"), discard);
         _reload = UI.Button(L("Retry loading"), reload);
         _undo = UI.Button(L("Undo lighting"), () => { _draft?.Undo(); Render(); _changed(); });
@@ -53,7 +55,8 @@ sealed class SongLightingPanel
         var title = UI.HStack(8, UI.Text(L("Section lighting"), Font.Headline).Grow(), _undo, _redo, _save);
         var detail = UI.VStack(3, _selection, _message, _missing,
             UI.HStack(8, _selectFields, _fillRules, _fillDirector, _fillSettings, _reset),
-            UI.HStack(8, _showSettings, _recover, _discard, _reload));
+            UI.HStack(8, _showSettings, _recover, _discard, _reload),
+            UI.HStack(8, _copy));
         var scroll = new ScrollViewer
         {
             Content = _fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -98,10 +101,12 @@ sealed class SongLightingPanel
         _redo.IsEnabled = _enabled && _draft?.CanRedo == true;
         _discard.IsEnabled = _canDiscard && _draft?.Dirty == true;
         _recover.IsEnabled = _canRecover && _draft?.Dirty != true;
+        _copy.IsEnabled = _canRecover && _draft is null;
         _reset.IsEnabled =
             _enabled && _draft is not null && _selected.Length > 0 && _fillFields.Count > 0;
-        _fillRules.IsEnabled = _fillDirector.IsEnabled = _reset.IsEnabled && _canGenerate;
-        _fillSettings.IsEnabled = _selectFields.IsEnabled = _enabled;
+        _fillRules.IsEnabled = _fillDirector.IsEnabled = _reset.IsEnabled && _canGenerate && _draft?.Data.Settings.Ambience != "on";
+        _selectFields.IsEnabled = _enabled;
+        _fillSettings.IsEnabled = _enabled && _draft?.Data.Settings.Ambience != "on";
         _showSettings.IsEnabled = _enabled && _draft?.Dirty != true && _canGenerate;
         _selectFields.Content = _draft is not null && _fillFields.Count == _draft.Data.Fields.Length
             ? L("Clear field selection") : L("Select all fields");
@@ -111,9 +116,14 @@ sealed class SongLightingPanel
         foreach (var update in _updateMissing) update();
     }
 
-    static string FieldName(string name) => name.Split("__", StringSplitOptions.None)[^1] switch
+    public static string FieldName(string name) => name.Split("__", StringSplitOptions.None)[^1] switch
     {
         "enabled" => L("Role lighting"),
+        "laser_look" => L("Laser look"),
+        "laser_move" => L("Laser movement"),
+        "laser_color" => L("Laser colour"),
+        "screen" => L("LED Wall"),
+        "special" => L("Special"),
         "palette" => L("Palette"),
         "intensity" => L("Intensity"),
         "dynamics" => L("Dynamics"),

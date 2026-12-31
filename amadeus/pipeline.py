@@ -175,6 +175,7 @@ def get_plan(
     analysis=None,
     partly=None,
     listen: bool = False,
+    genre_override: str | None = None,
 ):
     """Analysis + plan for a track. With a rig of several head groups, the director also decides how the
     groups work together (and the plan is cached per group layout).
@@ -193,6 +194,20 @@ def get_plan(
     all there yet, the plan is made from the saved answer when it is."""
     director = normalize_director(director)
     a = _uncut(analysis) if analysis is not None else analyze(wav, CACHE, tempo=tempo)
+    if hasattr(a, "_live_genre_base"):
+        a = copy.copy(a)
+        a.genre, a.genre_source, a.genre_facts = a._live_genre_base
+        del a._live_genre_base
+        del a._live_genre_choice
+    if genre_override is not None:
+        from amadeus.audio import genre
+
+        if genre_override not in genre.GENRES:
+            raise ValueError("Choose a supported song genre.")
+        a = copy.copy(a)
+        a._live_genre_base = (a.genre, a.genre_source, getattr(a, "genre_facts", {}))
+        a._live_genre_choice = genre_override
+        a.genre, a.genre_source, a.genre_facts = genre_override, "you", {}
     a, director, film, programmed, style = _configure_analysis(wav, director, a, style_genre)
     theme = theme_of(wav) if not programmed else None
     from amadeus.show.room import without_room

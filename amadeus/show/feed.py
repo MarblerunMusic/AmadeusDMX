@@ -105,14 +105,20 @@ def hello(
     director: str,
     countdown: int | None = None,
     read: dict | None = None,
+    live_token: str = "",
 ) -> str:
     """The rig and the track: sent once to every client, and again when the track changes. `countdown`: the
     phrase of the drop the LED wall counts into (3-2-1 DROP!), a rare moment (show/arc.py); None: none. `read`: the
     reading a timecode show was written from (timecode/reading.py): its own phrases go along, for the operator."""
+    from amadeus.audio import genre
+    from amadeus.show.edit_song import live_fields
+
+    regular = not program_of(a, plan)
     return json.dumps(
         {
             "type": "hello",
             "track": title,
+            "live_token": live_token,
             "duration": a.duration,
             "bpm": round(a.bpm, 1),
             "director": director,
@@ -131,6 +137,8 @@ def hello(
             # what kind of music, where that came from, and the program it gets (if any: cinematic, lightshow)
             "genre": getattr(a, "genre", ""),
             "genre_source": getattr(a, "genre_source", ""),
+            "genres": list(genre.GENRES),
+            "lighting_fields": live_fields(rig, plan) if regular else [],
             "style": getattr(a, "style", ""),  # the genre whose house style the plan follows
             "program": program_of(a, plan),
             # the pictures on the heads' gobo wheels (base64 PNG, JPEG for glass): frames point into this list

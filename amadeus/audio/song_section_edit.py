@@ -243,14 +243,28 @@ def recovery_candidates(path: str | Path, snapshot: dict, cache_dir: Path = path
     """List saved independent edits for byte-identical copies, without changing either file."""
     _, track, saved, _, _ = _context(path, snapshot, cache_dir)
     candidates, unreadable = edits.recovery_candidates(track, saved)
-    return {"candidates": [{"location": candidate.location, "edits": _edit_data(candidate.edits)}
-                           for candidate in candidates], "unreadable": unreadable}
+    from amadeus.show import saved as lighting
+
+    rows = []
+    for candidate in candidates:
+        revisions, error = {}, None
+        if not track.song_id:
+            try:
+                originals = lighting.location_shows(track, candidate.location)
+                revisions = {rig: show.revision for rig, show in originals.items()}
+            except (OSError, ValueError) as exc:
+                error = str(exc)
+        rows.append({"location": candidate.location, "edits": _edit_data(candidate.edits),
+                     "lighting_revisions": revisions, "lighting_error": error})
+    return {"candidates": rows, "unreadable": unreadable}
 
 
 def recover_copy(path: str | Path, snapshot: dict, expected_rows: list, candidate: dict,
                  cache_dir: Path = paths.CACHE) -> dict:
     """Restore a chosen snapshot after checking the song, source edits and displayed form."""
-    if not isinstance(candidate, dict) or set(candidate) != {"location", "edits"}:
+    if not isinstance(candidate, dict) or set(candidate) not in (
+        {"location", "edits"}, {"location", "edits", "lighting_revisions", "lighting_error"}
+    ):
         raise ValueError("Invalid recovery selection.")
     original, track, saved, duration, source = _context(path, snapshot, cache_dir)
     selected = _saved({"scope": "copy", "edits": candidate["edits"]})

@@ -86,6 +86,7 @@ public sealed class SongLightingDraft(SongLightingEditorData data)
             "featured" => Values("grouping").Any(value => value is "solo" or "split")
                 || Values("layer_split").Contains("featured"),
             "base_glow" => Values("layer_split").Any(value => value != "none"),
+            "laser_move" or "laser_color" => Values("laser_look").Any(value => value != "off"),
             _ => true,
         };
     }

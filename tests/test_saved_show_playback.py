@@ -153,9 +153,14 @@ def test_temporary_ambience_does_not_silently_discard_manual_edits(prepared):
     record["edits"] = [{"section": 0, "role": "shared", "values": {"head_light": "off"}}]
     original = copy.deepcopy(record)
     target = {**record["settings"], "ambience": "on"}
-    with pytest.raises(playback.ShowNotPlayable, match="ambience look"):
-        playback.resolve(record, analysis, song, rig, "test-v1",
-                         current_sections=record["sections"], settings=target)
+    ambient = playback.resolve(record, analysis, song, rig, "test-v1",
+                               current_sections=record["sections"], settings=target)
+    assert all(d.ambience for d in ambient)
+    assert ambient[0].head_light == "off"
+    engine = Engine(analysis, ambient, rig)
+    for t in (3.0, 7.0, 10.0):
+        states = engine.render(t)[1]
+        assert all(states[head["id"]].dimmer == 0 for head in engine.heads)
     assert record == original
     assert resolve_show(record, analysis, song, rig, "test-v1")[0].head_light == "off"
 
@@ -207,6 +212,21 @@ def test_moving_a_boundary_keeps_the_right_sections_lighting(prepared):
     resolved = playback.resolve(adapted, analysis, song, rig, "test-v1", current_sections=sections)
     assert resolved[0].palette == "warm"
     assert resolved[1].palette == resolved[2].palette == "cool"
+
+
+@pytest.mark.parametrize("name", ["verse", "chorus", "groove"])
+def test_reanalysis_or_reset_remapping_preserves_manual_lighting_by_time_not_old_section_name(prepared, name):
+    song, analysis, rig, record = prepared
+    record["edits"] = [{"section": 0, "role": "shared", "values": {"palette": "warm", "head_light": "off"}}]
+    before = copy.deepcopy(record)
+    sections = copy.deepcopy(record["sections"])
+    sections[0]["name"] = name
+    analysis.phrases[0].manual_section = name
+    adapted = playback.adapt(record, analysis, song, rig, "test-v1", sections)
+    resolved = playback.resolve(adapted, analysis, song, rig, "test-v1", current_sections=sections)
+    assert resolved[0].palette == "warm" and resolved[0].head_light == "off"
+    assert adapted["edits"] == record["edits"]
+    assert record == before
 
 
 def test_editor_section_spanning_phrases_applies_to_each_phrase(prepared):

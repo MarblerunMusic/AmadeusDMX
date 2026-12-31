@@ -200,10 +200,11 @@ def _health_line(hs: dict, listener: Listener, shows: TrackShows):
     hs.update(t0=now, frames=0, worst=0.0, packets=listener.packets)
 
 
-def next_phrase(plan: list, t: float) -> float:
+def next_phrase(plan: list, t: float, *, allow_last: bool = False) -> float:
     """When a new plan takes over from track time t: the next phrase's start at least SWITCH_AHEAD_S away (never,
     in the last phrase: the next track brings its new plan)."""
-    return next((d.start for d in plan if d.start >= t + SWITCH_AHEAD_S), math.inf)
+    return next((d.start for d in plan if d.start >= t + SWITCH_AHEAD_S),
+                min(plan[-1].end, t + SWITCH_AHEAD_S) if allow_last and plan else math.inf)
 
 
 def handover_s(old: tuple | None, new: tuple) -> float:
@@ -279,9 +280,38 @@ def follow_settings(arc: ShowArc, shows: TrackShows, deck) -> dict | None:
         "deck": deck.deck, "track": deck_track(deck), "saved": base is not None,
         "temporary": base is not None and target != base.record["settings"],
         "error": shows.settings_errors.get(deck.file),
+        "genre_choice": shows.live_genres.get(deck.file),
+        "lighting_temporary": any(shows.live_controls.get(deck.file, {}).values()),
         "token": shows.settings_token(deck.file),
         "timecode": shows._timecode(deck.file),
     }
+
+
+def director_control(message: dict, shows: TrackShows, decks: dict) -> bool:
+    """All corrections belong to a particular displayed deck/load, never a title alone."""
+    deck = decks.get(message.get("deck"))
+    if (type(message.get("deck")) is not int or deck is None or not deck.file
+            or deck_track(deck) != message.get("track")
+            or not isinstance(message.get("token"), str)
+            or shows.settings_tokens.get(deck.file) != message["token"]):
+        print("  ⚠ ignored director controls for a replaced song or older load", flush=True)
+        return False
+    try:
+        command = set(message) - {"type", "deck", "track", "token"}
+        if command == {"genre", "remember"}:
+            shows.change_genre(deck.file, message["genre"], message.get("remember"), message["token"])
+        elif command == {"restore"} and message["restore"] is True:
+            shows.restore_lighting(deck.file)
+        elif command == {"phrase", "start", "end", "field", "value"}:
+            shows.change_lighting(deck.file, message["phrase"], message["start"], message["end"],
+                                  message["field"], message["value"])
+        else:
+            raise ValueError("Choose a live lighting or genre correction.")
+    except ValueError as exc:
+        shows.settings_errors[deck.file] = str(exc)
+        print(f"  ⚠ {exc}", flush=True)
+        return False
+    return True
 
 
 async def run(
@@ -358,7 +388,9 @@ async def run(
     looks = LookLog(listener=shows.repertoire.played)  # every phrase played, written down; the repertoire counts
 
     def on_message(m: dict):
-        if m.get("type") == "arc":
+        if m.get("type") == "director":
+            director_control(m, shows, listener.decks)
+        elif m.get("type") == "arc":
             was_running = arc.started is not None
             if not settings_control(m, arc, shows, listener.decks, settings_deck):
                 return
@@ -505,7 +537,8 @@ async def run(
                         if deck.deck in waiting:
                             new, at, since_t = waiting[deck.deck]
                             if at is None:
-                                at, since_t = next_phrase(new[1], t), t
+                                at, since_t = next_phrase(new[1], t, allow_last=deck.file in shows.live_controls
+                                                         or deck.file in shows.genre_versions), t
                                 waiting[deck.deck] = (new, at, since_t)
                             if t >= at or t < since_t - SWITCH_SEEK_S:
                                 del waiting[deck.deck]
@@ -566,7 +599,8 @@ async def run(
                         plan[i] if used != STANDIN and 0 <= i < len(plan) and engine.program != AMBIENCE else None,
                     )
                     read = engine.tc_read
-                    key = (deck.deck, deck.file, used, id(plan), read is not None)
+                    live_token = shows.settings_token(deck.file)
+                    key = (deck.deck, deck.file, used, id(plan), read is not None, live_token)
                     if key != showing:
                         showing = key
                         title = feedlib.track_title(deck.file, deck.deck)
@@ -579,7 +613,8 @@ async def run(
                         )
                         engine.surprise = cd  # the night's surprise: the wall uplighters lean in (engine/uplights.py)
                         feed.set_hello(
-                            feedlib.hello(a, plan, rig, real, title=title, director=used, countdown=cd, read=read)
+                            feedlib.hello(a, plan, rig, real, title=title, director=used, countdown=cd, read=read,
+                                          live_token=live_token)
                         )
                         listening.playing(a, None if used == STANDIN else plan)
                         name = Path(deck.file).name or f"{deck.artist} – {deck.title}".strip(" –")

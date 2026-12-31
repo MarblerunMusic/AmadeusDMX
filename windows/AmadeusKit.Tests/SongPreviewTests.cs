@@ -7,6 +7,29 @@ namespace AmadeusKit.Tests;
 public sealed class SongPreviewTests
 {
     [Fact]
+    public void LiveLightingMetadataIsOptionalAndPreservesChoicesAndSongScope()
+    {
+        using var old = JsonDocument.Parse("""{"track":"Deck 1: song.wav","plan":[]}""");
+        Assert.Empty(Hello.From(old.RootElement).LightingFields);
+        using var current = JsonDocument.Parse("""
+            {"track":"Deck 1: song.wav","plan":[],"genres":["pop","rock"],"live_token":"this-load",
+             "lighting_fields":[{"name":"palette","choices":["warm","cool"]}]}
+            """);
+        var hello = Hello.From(current.RootElement);
+        Assert.Equal(["pop", "rock"], hello.Genres);
+        Assert.Equal(["warm", "cool"], Assert.Single(hello.LightingFields).Choices);
+        using var status = JsonDocument.Parse("""
+            {"deck":1,"track":"song","saved":true,"temporary":false,"token":"this-load",
+             "genre_choice":"rock","lighting_temporary":true}
+            """);
+        var song = LiveSongSettings.From(status.RootElement);
+        Assert.Equal("this-load", song.Token);
+        Assert.Equal(song.Token, hello.LiveToken);
+        Assert.Equal("rock", song.GenreChoice);
+        Assert.True(song.LightingTemporary);
+    }
+
+    [Fact]
     public void SongLightingTargetFollowsShowChoicesWithoutChangingTheActiveShow()
     {
         var target = new SongLightingTarget();
@@ -329,6 +352,24 @@ public sealed class SongPreviewTests
         var unsupported = data with { Fields = [new("beam_fx", ["open", "gobo"]) { Unavailable = ["gobo"] },
             data.Fields[1], data.Fields[2]] };
         Assert.Throws<ArgumentException>(() => new SongLightingDraft(unsupported).Set([0], "beam_fx", new(true, "gobo")));
+    }
+
+    [Fact]
+    public void LaserOffDoesNotRequireBlankMovementOrColour()
+    {
+        var data = new SongLightingEditorData(true, "rig", "set", "revision",
+            [new("laser_look", ["off", "fan"]), new("laser_move", ["scan"]), new("laser_color", ["base"])],
+            [new Dictionary<string, SongLightingCell>
+            {
+                ["laser_look"] = new(false, null, ["off"]), ["laser_move"] = new(true, null, ["scan"]),
+                ["laser_color"] = new(true, null, ["base"]),
+            }]);
+        var draft = new SongLightingDraft(data);
+        Assert.Empty(draft.MissingFields(0));
+        draft.Set([0], "laser_look", new(true, "fan"));
+        Assert.Equal(["laser_move", "laser_color"], draft.MissingFields(0));
+        draft.Undo();
+        Assert.Empty(draft.MissingFields(0));
     }
 
     [Fact]

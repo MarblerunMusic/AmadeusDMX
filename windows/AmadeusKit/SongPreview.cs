@@ -67,7 +67,11 @@ public sealed record SongScopeResult(
 
 public sealed record SongRecoveryCandidate(
     [property: JsonPropertyName("location")] string Location,
-    [property: JsonPropertyName("edits")] SongSavedEdits Edits);
+    [property: JsonPropertyName("edits")] SongSavedEdits Edits)
+{
+    [JsonPropertyName("lighting_revisions")] public Dictionary<string, string> LightingRevisions { get; init; } = [];
+    [JsonPropertyName("lighting_error")] public string? LightingError { get; init; }
+}
 
 public sealed record SongRecoveryCandidates(
     [property: JsonPropertyName("ok")] bool Ok,
@@ -158,6 +162,8 @@ public static class SongPreview
             ?? throw new JsonException("Empty recovery response.");
         if (!result.Ok || result.Unreadable < 0 || result.Candidates is null || result.Candidates.Any(candidate =>
             candidate is null || string.IsNullOrWhiteSpace(candidate.Location) || !Path.IsPathFullyQualified(candidate.Location)
+            || candidate.LightingRevisions is null || candidate.LightingRevisions.Any(item =>
+                string.IsNullOrWhiteSpace(item.Key) || string.IsNullOrWhiteSpace(item.Value))
             || !ValidSnapshot(snapshot with { Saved = new SongLoadedEdits(candidate.Edits, "copy") })))
             throw new JsonException("Invalid recovery response.");
         return result;
@@ -166,7 +172,10 @@ public static class SongPreview
     public static async Task<SongScopeResult> RecoverCopy(Workspace workspace, string path, SongEditSnapshot snapshot,
         SongPreviewSection[] expectedRows, SongRecoveryCandidate candidate, CancellationToken cancellation)
     {
-        var request = JsonSerializer.Serialize(new { snapshot, expected_rows = expectedRows, candidate });
+        var request = JsonSerializer.Serialize(new
+        {
+            snapshot, expected_rows = expectedRows, candidate = new { location = candidate.Location, edits = candidate.Edits },
+        });
         var json = await Run(workspace, path, "amadeus.audio.song_section_edit", request, cancellation);
         return ParseScopeResult(json, snapshot, "copy");
     }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import dataclasses
 import json
 import sys
 from importlib.metadata import version
@@ -12,6 +13,7 @@ from pathlib import Path
 from amadeus import aikey, paths
 from amadeus.audio import edits
 from amadeus.director import role_looks, vocabulary
+from amadeus.director.decision import Decision
 from amadeus.rig.loader import load_rig
 from amadeus.show import playback, prepare_song, saved
 
@@ -21,6 +23,7 @@ _FIELDS = (
     "dynamics", "move_clock", "head_trigger",
     "grouping", "featured", "movement2", "formation2", "layer_split", "base_glow",
     "wall_cells", "fog",
+    "laser_look", "laser_move", "laser_color", "screen", "special",
 )
 
 
@@ -42,6 +45,11 @@ def _head_capabilities(rig: dict) -> tuple[set[str], set[str]]:
 def _choices(field: str, groups: list[dict], show: dict, rig: dict | None = None,
              roles: dict | None = None) -> list[str]:
     role, name = role_looks.split(field)
+    if role == "shared" and show.get("settings", {}).get("ambience") == "on":
+        if field == "head_light":
+            return ["steady", "off"]
+        if field == "par_base":
+            return ["fade", "off"]
     if role != "shared":
         if rig is None:
             raise ValueError("A rig is required for role lighting controls.")
@@ -68,6 +76,11 @@ def _choices(field: str, groups: list[dict], show: dict, rig: dict | None = None
         "layer_split": vocabulary.LAYER_SPLITS,
         "base_glow": vocabulary.BASE_GLOWS,
         "fog": vocabulary.FOG_LEVELS,
+        "laser_look": vocabulary.LASER_LOOKS,
+        "laser_move": vocabulary.LASER_MOVES,
+        "laser_color": vocabulary.LASER_COLORS,
+        "screen": vocabulary.SCREEN_MODES,
+        "special": vocabulary.SPECIALS,
     }
     if field in additional:
         return [value for value, _ in additional[field]]
@@ -88,9 +101,9 @@ def _load(path: str | Path, snapshot: dict, selection: dict, cache: Path):
     show = playback.refresh(track, rig_id, scope, show, analysis, original, rig, version("amadeus-dmx"), sections)
     plan = playback.resolve(show.data, analysis, original, rig, version("amadeus-dmx"), current_sections=sections,
                             strict=False)
-    if show.data["settings"]["ambience"] == "on":
-        raise ValueError("Editing ambience shows is not supported yet.")
     fields = editable_fields(rig)
+    if show.data["settings"]["ambience"] == "on":
+        fields = [field for field in fields if playback.ambient_field(*role_looks.split(field))]
     groups = playback._rig_features(rig)[2]
     if not fields:
         raise ValueError("This rig has no supported show fixtures to edit.")
@@ -113,6 +126,105 @@ def editable_fields(rig: dict) -> list[str]:
         fields = [field for field in fields if field != "head_color"]
     return [*fields, *(f"{role}{role_looks.SEP}{field}" for role, choices in role_looks.describe(rig).items()
                       for field in choices)]
+
+
+def live_fields(rig: dict, plan: list[Decision]) -> list[dict]:
+    """Describe choices once per hello, not on the frame loop."""
+    groups = playback._rig_features(rig)[2]
+    show = {"generated": [dataclasses.asdict(d) for d in plan], "edits": []}
+    roles = role_looks.describe(rig)
+    return [{"name": field, "choices": _choices(field, groups, show, rig, roles)}
+            for field in editable_fields(rig)]
+
+
+def live_value(rig: dict, plan: list[Decision], field: str, value: str):
+    if field not in editable_fields(rig) or not isinstance(value, str):
+        raise ValueError("This lighting control is not available on the selected rig.")
+    groups = playback._rig_features(rig)[2]
+    show = {"generated": [dataclasses.asdict(d) for d in plan], "edits": []}
+    if value not in _choices(field, groups, show, rig):
+        raise ValueError(f"Invalid lighting value: {field}.")
+    _, name = role_looks.split(field)
+    return int(value) if name == "intensity" else value == "true" if name == "enabled" else value
+
+
+def apply_live(plan: list[Decision], operations: dict[int, dict]) -> list[Decision]:
+    result = list(plan)
+    for phrase, fields in operations.items():
+        if not 0 <= phrase < len(result):
+            raise ValueError("The song's phrases changed. Choose the lighting controls again.")
+        decision = result[phrase]
+        for field, value in fields.items():
+            role, name = role_looks.split(field)
+            if role == "shared":
+                decision = dataclasses.replace(decision, **{name: value})
+            else:
+                overrides = copy.deepcopy(decision.role_looks)
+                chosen = overrides.setdefault(role, {})
+                if value == "inherit":
+                    chosen.pop(name, None)
+                else:
+                    chosen[name] = value
+                decision = dataclasses.replace(decision, role_looks=overrides)
+        result[phrase] = decision
+    return result
+
+
+def recover_location(path: str | Path, snapshot: dict, location: str, revisions: dict, cache: Path = paths.CACHE):
+    _, track, song_edits, _, _ = prepare_song._context(path, snapshot, cache)
+    if not isinstance(revisions, dict) or not revisions or any(
+        not isinstance(rig, str) or not isinstance(revision, str) or not revision for rig, revision in revisions.items()
+    ):
+        raise ValueError("Choose available lighting shows to recover.")
+    with edits._guard(track, None):
+        if edits._load(track, None) != song_edits:
+            raise saved.ShowConflict("The song edits changed. Search for copy edits again.")
+        expected = saved.location_shows(track, location)
+        if {rig: show.revision for rig, show in expected.items()} != revisions:
+            raise saved.ShowConflict("The original lighting shows changed. Search for copy edits again.")
+        return saved.recover_location(track, location, expected)
+
+
+def rig_copies(path: str | Path, snapshot: dict, selection: dict, cache: Path = paths.CACHE):
+    _, track, song_edits, _, _ = prepare_song._context(path, snapshot, cache)
+    current = saved.rig_identifier(prepare_song._selection(selection))
+    records = saved.for_song(track, prepare_song._scope(track, song_edits))
+    def label(identifier):
+        if not identifier.startswith("["):
+            return f"Legacy rig: {identifier}"
+        try:
+            values = json.loads(identifier)
+        except json.JSONDecodeError as exc:
+            raise ValueError("A saved lighting show's rig identifier is damaged.") from exc
+        if not isinstance(values, list) or any(not isinstance(value, str) or not value for value in values):
+            raise ValueError("A saved lighting show's rig identifier is not supported.")
+        if len(values) == 3 and values[0] == "set-rig":
+            return f"{values[1]} on {values[2]}"
+        if len(values) == 2 and values[0] == "file":
+            return values[1]
+        raise ValueError("A saved lighting show's rig identifier is not supported.")
+    return [{"rig": identifier, "label": label(identifier), "revision": show.revision}
+            for identifier, show in records.items() if identifier != current]
+
+
+def copy_rig(path: str | Path, snapshot: dict, selection: dict, source_rig: str, revision: str,
+             cache: Path = paths.CACHE):
+    original, track, song_edits, _, source = prepare_song._context(path, snapshot, cache)
+    chosen = prepare_song._selection(selection)
+    target_rig = saved.rig_identifier(chosen)
+    scope = prepare_song._scope(track, song_edits)
+    show = saved.load(track, source_rig, scope)
+    if show is None or show.revision != revision:
+        raise saved.ShowConflict("The original lighting show changed. Open copying again.")
+    rig = load_rig(chosen)
+    analysis, sections = playback._current_form(original, source, cache, song_edits)
+    playback.resolve(show.data, analysis, original, rig, version("amadeus-dmx"),
+                     current_sections=sections, strict=False)
+    with edits._guard(track, None):
+        if edits._load(track, None) != song_edits or prepare_song._selection(selection) != chosen \
+                or load_rig(chosen) != rig:
+            raise saved.ShowConflict("The song, set or rig changed. Open copying again.")
+        return saved.copy_for_rig(track, source_rig, target_rig, scope, show)
 
 
 def open_editor(path: str | Path, snapshot: dict, selection: dict, cache: Path = paths.CACHE) -> dict:
@@ -146,6 +258,9 @@ def open_editor(path: str | Path, snapshot: dict, selection: dict, cache: Path =
         "rig_label": chosen.label,
         "revision": show.revision,
         "settings": show.data["settings"],
+        "review": list(saved.outdated(show, playback.provenance(
+            analysis, original, rig, version("amadeus-dmx"), show.data["settings"]
+        ))),
         "fields": [control(field) for field in fields],
         "sections": [{
             field: {
@@ -433,6 +548,17 @@ def main() -> None:
             result = {"revision": show.revision}
         elif set(request) == {"action", "snapshot", "selection"} and request["action"] == "history":
             result = history(sys.argv[1], request["snapshot"], request["selection"])
+        elif set(request) == {"action", "snapshot", "location", "revisions"} \
+                and request["action"] == "recover_location":
+            recovered = recover_location(sys.argv[1], request["snapshot"], request["location"], request["revisions"])
+            result = {"recovered": len(recovered)}
+        elif set(request) == {"action", "snapshot", "selection"} and request["action"] == "rig_copies":
+            result = {"copies": rig_copies(sys.argv[1], request["snapshot"], request["selection"])}
+        elif set(request) == {"action", "snapshot", "selection", "source_rig", "revision"} \
+                and request["action"] == "copy_rig":
+            copied = copy_rig(sys.argv[1], request["snapshot"], request["selection"],
+                              request["source_rig"], request["revision"])
+            result = {"revision": copied.revision}
         elif set(request) == {"action", "snapshot", "selection", "rig", "expected", "fingerprint", "revision"} \
                 and request["action"] == "restore":
             show = restore(sys.argv[1], request["snapshot"], request["selection"], request["rig"], request["expected"],

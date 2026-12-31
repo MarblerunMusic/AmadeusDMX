@@ -27,6 +27,10 @@ class ShowNotPlayable(ValueError):
     """A saved show needs review or an engine feature before it can play."""
 
 
+def ambient_field(role: str, field: str) -> bool:
+    return field in {"palette", "head_light", "par_base", "fog"} if role == "shared" else field == "enabled"
+
+
 @dataclasses.dataclass(frozen=True)
 class PreparedPlayback:
     revision: str
@@ -396,6 +400,14 @@ def resolve(
     decisions = read_decisions(show["generated"])
     target = show["settings"] if settings is None else copy.deepcopy(settings)
     saved._validate_settings(target)
+    if target["ambience"] == "on" and show["settings"]["ambience"] == "off" and show["edits"]:
+        normal = resolve(show, analysis, audio_path, rig, application, current_sections=current_sections,
+                         settings={**target, "ambience": "off"}, strict=strict)
+        ambient = prefs.ambience(normal, "on")
+        return [dataclasses.replace(after, head_light="off" if before.head_light == "off" else after.head_light,
+                                    par_base="off" if before.par_base == "off" and before.par_accent == "none"
+                                    else after.par_base)
+                for before, after in zip(normal, ambient, strict=True)]
     if "source_generated" in show:
         source = read_decisions(show["source_generated"])
         original = show.get("source_settings", show["settings"])
@@ -418,8 +430,9 @@ def resolve(
         if role != "shared":
             if role not in present_roles or role not in role_fields:
                 continue
-            if any(decisions[phrase].ambience for phrase in section_phrases[index]) and values:
-                raise ShowNotPlayable("Edits to an ambience look cannot yet be played reliably.")
+            if any(decisions[phrase].ambience for phrase in section_phrases[index]) \
+                    and any(not ambient_field(role, field) for field in values):
+                raise ShowNotPlayable("This control is managed by the Ambience program.")
             for field, value in values.items():
                 if field not in role_fields[role]:
                     raise ShowNotPlayable(f"The {field} control is not available for {role} on this rig.")
@@ -436,8 +449,9 @@ def resolve(
                         chosen[field] = role_looks.value(fallback[phrase], role, field) if value is None else value
                 decisions[phrase] = dataclasses.replace(decisions[phrase], role_looks=overrides)
             continue
-        if any(decisions[phrase].ambience for phrase in section_phrases[index]) and values:
-            raise ShowNotPlayable("Edits to an ambience look cannot yet be played reliably.")
+        if any(decisions[phrase].ambience for phrase in section_phrases[index]) \
+                and any(not ambient_field(role, field) for field in values):
+            raise ShowNotPlayable("This control is managed by the Ambience program.")
         changes = {}
         for field, value in values.items():
             if not _applicable(field, kinds):

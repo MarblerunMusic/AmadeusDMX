@@ -36,7 +36,8 @@ including manual lighting. The reserved space in the existing song editor is the
 - The Director inspector shows per-phrase choices, including palette, intensity, PAR effects, mover path, formation,
   aim, colour, beam and other rig-dependent effects; it currently displays rather than edits them. The Night card's
   Preferences are Movement, Sequencing and Ambience. Other Night controls, such as intensity, named shows and arc
-  controls, are separate from those preferences.
+  controls, are separate from those preferences. The inspector now offers temporary, displayed-deck/load-scoped
+  lighting corrections and an optional remembered genre correction for automatic regular shows.
 - Physical light groups are visible and editable in the rig editor's
   [`GroupTable`](../windows/AmadeusDMX/Rig/Editor/GroupTable.cs); they can be automatic or user-made. The new
   fixture roles are separate from those physical groups and describe the lights' job rather than their position.
@@ -311,32 +312,41 @@ the selected deck. This cache is not a user-made show and must never be treated 
     - [x] Connect durable records to generation, the Windows editor and performance. Version 4 records add optional
       role looks; versions 1, 2 and 3 remain readable with neutral defaults and unchanged output. Version 3 records
       distinguish the settings that shaped the retained source lighting from the current saved settings; versions
-      1 and 2 remain readable. Stable rig identity and rig rename/copy UI remain outstanding.
-- [ ] Distinguish blank/missing from a deliberately selected None/Off in every applicable field. Define completeness
+      1 and 2 remain readable. Explicit compatible-rig copying is available in Windows; automatic stable rig
+      identity through renames remains outstanding.
+- [x] Distinguish blank/missing from a deliberately selected None/Off in every applicable field. Define completeness
   only for relevant, available roles and fields; do not turn an omitted value into an accidental blackout or success.
   - [x] Shared editor fields distinguish generated inheritance, explicit blank and Off/None. Blank drafts play
     through temporary rules fallback without saving it. Gobo, split-group and base-glow completeness follows the
     corresponding shared choices rather than flagging inactive fields.
   - [x] Role fields distinguish restoring generated choices, explicit shared inheritance, rules-filled blanks and
     whole-role Off. Disabled roles do not require their other blank fields. Missing roles do not add controls.
-- [ ] Save atomically, reject stale concurrent edits, retain recoverable prior work and report missing, corrupt,
+    Laser Off also makes blank laser movement/colour non-required; undo restores the correct completeness state.
+- [x] Save atomically, reject stale concurrent edits, retain recoverable prior work and report missing, corrupt,
   incompatible or outdated shows. Never silently replace a user's saved show with cache data or a regenerated plan.
   - [x] Use transactional revision-checked saves and retain prior revisions for explicit recovery. Invalid and
     unsupported records are reported instead of replaced; changed provenance is reported without modifying a show.
   - [x] Internally restore a valid earlier revision after inspecting a damaged current record. Check the damaged
     bytes again in the transaction, quarantine them intact, and reject newer formats or stale recovery requests.
-  - [ ] Add user-facing recovery, including damaged current records, and wire warnings to real provenance snapshots.
+  - [x] Add user-facing recovery, including damaged current records, and wire warnings to real provenance snapshots.
     - [x] On Windows, explicitly choose and restore a previous version for the selected song and rig. A valid
       current version remains in history; a damaged current version is quarantined intact. Concurrent changes
       reject the restore. Older versions can still need review against the current song or rig.
+    - [x] Opening section lighting compares the actual current inputs with saved provenance and names changed
+      inputs without discarding generated decisions, manual edits or prior revisions.
 - [ ] Define and test matching, explicit recovery and invalidation for moved songs, shared and independent copies,
   changed sections or beatgrids, analysis, fixture roles, rigs, settings and application versions. Preserve manual
   edits and warn or request review when their timing or meaning no longer matches.
   - [x] Provide internal, explicit recovery of an untagged copy's shows at a chosen old location, checking all
     source revisions and refusing destination conflicts atomically. Rig-identifier copies still require provenance
     validation against the destination rig before playback.
-  - [ ] Connect lighting-show recovery to the existing song-section recovery workflow and expose rig and damaged
+  - [x] Connect lighting-show recovery to the existing song-section recovery workflow and expose rig and damaged
     revision recovery in the UI; do not silently select a source or overwrite a show.
+    Windows copy-edit recovery optionally recovers that chosen old location's lighting too. Source revisions are
+    rechecked and destination conflicts reject the entire lighting copy. Section JSON and lighting SQLite recovery
+    are separate transactions: partial/unconfirmed lighting recovery is explicitly reported, not called success.
+    Empty editing venues also offer an explicitly chosen compatible other-rig show. The source remains intact,
+    and an existing destination is never replaced. Incompatible rig/form copies fail rather than approximate.
 - [ ] Build a shared path that resolves a complete saved show to actual lighting decisions and output. Verify the
   complete saved show is available immediately on load, without waiting for show generation; report unavailable
   audio, data or unsupported settings rather than claiming instant playback.
@@ -347,14 +357,15 @@ the selected deck. This cache is not a user-made show and must never be treated 
     are not missed even when the analysed phrases are otherwise identical. For explicitly blank applicable shared
     fields in an otherwise generated non-ambience show, the offline rules director supplies temporary values;
     explicit Off and other saved edits remain in place. The resolver still rejects boundaries inside a phrase,
-    edits to ambience looks, drafts without generated decisions, unsupported special
-    programs and changed inputs.
+    unsupported Ambience choreography edits, drafts without generated decisions, unsupported special programs
+    and changed inputs. Saved Ambience supports palette, head Off/steady, PAR Off/fade, fog where present and
+    whole-role enable/inheritance; other choices remain under the slow automatic program.
   - [x] Capture the generated plan after its saved intensity and preferences are shaped once. Exercise a stored and
     resolved plan through the existing engine and DMX, including Room, DJ priority and the safety master.
   - [x] Retain the original director decisions in newly generated records so temporary settings can be derived
     without reshaping an already-shaped plan or changing saved edits. Version 1 records remain readable and playable
     unchanged, but need regeneration for temporary settings changes. The internal engine loader can build with these
-    temporary settings; per-song performance controls remain outstanding.
+    temporary settings; per-song performance controls are now connected.
   - [x] Internally load a matching saved show into an engine without generating another plan or applying its saved
     settings twice. Re-read the current form and check the show revision again after building the engine. This is now
     available to live playback. File playback and DJ decks prefer saved lighting without directing or separating
@@ -412,15 +423,17 @@ the selected deck. This cache is not a user-made show and must never be treated 
   venues, or return to the draft's original combination. Existing manual lighting for another combination can be
   opened, edited and saved during performance. Active-combination editing, generation, director fills, recovery
   and song-form refresh still require stopping live playback. This does not copy or adapt shows between venues,
-  and does not implement stable rig IDs or rename recovery.
-- [ ] Populate the reserved area when sections are selected with capability-aware lighting decision fields and
+  and does not implement stable rig IDs. Explicit compatible-show copying, including renamed rig files, is now
+  available separately; selecting an editing venue never copies lighting automatically.
+- [x] Populate the reserved area when sections are selected with capability-aware lighting decision fields and
   clear multi-selection. Show blank values distinctly; mark sections with required missing data using a red border
   and an accessible text/icon alternative. Provide explicit None/Off where the field supports it.
   - [x] On Windows, select one or several sections and edit shared choices directly above the waveform, organized
     into Moment, PARs, Moving heads, Groups and More. These include beam, gobo, physical-group, wall-cell and smoke
-    choices where the rig supports them. Controls are filtered by fixture family, not yet by individual
-    capabilities; generated, manual, mixed and explicitly blank values are distinct. A show must already exist
-    and remain compatible with the selected rig and song form; ambience editing is not yet supported.
+    choices where the rig supports them, plus laser, LED wall and themed-special choices. Controls follow the
+    actual fixture families/modes; generated, manual, mixed and explicitly blank values are distinct. A show must
+    already exist and remain compatible with the selected rig and song form. Ambience exposes only its supported
+    controls and explains that its other choreography is automatic; director fills are unavailable for Ambience.
   - [x] Start an explicit blank manual draft from the generation dialog, individually or in a batch. It uses
     offline rules underneath, makes no AI request, and preserves every applicable blank for later editing.
   - [x] Filter beam and colour controls by the actual moving-head modes, excluding Room and DJ-only fixtures.
@@ -460,6 +473,9 @@ the selected deck. This cache is not a user-made show and must never be treated 
     - [x] Explicitly saved song-form changes refresh regular lighting and existing timecode shows. Splits copy
       manual choices; merged sections retain the first matching section's choices. Playback does any needed
       adaptation in memory without writing. Reanalysis/reset and ambiguous correspondence still need broader review.
+    - [x] Regression checks cover renamed/reclassified analysed sections retaining manual palette and Off choices
+      on their original time interval without changing the source record. Split/move/merge coverage remains;
+      arbitrarily changed timing and ambiguous correspondence are still not fully reviewed.
 - [x] Show the resulting lighting decisions, distinguish generated and manual values, and allow explicit revision
   or reset without erasing unrelated choices. Exercise the saved result through the lighting output pipeline.
   Shared controls show the generated values beside the current override. Explicit revision recovery and targeted
@@ -467,7 +483,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
 
 ### 5. Performance playback, arc and settings
 
-- [ ] On loading a song, use its complete compatible pre-programmed show; otherwise retain existing live automatic
+- [x] On loading a song, use its complete compatible pre-programmed show; otherwise retain existing live automatic
   generation and last-used settings. For an incomplete saved draft, use its filled values and automatically fill
   the blanks for playback without silently saving over the draft. Never confuse an ordinary cache with a
   deliberately pre-programmed show.
@@ -484,7 +500,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
   and disables intensity/preference controls while it is preparing or playing. Automatic songs snapshot the
   last-used settings when their show is loaded, keeping them while another deck plays; live changes are scoped to them too.
   File playback still loads its saved settings directly.
-- [ ] For changed live settings, derive a temporary show using the saved show as its base; revert to the saved
+- [x] For changed live settings, derive a temporary show using the saved show as its base; revert to the saved
   show when settings match. Do not write live changes to the saved show. Define responsiveness and behavior while
   any temporary recalculation is running, including two decks and rapid setting changes.
   - [x] Shared saved shows derive temporary intensity, movement and sequencing from retained source decisions,
@@ -500,23 +516,36 @@ the selected deck. This cache is not a user-made show and must never be treated 
     Reject messages from a replaced song, another copy with the same title, or an earlier load. Timecode remains
     independent, and live changes never add saved-show revisions. Older source-less shows remain playable unchanged
     but explicitly reject temporary settings changes.
-  - [ ] Support temporary Ambience on manually edited lighting: the existing resolver rejects edits to an ambience
-    look. Unedited shows can switch Ambience temporarily; unsupported changes report an error and keep playing.
+  - [x] Support temporary Ambience on manually edited regular lighting. Resolve the manual reference first, then
+    use the existing slow program, retaining palette, explicit shared Off and whole-role Off. Restoring settings
+    returns the original manual show; neither switching nor rendering adds saved-show revisions. Unsupported
+    saved Ambience choreography edits fail explicitly instead of pretending the program uses them.
 - [x] Make show-arc use opt-in/off by default as agreed, with a safe migration for current users. When enabled on
   a pre-programmed song, adjust lighting directions around the saved reference without changing section timing or
   labels and without saving the temporary result. Discard temporary adaptations on unload.
-- [ ] Expose the applicable director controls during live performance. Add a genre selector at the top of the
+- [x] Expose the applicable director controls during live performance. Add a genre selector at the top of the
   director tab for correcting a song without a pre-programmed show. Give the user a choice whether to remember a
   live correction for future performances; define deck scope with the user before implementation.
+  Windows controls capture the displayed deck, track and unique load token, including every menu callback.
+  The displayed plan carries that same token, so a same-title deck handover cannot pair old decisions with a new
+  song's controls. As with Night settings, simultaneous decks playing the exact same file share its temporary
+  look; different files remain isolated. Genre corrections retain an explicitly chosen night-wide named style.
+  Shared and role looks are temporary and phrase-scoped, with individual/all-lighting restore and coalesced
+  background work. The current engine keeps playing during preparation; corrections can take over in the final
+  phrase. A genre correction affects automatic regular shows only and is remembered only when explicitly chosen.
+  Prepared, timecode, Ambience and other special programs reject unsupported live controls visibly. Unloading
+  clears overrides; stale queued remembering cannot write a newly loaded song, and temporary genre analyses return
+  to their original genre when restored/reused, including imported VirtualDJ lighting grids.
 - [ ] Verify first load, next load, matching/different preferences, toggle behavior, arc on/off, deck overlap,
   unloading, live genre corrections, fallback and restart, including changes while a song is playing.
   - [x] Automated coverage for exact saved playback, absolute temporary preferences, manual Off and rules-filled
     blanks, two independent deck engines and their rendered DMX mix, toggle/restore, coalesced mid-build changes,
     failures/retry, stale load tokens, unload/reload, last-used Ambience intensity and toggle persistence.
     Existing timecode and standalone saved-file playback regressions remain covered.
-  - [ ] Complete the live genre/director controls and broader arc/cross-rig validation.
+  - [x] Complete the live genre/director controls, including two-deck token isolation and unload/reload guards.
     Role output tests cover independent colours, paths and clocks, per-section Off, spotlight/DJ priority,
     shared physical groups, group ceilings, source-preserving temporary settings and older saved formats.
+  - [ ] Complete broader arc/cross-rig and physical performance validation.
 
 ### 6. End-to-end validation and release
 
@@ -531,12 +560,23 @@ the selected deck. This cache is not a user-made show and must never be treated 
 
 - GUI verification of independent mover, wash and spotlight looks on the user's rigs; the connected implementation
   and automated coverage are complete.
-- Broader capability/safety coverage, stable rig identity and explicit cross-rig/moved-copy recovery.
-- Live genre/director corrections, temporary Ambience with manual edits, and broader arc/cross-rig validation.
-- Ambience editing, fully reviewed reanalysis/reset remapping, and final large-library/accessibility validation.
+- Stable rig identity through renames and automatic adaptation between incompatible venue rigs. Explicit
+  compatible other-rig copying and moved-copy lighting recovery are implemented; neither is automatic adaptation.
+- Broader capability/safety and arc/cross-rig validation, including real hardware and unsupported special programs.
+- Fully reviewed reanalysis/reset mapping when timing changes ambiguously, plus final large-library/accessibility
+  validation. Ambience now has deliberately limited editing, not arbitrary slow-program choreography editing.
 
 ### Latest validation note
 
+- This milestone passes 245 connected Python checks for editor, live, saved playback, recovery and role rendering,
+  plus 69 C# song-editor/protocol/localization checks. Ruff passes and the Windows application builds with no
+  warnings or errors. An additional beam/fog/laser/strobe run passes 99 checks and finds three existing wedding
+  cases blocked by the absent `chauvet-dj/freedom-h1` fixture; those fixture/library files are unchanged from HEAD.
+  No failing test is skipped or weakened.
+- A visualiser-only synthetic nine-role rig (30 fixtures) rendered and patched 600 measured frames after warm-up:
+  median 8.02 ms, p95 15.99 ms, maximum 39.62 ms against a 25 ms frame budget. Cold engine construction was 3.68 s.
+  This engine-only run does not establish GUI/loading latency, large-library responsiveness or sustained 40 FPS
+  on every laptop/venue, and hardware/accessibility checks remain outstanding.
 - Investigated the song editor's disabled Play button: the loaded waveform used valid 16-bit PCM audio, but
   Windows MediaPlayer returned `0xC00D4E85` (audio output controlled exclusively by another application).
   A muted, headless native-player probe reproduced that exact error using both the existing URI loader and
