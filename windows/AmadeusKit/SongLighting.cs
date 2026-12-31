@@ -30,6 +30,23 @@ public sealed record SongLightingSelection(
     [property: JsonPropertyName("rig")] string Rig,
     [property: JsonPropertyName("set")] string Set);
 
+public sealed class SongLightingTarget : Observable
+{
+    SongLightingSelection _selection = new("", "");
+    public SongLightingSelection Selection { get => _selection; private set => Set(ref _selection, value); }
+
+    public void Choose(SongLightingSelection selection)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        Selection = selection;
+    }
+
+    public void FollowShow(string rig, string set) => Choose(new(rig, set));
+
+    public static bool AllowsAccess(bool live, SongLightingSelection active, SongLightingSelection? editing)
+        => !live || editing is { Rig.Length: > 0, Set.Length: > 0 } && editing != active;
+}
+
 public sealed record SongLightingInfo(
     [property: JsonPropertyName("ok")] bool Ok,
     [property: JsonPropertyName("rig")] string Rig,

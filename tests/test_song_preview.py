@@ -458,6 +458,42 @@ def test_shared_lighting_editor_saves_selected_values_and_preserves_history(show
     assert restored.data["edits"][0]["values"] == {"dynamics": None}
 
 
+def test_editing_another_venue_keeps_active_selection_and_its_saved_show(show_preparation, monkeypatch):
+    from amadeus.rig import store
+    from amadeus.show import edit_song, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    monkeypatch.setattr(store, "_prepare", lambda: None)
+    monkeypatch.setattr(store, "sets", store._Kind(cache / "sets", cache / "active-set", "set"))
+    monkeypatch.setattr(store, "rigs", store._Kind(cache / "rigs", cache / "active-rig", "rig"))
+    store.sets.folder.mkdir()
+    store.rigs.folder.mkdir()
+    gear, venue = store.split(json.loads((Path(__file__).parent / "sets" / "small.json").read_text()), "gear", {})
+    store.sets.save("gear", gear)
+    for name in ("venue-a", "venue-b"):
+        store.rigs.save(name, venue)
+    active = store.Selection(rig="venue-a", set="gear")
+    monkeypatch.setattr(store, "current", lambda rig=None, set=None:
+                        store.Selection(rig=rig or active.rig, set=set or active.set))
+    selections = [{"rig": name, "set": "gear"} for name in ("venue-a", "venue-b")]
+    shows = []
+    for selection in selections:
+        info = prepare_song.inspect(song, preview["snapshot"], cache, selection=selection)
+        shows.append(prepare_song.generate(
+            song, preview["snapshot"], preview["sections"], settings, info["rig"], None, cache, selection=selection
+        ))
+    target = selections[1]
+    editor = edit_song.open_editor(song, preview["snapshot"], target, cache)
+    edited = edit_song.save_editor(song, preview["snapshot"], target, editor["rig"], editor["revision"],
+                                  [{"sections": [0], "field": "palette", "inherit": False, "value": "warm"}], cache)
+    track = edits.identify(song)
+    assert store.current() == active
+    assert saved.load(track, saved.rig_identifier(active), "shared") == shows[0]
+    assert saved.load(track, editor["rig"], "shared") == edited
+    assert edited.revision != shows[1].revision
+    assert edit_song.open_editor(song, preview["snapshot"], target, cache)["sections"][0]["palette"]["value"] == "warm"
+
+
 def test_role_editor_generation_fill_save_and_reset_are_connected(show_preparation, monkeypatch):
     from amadeus.rig import loader
     from amadeus.show import edit_song, playback, prepare_song, saved

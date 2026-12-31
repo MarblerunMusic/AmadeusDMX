@@ -405,6 +405,14 @@ the selected deck. This cache is not a user-made show and must never be treated 
 
 ### 4. Section lighting editor
 
+- [x] On Windows, add a shared **Editing lighting** set/rig selector above the song list and in the song editor.
+  Choosing a Show combination updates both selectors, including reselecting the active combination; song selectors
+  never change Show, active preferences or output. Status icons, generation, editor fields and saved lighting use
+  the editing combination. Preserve unsaved lighting when Show changes; save or discard before changing editing
+  venues, or return to the draft's original combination. Existing manual lighting for another combination can be
+  opened, edited and saved during performance. Active-combination editing, generation, director fills, recovery
+  and song-form refresh still require stopping live playback. This does not copy or adapt shows between venues,
+  and does not implement stable rig IDs or rename recovery.
 - [ ] Populate the reserved area when sections are selected with capability-aware lighting decision fields and
   clear multi-selection. Show blank values distinctly; mark sections with required missing data using a red border
   and an accessible text/icon alternative. Provide explicit None/Off where the field supports it.

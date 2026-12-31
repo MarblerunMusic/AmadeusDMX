@@ -34,6 +34,10 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     SongLightingPanel? _lightingPanel;
     SongLightingDraft? _lightingDraft;
     SongLightingSelection? _lightingSelection;
+    SongLightingSelection EditingSelection => model.SongLightingTarget.Selection;
+    bool CanAccessLighting => SongLightingTarget.AllowsAccess(
+        model.EngineRunning || model.Feed.State == FeedState.Connected,
+        new(model.SelectedRig, model.SelectedSet), EditingSelection);
     CancellationTokenSource? _lightingLoadCancellation;
     int _lightingLoadVersion;
     bool _lightingLoading, _lightingReloadRequested;
@@ -175,10 +179,13 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         _genre.Control.IsEnabled = false;
         _genre.Changed += RefreshLightingPanel;
         _genre.Control.DropDownOpened += (_, _) => { if (_genre.Snapshot is null) _ = LoadGenre(); };
-        var header = UI.HStack(12, _back,
+        var title = UI.HStack(12, _back,
             UI.Text(System.IO.Path.GetFileName(path), Font.Headline).Lines(1).Grow(),
             UI.Text(L("Genre"), Font.Caption), _genre.Control,
             UI.Text(L("Zoom"), Font.Caption), zoom);
+        var header = UI.VStack(6, title,
+            UI.HStack(8, new SongLightingRigMenu(model, selection => !_closed && !_processing && !_analysing && !_leaving
+                && (_lightingDraft?.Dirty != true || selection == _lightingSelection)).Build()));
         _scopeButton = UI.Button(L("Make this copy independent"), () => _ = ChangeScope());
         _scopeButton.IsEnabled = false;
         _recoverButton = UI.Button(L("Recover copy edits…"), () => _ = RecoverCopy());
@@ -254,6 +261,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         {
             model.SongEditor = this;
             model.PropertyChanged += LightingModelChanged;
+            model.SongLightingTarget.PropertyChanged += LightingTargetChanged;
             model.Feed.PropertyChanged += LightingFeedChanged;
             if (layout.XamlRoot?.Content is UIElement root)
             {
@@ -269,6 +277,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         {
             _closed = true;
             model.PropertyChanged -= LightingModelChanged;
+            model.SongLightingTarget.PropertyChanged -= LightingTargetChanged;
             model.Feed.PropertyChanged -= LightingFeedChanged;
             _lightingLoadCancellation?.Cancel();
             if (keyboardRoot is not null) keyboardRoot.PreviewKeyDown -= previewKeyDown;
@@ -750,7 +759,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _editStatus.Text = L("Save or undo your song changes before generating lighting.");
             return;
         }
-        if (workspace != model.Workspace || model.SelectedRig.Length == 0 || model.SelectedSet.Length == 0)
+        if (workspace != model.Workspace || EditingSelection.Rig.Length == 0 || EditingSelection.Set.Length == 0)
         {
             _editStatus.Text = L("Choose a set and rig before generating lighting.");
             return;
@@ -767,13 +776,13 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         var started = false;
         try
         {
-            var selection = new SongLightingSelection(model.SelectedRig, model.SelectedSet);
+            var selection = EditingSelection;
             var opened = await SongLighting.Inspect(workspace, path, snapshot, selection, _cancellation.Token);
             if (_closed) return;
             if (_timeline.XamlRoot is not { } root) throw new InvalidOperationException(L("Could not open the confirmation dialog."));
             var settings = await SongLightingDialog.Show(root, opened.RigLabel, opened.Revision is null ? 0 : 1, opened.Settings);
             if (settings is null || _closed) return;
-            if (workspace != model.Workspace || selection.Rig != model.SelectedRig || selection.Set != model.SelectedSet
+            if (workspace != model.Workspace || selection != EditingSelection
                 || model.EngineRunning || model.Feed.State == FeedState.Connected || model.SongAnalysis.IsRunning)
                 throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
             started = true;
@@ -837,7 +846,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         UpdateScope();
         _lightingPanel?.UpdateButtons();
         if (_lightingDraft?.Dirty != true && _lightingSelection is { } selection
-            && (selection.Rig != model.SelectedRig || selection.Set != model.SelectedSet || _workspace != model.Workspace))
+            && (selection != EditingSelection || _workspace != model.Workspace))
             InvalidateLighting();
         if (!model.Updates.IsBusy()) model.Updates.BecameIdle();
     }
@@ -863,7 +872,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             || _workspace is not { } workspace || _timeline.XamlRoot is not { } root || fields.Length == 0) return;
         var sections = _selected.Order().ToArray();
         if (sections.Length == 0 || workspace != model.Workspace
-            || selection.Rig != model.SelectedRig || selection.Set != model.SelectedSet) return;
+            || selection != EditingSelection) return;
         if (!rules && !await Dialogs.Confirm(root, L("Fill with director"),
             L("Uses OpenAI and your current choices as guidance. Requires a key and connection; API charges may apply."),
             L("Fill with director"))) return;
@@ -881,7 +890,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             var operations = await SongLighting.Fill(workspace, path, snapshot, selection, draft.Data, sections, fields,
                 draft.Operations(), (_fillSettings ?? draft.Data.Settings) with { Environment = model.EngineEnvironment },
                 rules, _cancellation.Token);
-            if (_closed || workspace != model.Workspace || selection.Rig != model.SelectedRig || selection.Set != model.SelectedSet)
+            if (_closed || workspace != model.Workspace || selection != EditingSelection)
                 throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
             draft.Apply(operations);
             _editStatus.Text = L("Selected lighting filled. Review it and choose Save lighting.");
@@ -918,7 +927,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             if (generated is null || _closed) return;
             settings = generated;
         }
-        if (workspace != model.Workspace || selection.Rig != model.SelectedRig || selection.Set != model.SelectedSet
+        if (workspace != model.Workspace || selection != EditingSelection
             || !model.BeginLightingPreparation())
         {
             _editStatus.Text = L("The show, set, rig or workspace changed. Try again.");
@@ -972,11 +981,11 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
 
     void LightingModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(AppModel.Workspace) or nameof(AppModel.SelectedRig) or nameof(AppModel.SelectedSet))
+        if (e.PropertyName == nameof(AppModel.Workspace))
             InvalidateLighting();
         else if (e.PropertyName == nameof(AppModel.EngineRunning))
         {
-            if (model.EngineRunning)
+            if (model.EngineRunning && !CanAccessLighting)
             {
                 _lightingLoadCancellation?.Cancel();
                 _lightingStatus = L("Stop the show and song preparation before generating lighting.");
@@ -989,13 +998,18 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     void LightingFeedChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(LiveFeed.State)) return;
-        if (model.Feed.State == FeedState.Connected)
+        if (model.Feed.State == FeedState.Connected && !CanAccessLighting)
         {
             _lightingLoadCancellation?.Cancel();
             _lightingStatus = L("Stop the show and song preparation before generating lighting.");
         }
         else if (_lightingDraft is null && !_processing) InvalidateLighting();
         RefreshLightingPanel();
+    }
+
+    void LightingTargetChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SongLightingTarget.Selection)) InvalidateLighting();
     }
 
     void InvalidateLighting()
@@ -1020,22 +1034,28 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     {
         if (_lightingPanel is null) return;
         var rigMatches = _lightingSelection is { } selection
-            && selection.Rig == model.SelectedRig && selection.Set == model.SelectedSet && _workspace == model.Workspace;
+            && selection == EditingSelection && _workspace == model.Workspace;
         var formDirty = _genre.Dirty || _state is { } state && _confirmed is { } saved
             && !SongFormEditor.SameEdits(state, saved);
         var enabled = _lightingDraft is not null && rigMatches && !formDirty && !_processing && !_analysing && !_leaving
-            && !model.EngineRunning && model.Feed.State != FeedState.Connected;
+            && CanAccessLighting && !model.SongAnalysis.IsRunning;
         var message = _lightingDraft?.Dirty == true && !rigMatches
             ? L("The set or rig changed. Return to the original selection to save your lighting changes.")
             : formDirty ? L("Save or undo your song changes before editing lighting.")
+            : _lightingDraft is not null && (model.EngineRunning || model.Feed.State == FeedState.Connected)
+                ? CanAccessLighting
+                    ? L("You can edit and save this rig's prepared lighting without changing the active show. Generation and director fills require stopping the show.")
+                    : L("Stop the show before editing its lighting, or choose another set and rig.")
             : _lightingDraft is not null ? L("Changes are saved only when you choose Save lighting. The saved show plays in performance.")
             : _lightingStatus;
         var selected = _lightingDraft is null || formDirty ? []
             : _selected.Where(index => index >= 0 && index < _lightingDraft.Data.Sections.Length).Order().ToArray();
         _lightingPanel.Show(_lightingDraft, selected, message, enabled,
             _snapshot is not null && _data?.Form == "ready" && !_processing && !_analysing && !_leaving
-            && !_lightingLoading, !_processing && !_analysing && !_leaving,
-            _lightingDraft is null && !_lightingLoading && !_processing && !_analysing && !_leaving);
+            && !_lightingLoading && !model.EngineRunning && model.Feed.State != FeedState.Connected,
+            !_processing && !_analysing && !_leaving,
+            _lightingDraft is null && !_lightingLoading && !_processing && !_analysing && !_leaving,
+            !model.EngineRunning && model.Feed.State != FeedState.Connected);
     }
 
     async Task LoadLighting()
@@ -1049,17 +1069,19 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             RefreshLightingPanel();
             return;
         }
-        if (workspace != model.Workspace || model.SelectedRig.Length == 0 || model.SelectedSet.Length == 0)
+        if (workspace != model.Workspace || EditingSelection.Rig.Length == 0 || EditingSelection.Set.Length == 0)
         {
             _lightingReloadRequested = false;
             _lightingStatus = L("Choose a set and rig before generating lighting.");
             RefreshLightingPanel();
             return;
         }
-        if (!model.BeginLightingPreparation())
+        if (!model.BeginLightingPreparation(EditingSelection))
         {
             _lightingReloadRequested = false;
-            _lightingStatus = L("Stop the show and song preparation before generating lighting.");
+            _lightingStatus = CanAccessLighting
+                ? L("Stop the show and song preparation before generating lighting.")
+                : L("Stop the show before editing its lighting, or choose another set and rig.");
             RefreshLightingPanel();
             return;
         }
@@ -1068,7 +1090,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         var version = _lightingLoadVersion;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_cancellation.Token);
         _lightingLoadCancellation = cancellation;
-        var selection = new SongLightingSelection(model.SelectedRig, model.SelectedSet);
+        var selection = EditingSelection;
         var activity = model.BeginSongActivity(L("Opening section lighting…"));
         UpdateScope();
         RefreshLightingPanel();
@@ -1110,7 +1132,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             _editStatus.Text = L("Save or undo your song changes before recovering lighting.");
             return;
         }
-        if (workspace != model.Workspace || model.SelectedRig.Length == 0 || model.SelectedSet.Length == 0)
+        if (workspace != model.Workspace || EditingSelection.Rig.Length == 0 || EditingSelection.Set.Length == 0)
         {
             _editStatus.Text = L("Choose a set and rig before generating lighting.");
             return;
@@ -1127,7 +1149,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         var started = false;
         try
         {
-            var selection = new SongLightingSelection(model.SelectedRig, model.SelectedSet);
+            var selection = EditingSelection;
             var history = await SongLighting.History(workspace, path, snapshot, selection, _cancellation.Token);
             if (_closed) return;
             if (history.Versions.Length == 0)
@@ -1166,7 +1188,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             choices.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = choices.SelectedItem is ComboBoxItem;
             if (await Dialogs.Show(dialog) != ContentDialogResult.Primary
                 || choices.SelectedItem is not ComboBoxItem { Tag: SongLightingVersion selected } || _closed) return;
-            if (workspace != model.Workspace || selection.Rig != model.SelectedRig || selection.Set != model.SelectedSet
+            if (workspace != model.Workspace || selection != EditingSelection
                 || model.EngineRunning || model.Feed.State == FeedState.Connected || model.SongAnalysis.IsRunning)
                 throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
             started = true;
@@ -1556,9 +1578,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             if (_lightingDraft is { Dirty: true } lighting)
             {
                 if (_snapshot is not { } lightingSnapshot || _lightingSelection is not { } selection
-                    || selection.Rig != model.SelectedRig || selection.Set != model.SelectedSet)
+                    || selection != EditingSelection)
                     throw new InvalidOperationException(L("The set or rig changed. Return to the original selection to save your lighting changes."));
-                if (!model.BeginLightingPreparation())
+                if (!model.BeginLightingPreparation(selection))
                     throw new InvalidOperationException(L("Stop the show and song preparation before generating lighting."));
                 lightingReserved = true;
                 _generating = true;
@@ -1603,7 +1625,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 _genre.Control.IsEnabled = !_genreLoading && _lightingDraft?.Dirty != true;
                 UpdateScope();
                 if (songAttempted || _lightingDraft?.Dirty != true && _lightingSelection is { } selection
-                    && (selection.Rig != model.SelectedRig || selection.Set != model.SelectedSet || workspace != model.Workspace))
+                    && (selection != EditingSelection || workspace != model.Workspace))
                     InvalidateLighting();
                 else RefreshLightingPanel();
                 if (_lightingReloadRequested) _ = LoadLighting();
@@ -1618,12 +1640,12 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     async Task FollowSections(Workspace workspace, SongEditSnapshot snapshot)
     {
         _followProblem = null;
-        if (model.SelectedRig.Length == 0 || model.SelectedSet.Length == 0 || !model.BeginLightingPreparation()) return;
+        if (EditingSelection.Rig.Length == 0 || EditingSelection.Set.Length == 0 || !model.BeginLightingPreparation()) return;
         try
         {
             _editStatus.Text = L("Updating the saved shows…");
             await SongLighting.Follow(workspace, path, snapshot,
-                new SongLightingSelection(model.SelectedRig, model.SelectedSet), model.EngineEnvironment);
+                EditingSelection, model.EngineEnvironment);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
                                   or InvalidOperationException or JsonException)

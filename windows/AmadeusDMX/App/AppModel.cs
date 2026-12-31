@@ -21,9 +21,11 @@ public sealed class AppModel : Observable
         get => _lightingPreparationInProgress;
         private set => Set(ref _lightingPreparationInProgress, value);
     }
-    internal bool BeginLightingPreparation()
+    internal bool BeginLightingPreparation(SongLightingSelection? editing = null)
     {
-        if (LightingPreparationInProgress || EngineRunning || Feed.State == FeedState.Connected || SongAnalysis.IsRunning)
+        if (LightingPreparationInProgress || SongAnalysis.IsRunning
+            || !AmadeusKit.SongLightingTarget.AllowsAccess(EngineRunning || Feed.State == FeedState.Connected,
+                new(SelectedRig, SelectedSet), editing))
             return false;
         LightingPreparationInProgress = true;
         return true;
@@ -106,15 +108,17 @@ public sealed class AppModel : Observable
     public IReadOnlyList<RigSummary> Rigs { get => _rigs; private set { if (Set(ref _rigs, value)) Derived(); } }
 
     string _selectedSet = "", _selectedRig = "";
+    bool _choosingShow;
+    public SongLightingTarget SongLightingTarget { get; } = new();
     public string SelectedSet
     {
         get => _selectedSet;
-        set { if (Set(ref _selectedSet, value)) { SelectionChanged(); Derived(); } }
+        set { if (Set(ref _selectedSet, value)) { if (!_choosingShow) SongLightingTarget.FollowShow(_selectedRig, _selectedSet); SelectionChanged(); Derived(); } }
     }
     public string SelectedRig
     {
         get => _selectedRig;
-        set { if (Set(ref _selectedRig, value)) { SelectionChanged(); Derived(); } }
+        set { if (Set(ref _selectedRig, value)) { if (!_choosingShow) SongLightingTarget.FollowShow(_selectedRig, _selectedSet); SelectionChanged(); Derived(); } }
     }
 
     /// Everything computed from the sets, rigs and the selection.
@@ -259,8 +263,14 @@ public sealed class AppModel : Observable
     public void ChooseShow(Combination c)
     {
         if (EngineRunning) return;
-        SelectedRig = c.Rig;
-        SelectedSet = c.Set;
+        _choosingShow = true;
+        try
+        {
+            SelectedRig = c.Rig;
+            SelectedSet = c.Set;
+        }
+        finally { _choosingShow = false; }
+        SongLightingTarget.FollowShow(c.Rig, c.Set);
     }
 
     /// Puts a set on a rig (a new combination), auto-mounting its fixtures or leaving them to place by hand.

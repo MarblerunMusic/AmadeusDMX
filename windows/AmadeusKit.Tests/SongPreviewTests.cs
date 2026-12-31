@@ -6,6 +6,51 @@ namespace AmadeusKit.Tests;
 
 public sealed class SongPreviewTests
 {
+    [Fact]
+    public void SongLightingTargetFollowsShowChoicesWithoutChangingTheActiveShow()
+    {
+        var target = new SongLightingTarget();
+        var active = new SongLightingSelection("venue-a", "gear");
+        target.FollowShow(active.Rig, active.Set);
+        target.Choose(new("venue-b", "gear"));
+        Assert.Equal(new SongLightingSelection("venue-a", "gear"), active);
+        Assert.Equal(new SongLightingSelection("venue-b", "gear"), target.Selection);
+        target.FollowShow(active.Rig, active.Set);
+        Assert.Equal(active, target.Selection);
+        active = new("venue-c", "other-gear");
+        target.FollowShow(active.Rig, active.Set);
+        Assert.Equal(active, target.Selection);
+    }
+
+    [Fact]
+    public void EditingTargetChangesNotifyBothSongViewsOnlyWhenThePairChanges()
+    {
+        var target = new SongLightingTarget();
+        var changes = 0;
+        target.PropertyChanged += (_, args) =>
+        {
+            Assert.Equal(nameof(SongLightingTarget.Selection), args.PropertyName);
+            changes++;
+        };
+        target.FollowShow("venue-a", "gear");
+        target.Choose(new("venue-b", "gear"));
+        target.Choose(new("venue-b", "gear"));
+        target.FollowShow("venue-c", "other-gear");
+        Assert.Equal(3, changes);
+    }
+
+    [Fact]
+    public void LiveEditingAllowsOnlyPreparedLightingForAnInactiveSetAndRig()
+    {
+        var active = new SongLightingSelection("venue-a", "gear");
+        Assert.True(SongLightingTarget.AllowsAccess(false, active, active));
+        Assert.True(SongLightingTarget.AllowsAccess(true, active, new("venue-b", "gear")));
+        Assert.True(SongLightingTarget.AllowsAccess(true, active, new("venue-a", "other-gear")));
+        Assert.False(SongLightingTarget.AllowsAccess(true, active, active));
+        Assert.False(SongLightingTarget.AllowsAccess(true, active, null));
+        Assert.False(SongLightingTarget.AllowsAccess(true, active, new("", "gear")));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("Source not supported")]

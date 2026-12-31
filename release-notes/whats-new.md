@@ -13,6 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** choose an **Editing lighting** set and rig above the Songs list or in the song editor. Changing Show updates both selectors, but editing another venue never changes the active show. You can edit and save another venue's prepared lighting during performance; generation still waits until the show stops.
 - **Windows:** the song editor now explains when another application has exclusive control of your audio output and shows useful playback error details instead of an empty message.
 - **Windows:** fixed slower performance playback with independent fixture-role looks, especially on larger rigs, without changing your saved lighting or physical formations.
 - **Windows:** **Section lighting** now includes independent primary, secondary and tertiary mover, wash and spotlight looks. Edit each role, inherit the shared lighting or turn a role off; selected rules/AI fills, undo and saving work for these controls too.
@@ -148,6 +149,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** elige el set y el rig de **Editando iluminación** arriba de la lista de canciones o en el editor. Cambiar Show actualiza ambos selectores, pero editar otro lugar nunca cambia el show activo. Puedes editar y guardar la iluminación preparada de otro lugar durante una presentación; para generar iluminación, aún debes detener el show.
 - **Windows:** el editor de canciones ahora te avisa cuando otra aplicación tiene el control exclusivo de tu salida de audio y muestra detalles útiles de los errores de reproducción, en lugar de un mensaje vacío.
 - **Windows:** corregimos la reproducción lenta en vivo con looks independientes por rol, especialmente en rigs grandes, sin cambiar tu iluminación guardada ni las formaciones físicas.
 - **Windows:** **Iluminación de secciones** ahora incluye looks independientes para cabezas móviles, washes y spots principales, secundarios y terciarios. Edita cada rol, hereda la iluminación compartida o apágalo; también puedes completar campos seleccionados con reglas o IA, deshacer y guardar.

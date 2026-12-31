@@ -16,7 +16,7 @@ sealed class SongLightingPanel
     readonly Action _changed;
     SongLightingDraft? _draft;
     int[] _selected = [];
-    bool _enabled, _canDiscard, _canRecover, _rendering;
+    bool _enabled, _canDiscard, _canRecover, _canGenerate, _rendering;
     int _columns;
 
     public SongLightingPanel(Action save, Action recover, Action discard, Action reload, Action changed,
@@ -77,13 +77,15 @@ sealed class SongLightingPanel
         Child = _root, BorderThickness = new Thickness(1), BorderBrush = ShowUI.Ink(0.18), MinHeight = 120,
     };
 
-    public void Show(SongLightingDraft? draft, int[] selected, string message, bool enabled, bool canRecover, bool canDiscard, bool canReload)
+    public void Show(SongLightingDraft? draft, int[] selected, string message, bool enabled, bool canRecover, bool canDiscard, bool canReload,
+        bool canGenerate)
     {
         _draft = draft;
         _selected = selected;
         _message.Text = message;
         _enabled = enabled;
         _canRecover = canRecover;
+        _canGenerate = canGenerate;
         _canDiscard = canDiscard;
         _reload.IsEnabled = canReload;
         Render();
@@ -96,10 +98,11 @@ sealed class SongLightingPanel
         _redo.IsEnabled = _enabled && _draft?.CanRedo == true;
         _discard.IsEnabled = _canDiscard && _draft?.Dirty == true;
         _recover.IsEnabled = _canRecover && _draft?.Dirty != true;
-        _fillRules.IsEnabled = _fillDirector.IsEnabled = _reset.IsEnabled =
+        _reset.IsEnabled =
             _enabled && _draft is not null && _selected.Length > 0 && _fillFields.Count > 0;
+        _fillRules.IsEnabled = _fillDirector.IsEnabled = _reset.IsEnabled && _canGenerate;
         _fillSettings.IsEnabled = _selectFields.IsEnabled = _enabled;
-        _showSettings.IsEnabled = _enabled && _draft?.Dirty != true;
+        _showSettings.IsEnabled = _enabled && _draft?.Dirty != true && _canGenerate;
         _selectFields.Content = _draft is not null && _fillFields.Count == _draft.Data.Fields.Length
             ? L("Clear field selection") : L("Select all fields");
         var incomplete = _draft is null ? 0
