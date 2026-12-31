@@ -1,4 +1,5 @@
 import copy
+import io
 import json
 import os
 import socket
@@ -321,6 +322,87 @@ def test_show_generation_checks_revision_and_preserves_previous(show_preparation
     assert second.revision != original.revision
     assert second.data["settings"] == changed and second.data["edits"] == []
     assert saved.history(edits.identify(song), opened["rig"], "shared")[0] == original
+
+
+@pytest.mark.parametrize("regular,timecode", [(True, False), (False, True), (True, True)])
+def test_generation_versions_keep_regular_and_timecode_separate(show_preparation, monkeypatch, regular, timecode):
+    from amadeus.show import prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    first = prepare_song.generate(song, preview["snapshot"], preview["sections"], settings, opened["rig"], None, cache)
+    track = edits.identify(song)
+    original = saved.save(track, opened["rig"], "shared",
+                          saved.edit_values(first.data, [0], "shared", {"palette": "warm"}), first.revision)
+    tape = cache / "timecode.json"
+    tape.write_text("original timecode", encoding="utf-8")
+    calls = []
+    def write(original_path, selection):
+        calls.append(original_path)
+        tape.write_text("new timecode", encoding="utf-8")
+    monkeypatch.setattr(prepare_song, "_write_timecode", write)
+    if not regular:
+        monkeypatch.setattr(prepare_song, "generate", lambda *args, **kwargs: pytest.fail("regular show was generated"))
+    generate_versions = prepare_song.generate_versions
+    monkeypatch.setattr(prepare_song, "generate_versions",
+                        lambda *args, **kwargs: generate_versions(*args, cache=cache, **kwargs))
+    monkeypatch.setattr(sys, "argv", ["amadeus.show.prepare_song", str(song)])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({
+        "action": "generate", "snapshot": preview["snapshot"], "expected_rows": preview["sections"],
+        "settings": settings, "rig": opened["rig"], "revision": original.revision,
+        "regular": regular, "timecode": timecode, "selection": None, "director": None, "blank": False,
+    })))
+    output = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", output)
+    prepare_song.main()
+    result = json.loads(output.getvalue())
+    assert result["ok"]
+    assert result["regular"] == regular and result["timecode"] == timecode
+    assert calls == ([song] if timecode else [])
+    assert tape.read_text(encoding="utf-8") == ("new timecode" if timecode else "original timecode")
+    current = saved.load(track, opened["rig"], "shared")
+    if regular:
+        assert result["revision"] == current.revision and current.revision != original.revision
+        assert saved.history(track, opened["rig"], "shared")[0] == original
+    else:
+        assert result["revision"] is None and current == original
+        assert saved.history(track, opened["rig"], "shared") == [first]
+
+
+@pytest.mark.parametrize("regular", [False, True])
+def test_generation_timecode_failure_is_explicit_and_keeps_regular_lighting(show_preparation, monkeypatch, regular):
+    from amadeus.show import prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    original = prepare_song.generate(song, preview["snapshot"], preview["sections"], settings,
+                                     opened["rig"], None, cache)
+    monkeypatch.setattr(prepare_song, "_write_timecode", lambda *args: "instrument separation failed")
+    if regular:
+        result = prepare_song.generate_versions(song, preview["snapshot"], preview["sections"], settings,
+                                               opened["rig"], original.revision, cache, timecode=True)
+        assert result["regular"] and not result["timecode"]
+        assert result["timecode_error"] == "instrument separation failed"
+        assert saved.load(edits.identify(song), opened["rig"], "shared").revision == result["revision"]
+    else:
+        with pytest.raises(ValueError, match="Timecode show could not be written: instrument separation failed"):
+            prepare_song.generate_versions(song, preview["snapshot"], preview["sections"], settings,
+                                           opened["rig"], original.revision, cache, regular=False, timecode=True)
+        assert saved.load(edits.identify(song), opened["rig"], "shared") == original
+
+
+def test_timecode_only_generation_rejects_stale_form_before_writing(show_preparation, monkeypatch):
+    from amadeus.show import prepare_song
+
+    song, cache, preview, settings = show_preparation
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    monkeypatch.setattr(prepare_song, "_write_timecode", lambda *args: pytest.fail("stale timecode was written"))
+    with pytest.raises(ValueError, match="song form changed"):
+        prepare_song.generate_versions(song, preview["snapshot"], [], settings, opened["rig"], None,
+                                       cache, regular=False, timecode=True)
+    with pytest.raises(ValueError, match="Choose a regular show"):
+        prepare_song.generate_versions(song, preview["snapshot"], preview["sections"], settings,
+                                       opened["rig"], None, cache, regular=False, timecode=False)
 
 
 def test_show_generation_does_not_replace_a_concurrently_saved_show(show_preparation, monkeypatch):

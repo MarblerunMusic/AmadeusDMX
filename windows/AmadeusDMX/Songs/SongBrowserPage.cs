@@ -541,7 +541,7 @@ public sealed class SongBrowserPage
                 {
                     if (_isLoaded && workspace == _model.Workspace && selection == _model.SongLightingTarget.Selection
                         && _rows.TryGetValue(path, out var rows))
-                        foreach (var row in rows) row.ShowGenerated(settings.Timecode);
+                        foreach (var row in rows) row.ShowGenerated(settings.Regular, settings.Timecode);
                 });
             _lightingFailures = result.Failures;
             _preparationNotice = result.Stopped
@@ -1465,10 +1465,10 @@ public sealed class SongBrowserPage
                 _status = status with { Show = null, Timecode = null };
             Update();
         }
-        public void ShowGenerated(bool timecode)
+        public void ShowGenerated(bool regular, bool timecode)
         {
             _status = (_status ?? new SongPreparationStatus(_file, "cached", "missing", null))
-                with { Show = "saved", Timecode = timecode ? "saved" : _status?.Timecode };
+                with { Show = regular ? "saved" : _status?.Show, Timecode = timecode ? "saved" : _status?.Timecode };
             Update();
         }
         public void SetJobs(IReadOnlyDictionary<SongPreparationKind, SongAnalysisItem>? jobs, bool running)

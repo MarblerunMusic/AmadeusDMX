@@ -35,6 +35,12 @@ static class SongLightingDialog
                 new[] { "auto", "boost" }[_sequencing.SelectedIndex],
                 new[] { "off", "on" }[_ambience.SelectedIndex]);
         }
+
+        public void Enable(bool enabled)
+        {
+            foreach (var control in new[] { _intensity, _movement, _sequencing, _ambience })
+                control.IsEnabled = enabled;
+        }
     }
 
     public static async Task<(SongLightingSettings Settings, bool Regenerate)?> ChooseSettings(
@@ -67,39 +73,59 @@ static class SongLightingDialog
             ? saved.Director["ollama:".Length..] : "nimble" };
         model.Visible(director.SelectedIndex == 3);
         director.SelectionChanged += (_, _) => model.Visible(director.SelectedIndex == 3);
-        var timecode = new CheckBox { Content = L("Also make a timecode show") };
+        var versions = new ComboBox
+        {
+            ItemsSource = new[] { L("Regular show"), L("Timecode show"), L("Both regular and timecode shows") },
+            SelectedIndex = saved is { Regular: false, Timecode: true } ? 1 : saved?.Timecode == true ? 2 : 0,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(versions, L("Show versions"));
         var blank = new CheckBox { Content = L("Start with blank lighting choices") }
             .Tooltip(L("Create a manual draft using offline rules underneath. Blank fields use rules temporarily during playback."));
+        var replacement = UI.Text(summary is null
+            ? L("Regular or Both replaces the entire regular show, including manual lighting. Timecode only leaves it unchanged. Selected timecode shows may be replaced.")
+            : L("Regular or Both replaces existing regular shows in this selection, including manual lighting. Timecode only leaves them unchanged. Selected timecode shows may be replaced."), Font.Callout).Wrap();
         blank.Checked += (_, _) => { director.IsEnabled = false; model.IsEnabled = false; };
         blank.Unchecked += (_, _) => { director.IsEnabled = true; model.IsEnabled = true; };
+        void UpdateMode()
+        {
+            var regular = versions.SelectedIndex != 1;
+            blank.IsEnabled = regular;
+            if (!regular) blank.IsChecked = false;
+            director.IsEnabled = regular && blank.IsChecked != true;
+            model.IsEnabled = director.IsEnabled;
+            controls.Enable(regular);
+            replacement.Visible(existing > 0 || versions.SelectedIndex > 0);
+        }
+        versions.SelectionChanged += (_, _) => UpdateMode();
+        UpdateMode();
         var content = UI.VStack(8,
             UI.Text(L("Set and rig: {0}", rigLabel), Font.Callout).Wrap(),
             UI.Text(L("Choose a director to prepare this song's saved show. Rules work offline; OpenAI needs a key and connection and may incur API charges. Ollama needs a running local model."), Font.Callout).Wrap(),
             UI.Text(summary is null ? L("Once started, generation finishes before you can leave or start a show.")
                 : L("You can stop between songs; a song already generating finishes before stopping."), Font.Caption).Secondary().Wrap(),
             UI.HStack(8, UI.Text(L("Director")).Grow(), director), model,
-            controls.Content,
-            blank, timecode);
+            UI.HStack(8, UI.Text(L("Show versions")).Grow(), versions),
+            UI.Text(L("Timecode uses its own lighting program. Director, lighting settings and blank choices apply only to the regular show."), Font.Caption).Secondary().Wrap(),
+            controls.Content, blank, replacement);
         if (summary is not null) content.Children.Add(UI.Text(summary, Font.Caption).Wrap());
-        if (existing > 0)
-            content.Children.Add(UI.Text(summary is null
-                ? L("Generating again replaces the entire saved lighting show, including manual lighting.")
-                : L("Generating replaces all existing shows in this selection, including manual lighting."), Font.Callout).Wrap());
         var answer = await Dialogs.Show(new ContentDialog
         {
             XamlRoot = root, Title = L("Generate lighting"), Content = content,
-            PrimaryButtonText = existing == 0 ? L("Generate") : summary is null ? L("Replace show") : L("Replace shows"),
+            PrimaryButtonText = L("Generate"),
             CloseButtonText = L("Cancel"), DefaultButton = ContentDialogButton.Close,
         });
         if (answer != ContentDialogResult.Primary) return null;
-        if (director.SelectedIndex is < 0 or > 3
-            || blank.IsChecked != true && director.SelectedIndex == 3 && string.IsNullOrWhiteSpace(model.Text))
+        if (versions.SelectedIndex is < 0 or > 2 || director.SelectedIndex is < 0 or > 3
+            || versions.SelectedIndex != 1 && blank.IsChecked != true
+                && director.SelectedIndex == 3 && string.IsNullOrWhiteSpace(model.Text))
             throw new InvalidOperationException(L("Choose valid lighting settings."));
         return controls.Read() with
         {
-            Timecode = timecode.IsChecked == true,
+            Regular = versions.SelectedIndex != 1,
+            Timecode = versions.SelectedIndex != 0,
             Blank = blank.IsChecked == true,
-            Director = blank.IsChecked == true ? "rules" : director.SelectedIndex == 3 ? "ollama:" + model.Text.Trim()
+            Director = versions.SelectedIndex == 1 ? "set" : blank.IsChecked == true ? "rules"
+                : director.SelectedIndex == 3 ? "ollama:" + model.Text.Trim()
                 : new[] { "set", "rules", "openai" }[director.SelectedIndex],
         };
     }

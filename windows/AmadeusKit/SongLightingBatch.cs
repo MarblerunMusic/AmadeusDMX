@@ -58,7 +58,8 @@ public static class SongLightingBatch
         SongLightingSelection selection, SongLightingSettings settings, Action<int, int, string>? progress,
         CancellationToken cancellation,
         Func<Workspace, string, SongEditSnapshot, SongPreviewSection[], SongLightingSelection,
-            SongLightingInfo, SongLightingSettings, Task<string>> generate, Action<string>? generated = null)
+            SongLightingInfo, SongLightingSettings, Task<SongLightingGenerationResult>> generate,
+        Action<string>? generated = null)
     {
         var failures = new List<SongLightingFailure>(inspection.Failures);
         var completed = 0;

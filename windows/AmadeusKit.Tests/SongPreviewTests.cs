@@ -6,6 +6,44 @@ namespace AmadeusKit.Tests;
 
 public sealed class SongPreviewTests
 {
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void GenerationResponseReportsOnlyTheRequestedVersions(bool regular, bool timecode)
+    {
+        var settings = new SongLightingSettings(2, "auto", "auto", "off") { Regular = regular, Timecode = timecode };
+        var json = JsonSerializer.Serialize(new
+        {
+            ok = true, revision = regular ? "saved" : null, regular, timecode, timecode_error = (string?)null,
+        });
+        var result = SongLighting.ParseGeneration(json, settings);
+        Assert.Equal(regular ? "saved" : null, result.Revision);
+        Assert.Equal(regular, result.Regular);
+        Assert.Equal(timecode, result.Timecode);
+        Assert.DoesNotContain("regular", JsonSerializer.Serialize(settings));
+    }
+
+    [Fact]
+    public void GenerationResponseRejectsPretendRegularSuccessForTimecodeOnly()
+    {
+        var settings = new SongLightingSettings(2, "auto", "auto", "off") { Regular = false, Timecode = true };
+        Assert.Throws<JsonException>(() => SongLighting.ParseGeneration(
+            """{"ok":true,"revision":"fake","regular":false,"timecode":true,"timecode_error":null}""", settings));
+        Assert.Throws<JsonException>(() => SongLighting.ParseGeneration(
+            """{"ok":true,"revision":null,"regular":false,"timecode":false,"timecode_error":null}""", settings));
+    }
+
+    [Fact]
+    public void GenerationResponseExplainsPartialSuccessInsteadOfMarkingTimecodeComplete()
+    {
+        var settings = new SongLightingSettings(2, "auto", "auto", "off") { Timecode = true };
+        var error = Assert.Throws<InvalidOperationException>(() => SongLighting.ParseGeneration(
+            """{"ok":true,"revision":"saved","regular":true,"timecode":false,"timecode_error":"separation failed"}""", settings));
+        Assert.Contains("separation failed", error.Message);
+        Assert.Contains("saved", error.Message);
+    }
+
     [Fact]
     public void LiveLightingMetadataIsOptionalAndPreservesChoicesAndSongScope()
     {
@@ -481,7 +519,8 @@ public sealed class SongPreviewTests
             var opened = await SongLighting.Inspect(workspace, song, preview.Snapshot!, selection, CancellationToken.None);
             Assert.Null(opened.Revision);
             var settings = new SongLightingSettings(3, "beat", "boost", "off");
-            var revision = await SongLighting.Generate(workspace, song, preview.Snapshot!, preview.Sections, selection, opened, settings);
+            var generated = await SongLighting.Generate(workspace, song, preview.Snapshot!, preview.Sections, selection, opened, settings);
+            var revision = Assert.IsType<string>(generated.Revision);
             var saved = await SongLighting.Inspect(workspace, song, preview.Snapshot!, selection, CancellationToken.None);
             Assert.Equal(revision, saved.Revision);
             Assert.Equal(settings, saved.Settings);
@@ -595,9 +634,9 @@ public sealed class SongPreviewTests
         var inspection = new SongLightingInspection(
             [new("first", preview, info), new("second", preview, info)], [], 0);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var finish = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource<SongLightingGenerationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = new List<string>();
-        Task<string> Generate(Workspace _, string path, SongEditSnapshot __, SongPreviewSection[] ___,
+        Task<SongLightingGenerationResult> Generate(Workspace _, string path, SongEditSnapshot __, SongPreviewSection[] ___,
             SongLightingSelection ____, SongLightingInfo _____, SongLightingSettings ______)
         {
             calls.Add(path);
@@ -609,7 +648,7 @@ public sealed class SongPreviewTests
         await started.Task;
         cancellation.Cancel();
         Assert.False(running.IsCompleted);
-        finish.SetResult("saved");
+        finish.SetResult(new("saved", true, false));
         var result = await running;
         Assert.True(result.Stopped);
         Assert.Equal(1, result.Completed);
@@ -617,20 +656,23 @@ public sealed class SongPreviewTests
         Assert.Equal(new[] { "first" }, calls);
     }
 
-    [Fact]
-    public async Task LightingBatchContinuesAfterRevisionConflictAndReportsEachFailure()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task LightingBatchContinuesAfterRevisionConflictAndReportsEachFailure(bool regular, bool timecode)
     {
         var workspace = new Workspace("root");
         var selection = new SongLightingSelection("rig", "set");
-        var settings = new SongLightingSettings(2, "auto", "auto", "off");
+        var settings = new SongLightingSettings(2, "auto", "auto", "off") { Regular = regular, Timecode = timecode };
         var preview = ReadyLightingPreview();
         var info = new SongLightingInfo(true, "rig", "set", "key", "old", settings);
         var inspection = new SongLightingInspection(
             [new("stale", preview, info), new("good", preview, info)], [new("missing", "no analysis")], 0);
-        Task<string> Generate(Workspace _, string path, SongEditSnapshot __, SongPreviewSection[] ___,
+        Task<SongLightingGenerationResult> Generate(Workspace _, string path, SongEditSnapshot __, SongPreviewSection[] ___,
             SongLightingSelection ____, SongLightingInfo _____, SongLightingSettings ______) =>
-            path == "stale" ? Task.FromException<string>(new InvalidOperationException("changed"))
-                : Task.FromResult("saved");
+            path == "stale" ? Task.FromException<SongLightingGenerationResult>(new InvalidOperationException("changed"))
+                : Task.FromResult(new SongLightingGenerationResult(regular ? "saved" : null, regular, timecode));
         var generated = new List<string>();
         var result = await SongLightingBatch.Generate(workspace, inspection, selection, settings, null, CancellationToken.None,
             Generate, generated.Add);
