@@ -117,7 +117,8 @@ prepared lighting, and check items only after implementation and verification.
 - [x] Run focused Python/native tests, localization checks and a Windows build for each completed batch.
   Done for both implementation batches; repeat for subsequent batches.
 - [x] Record known baseline failures separately; publish a fresh test build without replacing a running app.
-  First batch published as 0.1.1048 from `fa60087`; repeat for subsequent batches.
+  First batch published as 0.1.1048 from `fa60087`; second batch as 0.1.1050 from `6fa75c14`.
+  Both use fresh session output folders; no running application was replaced or interrupted.
 - [ ] Obtain user verification before marking hardware/GUI acceptance complete.
 
 ## Current milestone
@@ -130,6 +131,9 @@ prepared lighting, and check items only after implementation and verification.
   director/prepared-playback/release-note run passes (82 tests), including a real no-song live-loop test.
   After the final startup-look update, all 40 focused Room/LED-wall/release-note checks and five localization
   checks pass. Ruff and the Windows build pass with no compiler warnings or errors.
+- Published and verified development build 0.1.1050 from `6fa75c14` in a fresh session output folder.
+  Its executable reports file version 0.1.1050.1050 and its engine configuration points to this checkout.
+  Close the existing app before launching the new build; neither it nor any live engine was started by the agent.
 - Next: persistent single-owner DMX outside performance, then durable special moments and whole-song AI
   feedback. These are still genuinely unfinished, not checked off as part of the UI batch.
 - Final GUI/hardware acceptance of this batch remains open. Prior missing-wedding-fixture failures from the
