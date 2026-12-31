@@ -1,5 +1,6 @@
 import json
 import socket
+import threading
 import time
 
 import numpy as np
@@ -7,7 +8,7 @@ import soundfile as sf
 
 from amadeus.show import probe
 from amadeus.show.sources import open_source, parse_opts
-from amadeus.show.sources.base import FROZEN_S, Deck, DeckBook, Source
+from amadeus.show.sources.base import FEEDBACK_DUPLICATE, FROZEN_S, Deck, DeckBook, Source
 from amadeus.show.sources.resolve import Resolver
 from amadeus.show.vdj import Listener
 
@@ -66,6 +67,49 @@ def test_mirrored_decks_are_dropped_only_when_asked():
     two = [deck(5.0, 0.0, n=1), deck(5.0, 0.0, n=3)]
     assert len(DeckBook().update(list(two), 0.0)) == 2
     assert list(DeckBook(dedupe_mirrors=True).update(list(two), 0.0)) == [1]
+    book = DeckBook(dedupe_mirrors=True)
+    book.update(two, 0.0)
+    assert book.loads.guard(1, book.decks[1].load_generation, "a.mp3").reason() == FEEDBACK_DUPLICATE
+
+
+def test_deck_load_generations_survive_playback_and_change_on_each_observed_reload():
+    book = DeckBook()
+    book.update([deck(10, 0, n=1), deck(5, 0, file="b.mp3", n=2)], 0)
+    first, other = book.decks[1].load_generation, book.decks[2].load_generation
+    book.update([deck(40, 0.1, n=1), deck(5.1, 0.1, file="b.mp3", n=2)], 0.1)
+    assert book.decks[1].load_generation == first
+    assert book.decks[2].load_generation == other
+    book.update([deck(5.2, 0.2, file="b.mp3", n=2)], 0.2)
+    book.update([deck(0, 0.3, n=1), deck(5.3, 0.3, file="b.mp3", n=2)], 0.3)
+    assert book.decks[1].load_generation != first
+    assert book.decks[2].load_generation == other
+
+
+def test_source_reconnect_invalidates_a_load_even_when_file_is_unchanged():
+    source = Source()
+    source.received([deck(0, 10)], now=10)
+    old = source.decks[1].load_generation
+    source.received([deck(1, 10 + FROZEN_S + 1)], now=10 + FROZEN_S + 1)
+    assert source.decks[1].load_generation != old
+
+
+def test_guard_keeps_deck_snapshot_stable_while_result_is_installed():
+    book = DeckBook()
+    book.update([deck(0, 0)], 0)
+    guard = book.loads.guard(1, book.decks[1].load_generation, "a.mp3")
+    started, published = threading.Event(), threading.Event()
+    def replace():
+        started.set()
+        book.update([deck(0, 1, file="b.mp3")], 1)
+        published.set()
+    with guard:
+        worker = threading.Thread(target=replace)
+        worker.start()
+        assert started.wait(1)
+        assert not published.wait(0.05)
+        assert guard()
+    worker.join(timeout=1)
+    assert published.is_set() and not guard()
 
 
 def test_master_is_the_loudest_playing_deck():

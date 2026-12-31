@@ -1,0 +1,214 @@
+from pathlib import Path
+
+import pytest
+
+from amadeus.audio import edits, special_moments
+from amadeus.director import RuleDirector, direct
+from amadeus.engine import Engine, motion
+from amadeus.engine.state import State
+from amadeus.rig.groups import head_groups, laser_list
+from amadeus.rig.loader import load_rig
+from tests.synthetic import synthetic_analysis
+from tests.test_saved_show_live import live, settings_live  # noqa: F401
+from tests.test_saved_show_playback import prepared  # noqa: F401
+
+
+@pytest.fixture
+def song(tmp_path, monkeypatch):
+    monkeypatch.setattr(edits, "DIR", tmp_path / "song-edits")
+    first = tmp_path / "song.wav"
+    first.write_bytes(b"same song")
+    return first, tmp_path / "moments.sqlite3"
+
+
+def _sections():
+    return [
+        {"start": 0.0, "end": 10.0, "name": "intro"},
+        {"start": 10.0, "end": 30.0, "name": "prechorus"},
+        {"start": 30.0, "end": 80.0, "name": "chorus"},
+        {"start": 80.0, "end": 100.0, "name": "outro"},
+    ]
+
+
+def _moment(kind, time, duration):
+    return {"id": "39e46d1d-5c3f-4854-9b11-fb9019d512e0", "kind": kind, "time": time, "duration": duration}
+
+
+def test_special_moments_are_durable_shared_and_independent_by_scope(song):
+    path, database = song
+    track = edits.identify(path)
+    saved, revision = special_moments.save(track, "", [
+        _moment("hit", 5.0, 0.2),
+        {**_moment("prechorus_drop", 30.0, 2.0), "id": "7c1996e8-968c-4b6e-a113-c35188476cba"},
+        {**_moment("hard_transition", 30.0, 0), "id": "64f83bfe-3677-47b2-bb14-97f1c4c17aa8"},
+        {**_moment("final_hit_fade", 95.0, 5.0), "id": "673e90e3-6031-4e50-a689-d76c6c8e733e"},
+    ], 100, _sections(), database=database)
+    assert len(saved) == 4
+
+    duplicate = path.with_name("duplicate.wav")
+    duplicate.write_bytes(path.read_bytes())
+    duplicate_track = edits.identify(duplicate)
+    assert special_moments.load(duplicate_track, 100, _sections(), database=database) == (saved, revision)
+
+    independent, independent_revision = special_moments.save(
+        duplicate_track, "", [_moment("hit", 6.0, 0.2)], 100, _sections(), scope="copy", database=database,
+    )
+    assert independent_revision != revision
+    assert special_moments.load(duplicate_track, 100, _sections(), scope="copy", database=database)[0] == independent
+    assert special_moments.load(duplicate_track, 100, _sections(), database=database)[0] == saved
+
+    moved = path.with_name("moved.wav")
+    path.rename(moved)
+    assert special_moments.load(edits.identify(moved), 100, _sections(), database=database)[0] == saved
+
+
+@pytest.mark.parametrize(
+    "moment, message",
+    [
+        (_moment("prechorus_drop", 80.0, 2.0), "pre-chorus"),
+        (_moment("final_hit_fade", 94.0, 5.0), "end of the song"),
+        (_moment("hard_transition", 31.0, 0), "section boundary"),
+        (_moment("hit", 99.9, 0.2), "end of the song"),
+    ],
+)
+def test_invalid_moment_times_and_durations_are_rejected(song, moment, message):
+    path, database = song
+    with pytest.raises(ValueError, match=message):
+        special_moments.save(edits.identify(path), "", [moment], 100, _sections(), database=database)
+
+
+def test_stale_moment_revision_cannot_overwrite_another_editor(song):
+    path, database = song
+    track = edits.identify(path)
+    _, revision = special_moments.save(track, "", [_moment("hit", 5.0, 0.2)], 100, _sections(), database=database)
+    with pytest.raises(ValueError, match="changed since opening"):
+        special_moments.save(track, "", [], 100, _sections(), database=database)
+    assert special_moments.load(track, 100, _sections(), database=database)[1] == revision
+
+
+def test_independent_copy_starts_from_shared_moments_then_recovers_after_move(song):
+    path, database = song
+    shared_track = edits.identify(path)
+    shared, _ = special_moments.save(
+        shared_track, "", [_moment("hit", 5.0, 0.2)], 100, _sections(), database=database,
+    )
+    copy_path = path.with_name("copy.wav")
+    copy_path.write_bytes(path.read_bytes())
+    copy_track = edits.identify(copy_path)
+    special_moments.copy_for_location(copy_track, database=database)
+    copied, copy_revision = special_moments.load(
+        copy_track, 100, _sections(), scope="copy", database=database,
+    )
+    assert copied == shared
+
+    independent, _ = special_moments.save(
+        copy_track, copy_revision, [_moment("hit", 8.0, 0.2)], 100, _sections(),
+        scope="copy", database=database,
+    )
+    moved_path = copy_path.with_name("moved-copy.wav")
+    copy_path.rename(moved_path)
+    moved = edits.identify(moved_path)
+    assert special_moments.load(moved, 100, _sections(), database=database)[0] == shared
+    special_moments.recover_location(moved, str(copy_path), database=database)
+    assert special_moments.load(moved, 100, _sections(), scope="copy", database=database)[0] == independent
+
+
+@pytest.fixture
+def rendered_show(tmp_path, monkeypatch):
+    analysis = synthetic_analysis()
+    rig = load_rig(Path(__file__).parent / "sets" / "small.json")
+    monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path / "trajectories")
+    plan = direct(analysis, RuleDirector(head_groups(rig), laser_list(rig), bool(rig.get("screen"))), verbose=False)
+    sections = [{"start": decision.start, "end": decision.end, "name": decision.section} for decision in plan]
+    return analysis, rig, plan, sections
+
+
+def test_rendered_hit_preserves_output_limits_and_does_not_rewrite_the_plan(rendered_show):
+    analysis, rig, plan, sections = rendered_show
+    moment = _moment("hit", 3.0, 0.8)
+    before = Engine(analysis, plan, rig)
+    after = Engine(analysis, plan, rig, special_moments=[moment])
+    base = before.render(3.1)[1]
+    hit = after.render(3.1)[1]
+    assert any((base[key].r, base[key].g, base[key].b) != (hit[key].r, hit[key].g, hit[key].b)
+               for key in base if base[key].dimmer > 0 and base[key].strobe_hz == 0)
+    assert all(hit[key].dimmer <= base[key].dimmer and hit[key].white <= base[key].white
+               for key in base)
+    assert after.plan == plan
+    assert all(section["start"] == item.start and section["end"] == item.end
+               for section, item in zip(sections, plan))
+
+
+def test_final_fade_never_raises_light_and_reaches_black(rendered_show):
+    analysis, rig, plan, _ = rendered_show
+    start = analysis.duration - 1.0
+    baseline = Engine(analysis, plan, rig)
+    faded = Engine(analysis, plan, rig, special_moments=[
+        _moment("final_hit_fade", start, 1.0),
+    ])
+    for time in (start, start + 0.5, analysis.duration - 0.01):
+        before, after = baseline.render(time)[1], faded.render(time)[1]
+        assert all(after[key].dimmer <= before[key].dimmer and after[key].white <= before[key].white
+                   for key in before)
+    assert all(state.dimmer < 1e-5 and state.white < 1e-5
+               for state in faded.render(analysis.duration - 1e-6)[1].values())
+
+
+def test_final_fade_uses_song_sections_not_the_last_director_phrase(rendered_show):
+    analysis, rig, plan, _ = rendered_show
+    length = min(20, analysis.duration)
+    sections = [{"start": 0, "end": analysis.duration, "name": "outro"}]
+    engine = Engine(analysis, plan, rig, special_moments=[
+        _moment("final_hit_fade", analysis.duration - length, length),
+    ], special_moment_sections=sections)
+    assert len(engine.special_moments) == 1
+    assert all(state.dimmer < 1e-5 for state in engine.render(analysis.duration - 1e-6)[1].values())
+
+
+def test_prepared_live_engine_refreshes_moments_without_changing_saved_or_live_lighting(
+    tmp_path, monkeypatch, live, settings_live,  # noqa: F811
+):
+    from amadeus.show import saved, tracks
+
+    state = settings_live
+    monkeypatch.setattr(special_moments, "DATABASE", tmp_path / "moments.sqlite3")
+    original = state.shows.shows[state.file]
+    decision = original[1][0]
+    state.shows.change_lighting(state.file, 0, decision.start, decision.end, "palette", "neon")
+    state.settle()
+    before = saved.load(edits.identify(live.song), "rig", "shared")
+    base = state.shows.bases[state.file]
+    special_moments.save(edits.identify(live.song), "", [_moment("hit", 3.0, 0.8)],
+                         base.analysis.duration, base.sections)
+    state.shows.choices[state.file] = tracks._saved_choices(state.file)
+    state.shows._refresh(state.file)
+    state.settle()
+    current = state.shows.shows[state.file]
+    assert len(current[2].special_moments) == 1
+    assert current[1][0].palette == "neon"
+    assert current[2].render(3.1)[1] != original[2].render(3.1)[1]
+    assert saved.load(edits.identify(live.song), "rig", "shared") == before
+
+
+def test_hard_transition_is_seek_deterministic_and_disables_only_its_crossfade(rendered_show):
+    analysis, rig, plan, sections = rendered_show
+    boundary = plan[1].start
+    moment = _moment("hard_transition", boundary, 0)
+    regular = Engine(analysis, plan, rig)
+    hard = Engine(analysis, plan, rig, special_moments=[moment])
+    before = regular.render(boundary + 0.1)[1]
+    after = hard.render(boundary + 0.1)[1]
+    assert before != after
+    assert hard.render(boundary + 0.1)[1] == after
+    assert hard.plan == plan
+    assert sections[1]["start"] == boundary
+
+
+def test_timecode_programs_ignore_regular_special_moments(rendered_show):
+    analysis, rig, plan, _ = rendered_show
+    ignored = Engine(analysis, plan, rig, special_moments=[_moment("hit", 3.0, 0.8)])
+    baseline = {"fixture": State(dimmer=0.5, r=0.2, g=0.4, b=0.8)}
+    ignored.program = "timecode"
+    ignored._look = lambda _: (0, {"fixture": State(dimmer=0.5, r=0.2, g=0.4, b=0.8)})
+    ignored._wheels_play = lambda _time, _states: None
+    assert ignored.render(3.1)[1] == baseline

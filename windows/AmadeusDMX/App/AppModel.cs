@@ -122,7 +122,7 @@ public sealed class AppModel : Observable
     }
 
     /// Everything computed from the sets, rigs and the selection.
-    void Derived() => Changed(nameof(ShowLabel), nameof(Combinations), nameof(CurrentSet), nameof(CurrentRig), nameof(Mounted), nameof(DmxSetName), nameof(BenchSetName));
+    void Derived() => Changed(nameof(ShowLabel), nameof(Combinations), nameof(CurrentSet), nameof(CurrentRig), nameof(Mounted), nameof(DmxSetName), nameof(BenchSetName), nameof(CurrentRoom));
 
     /// The set on the rig, in words: "showcase on club".
     public string ShowLabel => SelectedSet.Length == 0 ? L("No Set") : L("{0} on {1}", SelectedSet, SelectedRig);
@@ -301,7 +301,8 @@ public sealed class AppModel : Observable
             if (!Set(ref _mode, value)) return;
             Defaults.Standard.Set("showMode", value.RawValue());
             UpdateFeedLite();
-            Changed(nameof(SendArtNet));
+            Changed(nameof(SendArtNet), nameof(CurrentRoom));
+            SyncOutputSoon();
         }
     }
     public bool SendArtNet => Mode.SendsDMX();
@@ -489,6 +490,7 @@ public sealed class AppModel : Observable
         if (Workspace is { } ws && ws.LimiterLevel() < 1) ws.SetLimiterLevel(1);
         WatchLimiter();
         WatchConfig();
+        WatchOutput();
         _ = RefreshClaudeDesktop();
         // with a key the setup service asks OpenAI about it now: an expired key is news before the show, not during it
         if (KeySource.Current(Keychain.OpenAIKey, Workspace).Where != KeySource.Kind.None) _ = EnsureSetupService();
@@ -620,6 +622,7 @@ public sealed class AppModel : Observable
         Set(ref _notifiedShowTitle, ShowTitle, nameof(ShowTitle));
         Set(ref _notifiedDjWaiting, DjWaiting, nameof(DjWaiting));
         Set(ref _notifiedEngineRunning, (bool?)EngineRunning, nameof(EngineRunning));
+        Changed(nameof(CurrentRoom));
     }
 
     public ShowState ShowState => Engine.State.Kind switch
@@ -725,6 +728,11 @@ public sealed class AppModel : Observable
     {
         if (Workspace is not { } ws || SelectedSet.Length == 0) return;
         if (!StopSongAnalysisForShow()) return;
+        if (SendArtNet && !await ReadyOutput())
+        {
+            Section = Section.Show; ShowInspector = true; SideTab = SideTab.Night;
+            return;
+        }
         Section = Section.Show;  // starting a show: watch it
         PlayingFile = null;
         PlayingAs = null;
@@ -743,7 +751,7 @@ public sealed class AppModel : Observable
             args.AddRange(["--source", src]);  // another DJ software on this computer (the last one chosen in the Start menu)
         if (SendArtNet) args.Insert(1, "--artnet");
         if (_runningWallOnly) { args.Add("--wall-only"); WallOutput.Settings = WallOutput.Settings with { On = true }; }
-        if (await Engine.Restart(ws, args, EngineEnvironment, readyWhen: "Live mode", keepAwake: true))
+        if (await Engine.Restart(ws, args, ShowEnvironment, readyWhen: "Live mode", keepAwake: true))
             Feed.Restart();
     }
 
@@ -754,6 +762,11 @@ public sealed class AppModel : Observable
     {
         if (Workspace is not { } ws || SelectedSet.Length == 0) return;
         if (!StopSongAnalysisForShow()) return;
+        if (SendArtNet && !await ReadyOutput())
+        {
+            Section = Section.Show; ShowInspector = true; SideTab = SideTab.Night;
+            return;
+        }
         Section = Section.Show;  // starting a show: watch it
         PlayingFile = file;
         PlayingAs = program;
@@ -767,7 +780,7 @@ public sealed class AppModel : Observable
         if (_runningWallOnly) { args.Add("--wall-only"); WallOutput.Settings = WallOutput.Settings with { On = true }; }
         if (from > 0) args.AddRange(["--start", ((int)from).ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         if (Defaults.Standard.Bool("muted")) args.Add("--mute");  // -muted YES (testing)
-        if (await Engine.Restart(ws, args, EngineEnvironment, readyWhen: "Visualiser", keepAwake: true))
+        if (await Engine.Restart(ws, args, ShowEnvironment, readyWhen: "Visualiser", keepAwake: true))
             Feed.Restart();
     }
 
@@ -831,6 +844,132 @@ public sealed class AppModel : Observable
 
     // MARK: setup service (the engine's setup API, for the wizard and the rig tools)
 
+    readonly string _outputClient = Guid.NewGuid().ToString("N");
+    PersistentOutputStatus? _persistentOutput;
+    public PersistentOutputStatus? PersistentOutput
+    {
+        get => _persistentOutput;
+        private set { if (Set(ref _persistentOutput, value)) Changed(nameof(CurrentRoom)); }
+    }
+    string _outputProblem = "";
+    public string OutputProblem { get => _outputProblem; private set => Set(ref _outputProblem, value); }
+    public RoomLightStatus? CurrentRoom => Feed.State == FeedState.Connected && Feed.Arc?.RoomLights is { } room
+        ? room : SendArtNet && _outputRig == SelectedRig && _outputSet == SelectedSet ? PersistentOutput?.Room : null;
+    bool _outputStopping, _outputBusy;
+    int _outputVersion;
+    string _outputSelection = "";
+    string _outputRig = "", _outputSet = "";
+    readonly Dictionary<string, object> _roomChanges = [];
+    bool _sendingRoom;
+
+    IReadOnlyDictionary<string, string> ShowEnvironment
+    {
+        get
+        {
+            var env = EngineEnvironment.ToDictionary();
+            if (SendArtNet && PersistentOutput is { Enabled: true, Token.Length: > 0 } output)
+            {
+                env["AMADEUS_OUTPUT_BROKER"] = "http://127.0.0.1:8181";
+                env["AMADEUS_OUTPUT_TOKEN"] = output.Token;
+            }
+            return env;
+        }
+    }
+
+    void SyncOutputSoon() => _outputVersion++;
+
+    async void WatchOutput()
+    {
+        while (!_outputStopping)
+        {
+            var selection = $"{Mode}:{SelectedRig}:{SelectedSet}:{_configStamp}:{_outputVersion}";
+            try
+            {
+                if (Workspace is not null && SelectedSet.Length > 0 && !_outputBusy)
+                {
+                    if (selection != _outputSelection && !EngineRunning)
+                    {
+                        if (await ReadyOutput()) _outputSelection = selection;
+                    }
+                    else if (SetupReady)
+                    {
+                        PersistentOutput = await Api.PersistentOutput();
+                        OutputProblem = PersistentOutput.Problem;
+                    }
+                }
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or SetupAPIException)
+            {
+                _outputSelection = "";
+                ReportOutputError(e);
+            }
+            await Task.Delay(500);
+        }
+    }
+
+    void ReportOutputError(Exception error)
+    {
+        var message = PlainFailure.Text(error.Message, null);
+        if (OutputProblem != message) CrashLog.Write("Amadeus DMX", error, "persistent DMX output");
+        OutputProblem = message;
+    }
+
+    async Task<bool> ReadyOutput()
+    {
+        if (_outputStopping) return false;
+        while (_outputBusy) await Task.Delay(25);
+        _outputBusy = true;
+        try
+        {
+            if (!await EnsureSetupService()) throw SetupAPIException.NotRunningError();
+            var rig = SelectedRig; var set = SelectedSet; var enabled = SendArtNet;
+            var output = await Api.ConfigureOutput(enabled, rig, set,
+                _outputClient, Environment.ProcessId);
+            _outputRig = rig; _outputSet = set;
+            PersistentOutput = output;
+            OutputProblem = PersistentOutput.Problem;
+            if (rig != SelectedRig || set != SelectedSet || enabled != SendArtNet) return false;
+            return !SendArtNet || PersistentOutput.Enabled && PersistentOutput.Output.Length > 0 && OutputProblem.Length == 0;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or SetupAPIException)
+        {
+            ReportOutputError(e);
+            return false;
+        }
+        finally { _outputBusy = false; }
+    }
+
+    public async void SendRoom(Dictionary<string, object> message)
+    {
+        if (Feed.State == FeedState.Connected && (Feed.Arc?.RoomLights is not null || EngineRunning && PlayingFile is not null))
+        {
+            Feed.Send(message);
+            return;
+        }
+        if (!message.TryGetValue("room", out var change) || change is not Dictionary<string, object?> values
+            || PersistentOutput is not { Enabled: true, Token.Length: > 0 } output) return;
+        var key = $"{values.GetValueOrDefault("fixture")}:{string.Join(",", values.Keys.Where(k => k != "fixture").Order())}";
+        _roomChanges[key] = change;
+        if (_sendingRoom) return;
+        _sendingRoom = true;
+        try
+        {
+            while (_roomChanges.Count > 0 && !_outputStopping)
+            {
+                var next = _roomChanges.First();
+                _roomChanges.Remove(next.Key);
+                PersistentOutput = await Api.RoomOutput(output.Token, next.Value);
+                OutputProblem = PersistentOutput.Problem;
+            }
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or SetupAPIException)
+        {
+            _roomChanges.Clear();
+            ReportOutputError(e);
+        }
+        finally { _sendingRoom = false; }
+    }
+
     public async Task<bool> EnsureSetupService()
     {
         if (await Api.IsUp()) { SetupUp(); return true; }
@@ -855,15 +994,31 @@ public sealed class AppModel : Observable
     public async Task RestartSetupService()
     {
         if (!Setup.IsRunning) return;
+        if (EngineRunning) throw new InvalidOperationException(L("Stop the show before restarting DMX output."));
         await Task.Run(() => Setup.StopAndWait(2));
         SetupReady = false;
         await EnsureSetupService();
+        SyncOutputSoon();
     }
 
     /// Before the app quits: stop the engine cleanly, so it blacks out the lights before it exits.
     public void Shutdown()
     {
+        _outputStopping = true;
         Engine.StopAndWait();
+        if (PersistentOutput?.Enabled == true)
+        {
+            try
+            {
+                using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                Task.Run(() => Api.ConfigureOutput(false, SelectedRig, SelectedSet, _outputClient, Environment.ProcessId,
+                    ct.Token, shutdown: true)).GetAwaiter().GetResult();
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or SetupAPIException)
+            {
+                CrashLog.Write("Amadeus DMX", e, "blacking out persistent DMX output on exit");
+            }
+        }
         Setup.StopAndWait(2);
         if (!SongAnalysis.StopAndWait(notify: false) && SongAnalysis.StopError is { } error)
             CrashLog.Write("Amadeus DMX", new InvalidOperationException(error), "stopping song analysis");

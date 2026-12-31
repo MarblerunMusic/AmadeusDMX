@@ -13,6 +13,9 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** **DMX** stays active for your selected Set and Rig outside performance, including fixture testing and **Room lights**. Starting or stopping a show hands over the same output; testing and editing another venue cannot take over a running performance.
+- **Windows:** **Special moments** adds a waveform lane for hits, pre-chorus drops, final hits with fades, and hard section transitions. Move, edit, undo and save moments without changing your sections or saved base lighting; they apply to regular playback on the next song load.
+- **Windows:** **Director** accepts whole-song **AI feedback** for supported OpenAI/Ollama regular shows. Revised lighting is prepared while music keeps playing, applies temporarily, and can be restored without overwriting your saved show.
 - **Windows:** song preparation, lighting generation and editor analysis/fills now show a modal song list with progress, completed checks, failures and *Done*. *Cancel* preserves completed work; active lighting generation finishes before stopping.
 - **Windows:** **Section lighting** now has shorter, grouped editing controls and a collapsible *Saved show and recovery* area. The whole panel scrolls so controls and fixture roles remain reachable on smaller screens.
 - **Windows:** confirmation dialogs put *Cancel* on the left and highlight the main action on the right. Destructive confirmations still start with cancellation focused.
@@ -162,6 +165,9 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** **DMX** sigue activo para tu Set y Rig seleccionados fuera de la presentación, incluidas las pruebas de fixtures y las **Luces de Sala**. Iniciar o detener un show transfiere el mismo control de salida; las pruebas y la edición de otro lugar no pueden tomar el control de una presentación en curso.
+- **Windows:** **Momentos especiales** agrega una fila a la forma de onda para golpes, bajadas antes del coro, golpes finales con desvanecimiento y transiciones bruscas entre secciones. Mueve, edita, deshaz y guarda momentos sin cambiar tus secciones ni la iluminación base guardada; se aplican a la reproducción regular la próxima vez que cargues la canción.
+- **Windows:** **Director** acepta **Comentarios para la IA** sobre toda la canción en shows regulares compatibles con OpenAI u Ollama. La iluminación modificada se prepara mientras sigue la música, se aplica temporalmente y puede restaurarse sin sobrescribir tu show guardado.
 - **Windows:** la preparación de canciones, la generación de iluminación y el análisis y llenado del editor ahora muestran una lista modal con progreso, marcas de completado, fallos y *Listo*. *Cancelar* conserva el trabajo terminado; la generación de una canción en curso termina antes de detenerse.
 - **Windows:** **Iluminación de secciones** ahora tiene controles más cortos y agrupados y un área desplegable de *Show guardado y recuperación*. Todo el panel se desplaza para que puedas llegar a los controles y roles en pantallas pequeñas.
 - **Windows:** las ventanas de confirmación colocan *Cancelar* a la izquierda y resaltan la acción principal a la derecha. Las confirmaciones destructivas siguen empezando con el foco en cancelar.

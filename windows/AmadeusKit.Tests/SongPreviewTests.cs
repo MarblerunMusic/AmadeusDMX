@@ -58,13 +58,27 @@ public sealed class SongPreviewTests
         Assert.Equal(["warm", "cool"], Assert.Single(hello.LightingFields).Choices);
         using var status = JsonDocument.Parse("""
             {"deck":1,"track":"song","saved":true,"temporary":false,"token":"this-load",
-             "genre_choice":"rock","lighting_temporary":true}
+             "genre_choice":"rock","lighting_temporary":true,
+             "feedback_supported":true,"feedback_pending":true,"feedback_temporary":true,"feedback_blocked":true,
+             "feedback_generation":"deck-load"}
             """);
         var song = LiveSongSettings.From(status.RootElement);
         Assert.Equal("this-load", song.Token);
         Assert.Equal(song.Token, hello.LiveToken);
         Assert.Equal("rock", song.GenreChoice);
         Assert.True(song.LightingTemporary);
+        Assert.True(song.FeedbackSupported);
+        Assert.True(song.FeedbackPending);
+        Assert.True(song.FeedbackTemporary);
+        Assert.True(song.FeedbackBlocked);
+        Assert.Equal("deck-load", song.FeedbackGeneration);
+        using var olderStatus = JsonDocument.Parse("""{"deck":1,"track":"song","saved":false,"temporary":false}""");
+        var olderSong = LiveSongSettings.From(olderStatus.RootElement);
+        Assert.False(olderSong.FeedbackSupported);
+        Assert.False(olderSong.FeedbackPending);
+        Assert.False(olderSong.FeedbackTemporary);
+        Assert.False(olderSong.FeedbackBlocked);
+        Assert.Null(olderSong.FeedbackGeneration);
     }
 
     [Fact]
@@ -180,6 +194,71 @@ public sealed class SongPreviewTests
     }
 
     [Fact]
+    public void SpecialMomentsAddMoveAndDeleteOnTheDisplayedSongTimeline()
+    {
+        SongPreviewSection[] sections =
+        [
+            new(0, 10, "intro", false),
+            new(10, 30, "prechorus", false),
+            new(30, 80, "chorus", false),
+            new(80, 100, "outro", false),
+        ];
+        var moments = SpecialMomentEditor.Add([], "hit", 5, 0.2, sections, 100);
+        Assert.Single(moments);
+        Assert.Equal(5, moments[0].Time);
+        Assert.Equal(0.2, moments[0].Duration);
+        var dropped = SpecialMomentEditor.Add(moments, "prechorus_drop", 30, 2, sections, 100);
+        Assert.Equal(2, dropped.Length);
+        var moved = SpecialMomentEditor.Move(dropped, dropped[1].Id, 28, [27.5, 30.0], sections, 100);
+        Assert.Equal(30, moved[1].Time);
+        Assert.Equal(2, moved[1].Duration);
+        Assert.Single(SpecialMomentEditor.Delete(moved, moved[0].Id));
+    }
+
+    [Fact]
+    public void SpecialMomentValidationAllowsOverlapButProtectsSectionAndEndBoundaries()
+    {
+        SongPreviewSection[] sections =
+        [
+            new(0, 10, "intro", false),
+            new(10, 30, "prechorus", false),
+            new(30, 80, "chorus", false),
+            new(80, 100, "outro", false),
+        ];
+        var hit = new SongSpecialMoment(Guid.NewGuid().ToString(), "hit", 30, 0.2);
+        var hard = new SongSpecialMoment(Guid.NewGuid().ToString(), "hard_transition", 30, 0);
+        SpecialMomentEditor.Validate([hit, hard], sections, 100);
+        Assert.Throws<InvalidOperationException>(() => SpecialMomentEditor.Validate(
+            [new(Guid.NewGuid().ToString(), "hard_transition", 31, 0)], sections, 100));
+        Assert.Throws<InvalidOperationException>(() => SpecialMomentEditor.Validate(
+            [new(Guid.NewGuid().ToString(), "final_hit_fade", 94, 5)], sections, 100));
+    }
+
+    [Fact]
+    public void MovingFinalFadeKeepsItsEndAtTheSongEnd()
+    {
+        SongPreviewSection[] sections = [new(0, 100, "outro", false)];
+        var moment = new SongSpecialMoment(Guid.NewGuid().ToString(), "final_hit_fade", 95, 5);
+        var moved = SpecialMomentEditor.Move([moment], moment.Id, 92, [], sections, 100);
+        Assert.Equal(92, moved[0].Time);
+        Assert.Equal(8, moved[0].Duration);
+    }
+
+    [Fact]
+    public void MovingFinalFadeClampsToTheFinalSectionAndMaximumDuration()
+    {
+        SongPreviewSection[] sections =
+        [
+            new(0, 80, "verse", false),
+            new(80, 100, "outro", false),
+        ];
+        var moment = new SongSpecialMoment(Guid.NewGuid().ToString(), "final_hit_fade", 95, 5);
+        var moved = SpecialMomentEditor.Move([moment], moment.Id, 10, [], sections, 100);
+        Assert.Equal(80, moved[0].Time);
+        Assert.Equal(20, moved[0].Duration);
+    }
+
+    [Fact]
     public void EverySongSectionHasADistinctColor()
     {
         string[] names = ["intro", "verse", "verse2", "prechorus", "chorus", "bridge", "middle", "instrumental", "instrumental2",
@@ -260,12 +339,17 @@ public sealed class SongPreviewTests
         Assert.Equal(source, data.Source);
         Assert.Equal("missing", data.GridStatus);
         Assert.True(data.Sections[0].Manual);
+        var moment = new SongSpecialMoment("39e46d1d-5c3f-4854-9b11-fb9019d512e0", "hit", 0.5, 0.2);
+        var withMoments = valid.Replace("\"source\":", "\"moments\":["
+            + JsonSerializer.Serialize(moment) + "],\"moment_revision\":\"revision\",\"source\":");
+        Assert.Equal(moment, Assert.Single(SongPreview.Parse(withMoments).Moments!));
         Assert.Equal("virtualdj_fluid", SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"virtualdj_fluid\",\"source\":")).GridStatus);
         Assert.Throws<JsonException>(() => SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"invalid-source\",\"source\":")));
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(0, [0.5f], [])));
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(2, [1.5f], [])));
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(2, [0.5f],
             [new { start = 1.0, end = 0.5, name = "verse", manual = true }])));
+        Assert.Throws<JsonException>(() => SongPreview.Parse(withMoments.Replace("\"kind\":\"hit\"", "\"kind\":\"unknown\"")));
     }
 
     [Fact]

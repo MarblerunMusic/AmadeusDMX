@@ -498,6 +498,12 @@ _test_lock = threading.Lock()
 _test: dict = {"rig": None, "lit": {}, "raw": {}, "aim": {}, "cells": {}, "strike": {}, "thread": None}
 
 
+def cancel_tests():
+    with _test_lock:
+        for key in ("lit", "raw", "aim", "cells", "strike"):
+            _test[key].clear()
+
+
 def test_light(req):
     """{"fixture": id, "rig": {...}, "on": bool}: light that fixture (or stop), to see it is patched and
     connected. Says where its DMX goes. With "raw": [v, …] its channels get those values as they are (the DMX
@@ -541,7 +547,11 @@ def test_light(req):
         return {"error": refusal}, 400
     if on and not fxlib.patched(fx):
         return {"error": f"{fixture_id} has no start address yet: give it one first"}, 400
-    if on and usbshare.uses_usb(rig):
+    from amadeus.dmx.persistent import controller
+
+    if on:
+        controller.require_testing()
+    if on and usbshare.uses_usb(rig) and not controller.enabled:
         try:
             usbshare.lease(rig)
         except RuntimeError as e:
@@ -641,6 +651,10 @@ def bench_lights(req):
         out.append({"fixture": fx["id"], **bench.following(fx, light, fixtures[lead["fixture"]], lead)})
     if body.get("preview"):
         return {"lights": out, "seconds": 0}
+    from amadeus.dmx.persistent import controller
+
+    if out:
+        controller.require_testing()
     now = time.monotonic()
     with _test_lock:
         _test["rig"] = rig
@@ -679,17 +693,13 @@ def _aim_now(aim, now: float):
 
 def _wiring(rig: dict) -> str:
     """Where a layout's DMX goes and what is patched: the same, and the light test's output stays open."""
-    from amadeus.dmx import outputs
+    from amadeus.dmx.persistent import wiring
 
-    keys = ("id", "fixture", "mode", "universe", "address")
-    return json.dumps(
-        [outputs._specs(rig), rig.get("artnet"), [[f.get(k) for k in keys] for f in rig["fixtures"]]], sort_keys=True
-    )
+    return wiring(rig)
 
 
 def _test_loop():
-    from amadeus.dmx import usbshare
-    from amadeus.dmx import lamps
+    from amadeus.dmx import lamps, usbshare
     from amadeus.dmx.artnet import hold, release
     from amadeus.engine.state import State
 

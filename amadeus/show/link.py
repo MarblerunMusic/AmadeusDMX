@@ -47,6 +47,7 @@ from pathlib import Path
 
 from amadeus import paths, system
 from amadeus.show.sources import streamed
+from amadeus.show.sources.base import DeckLoads
 from amadeus.show.vdj import Deck
 
 SERVICE = "_amadeuslink._tcp"
@@ -200,6 +201,7 @@ class RemoteListener:
         self.cache = cache_dir / "remote"
         self.cache.mkdir(parents=True, exist_ok=True)
         self.decks: dict = {}
+        self.loads = DeckLoads()
         self.master = 0
         self.last = 0.0
         self.packets = 0
@@ -344,15 +346,17 @@ class RemoteListener:
         self.seq = seq
         at = self._clock(msg["ts"] / 1e9, now)
         plugin = msg.get("d", {})
+        reset = bool(self.packets and now - self.last >= STALE_S)
         self.master, self.last = int(plugin.get("master", 0)), now
         self.label = str(plugin.get("app") or "VirtualDJ")[:40]  # (VirtualDJ's plugin doesn't name itself)
         self.packets += 1
-        decks, seen = {}, set()
+        decks, seen, mirrors = {}, {}, {}
         for d in sorted(plugin.get("decks", []), key=lambda x: x["deck"]):
             sig_ = (d["file"], d.get("title"), round(d["pos"], 2), round(d["vol"], 3), d["play"])
             if sig_ in seen:
+                mirrors[d["deck"]] = seen[sig_]
                 continue
-            seen.add(sig_)
+            seen[sig_] = d["deck"]
             stream = streamed.from_packet(d) if not d.get("file") else None
             sending = bool(stream) and d["stream"].get("copy") == "running"  # Link fetches a copy itself, and sends it
             try:
@@ -381,11 +385,17 @@ class RemoteListener:
                 at,
                 title=d.get("title") or Path(d["file"].replace("\\", "/")).stem,
                 artist=d.get("artist", ""),
+                track_id=d.get("track_id") or d["file"] or (d.get("stream") or {}).get("id", ""),
                 stream=stream.service if stream else "",
                 copy=self._copy_status(stream, sending),
                 phase=d["phase"] if d.get("phase") is not None else self._link_phase(d, now, at),
             )
-        self.decks = decks
+        observed = {number: deck.file for number, deck in decks.items()}
+        observed.update({number: observed.get(original, "") for number, original in mirrors.items()})
+        self.decks = self.loads.publish(decks, reset, observed)
+
+    def feedback_guard(self, deck: int, generation: str, file: str):
+        return self.loads.guard(deck, generation, file, self.alive)
 
     def _copy_status(self, s: streamed.Stream | None, sending: bool) -> str:
         """How a deck's copy stands, for the apps: also why none is coming (streamed.no_copy)."""

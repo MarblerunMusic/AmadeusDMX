@@ -220,22 +220,33 @@ def change_scope(path: str | Path, snapshot: dict, expected_rows: list, scope: s
             raise ValueError("The displayed form changed. Reopen the song and try again.")
 
     def on_fork(shared: edits.Track, fork: edits.Track) -> None:
-        from amadeus.audio import genre
+        from amadeus.audio import genre, special_moments
         from amadeus.show import saved
         from amadeus.timecode import tape
 
         genre.copy_choice(shared, fork)
         saved.copy_for_fork(shared, fork)
         tape.copy_shows(shared.song_id, fork.song_id)
+        special_moments.copy_for_fork(shared, fork)
 
     def on_untagged_copy(track: edits.Track) -> None:
+        from amadeus.audio import special_moments
         from amadeus.show import saved
 
         saved.copy_for_location(track)
+        special_moments.copy_for_location(track)
 
     edits.change_scope(track, saved, duration, scope, validate=validate, on_fork=on_fork,
                        on_untagged_copy=on_untagged_copy)
     result["content"] = edits.identify(original).content  # (changes when the file's ID was rewritten)
+    from amadeus.audio import special_moments
+
+    current_track = edits.identify(original)
+    loaded, revision = special_moments.load(
+        current_track, duration, result["sections"], scope=scope,
+    )
+    result["moments"] = special_moments.as_data(loaded)
+    result["moment_revision"] = revision
     return result
 
 
@@ -276,6 +287,15 @@ def recover_copy(path: str | Path, snapshot: dict, expected_rows: list, candidat
         result.update(_scope_preview(original, source, cache_dir, saved, target, duration, expected_rows))
 
     edits.recover_copy(track, saved, choice, duration, validate=validate)
+    from amadeus.audio import special_moments
+
+    special_moments.recover_location(track, candidate["location"])
+    current_track = edits.identify(original)
+    loaded, revision = special_moments.load(
+        current_track, duration, result["sections"], scope="copy",
+    )
+    result["moments"] = special_moments.as_data(loaded)
+    result["moment_revision"] = revision
     return result
 
 

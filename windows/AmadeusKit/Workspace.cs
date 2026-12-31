@@ -141,6 +141,8 @@ public sealed partial record Workspace
         }
         parts.Add(ActiveSet ?? "");
         parts.Add(ActiveRig ?? "");
+        var devices = new FileInfo(Path.Combine(Data, "config", "devices.json"));
+        parts.Add(devices.Exists ? $"{devices.FullName}|{devices.LastWriteTimeUtc.Ticks}|{devices.Length}" : devices.FullName);
         return string.Join("\n", parts);
     }
 

@@ -104,6 +104,8 @@ class Engine(
         real_output: bool = False,
         fog_carry: bool = False,
         level: int | None = None,
+        special_moments=(),
+        special_moment_sections=None,
     ):
         """`real_output`: the DMX goes to real lights, so the laser guard insists on laser zones. `fog_carry`: a
         track in a live set: the room is already hazy from the one before (engine/fog.py). `level`: the operator's
@@ -317,6 +319,16 @@ class Engine(
         self._init_sequence(rig)  # lines of neighbours for the phrases' sequences (sequence.py)
         self._init_caps(rig)  # each group's ceiling, set by eye (rig/group_settings.py)
         self.program = program_of(analysis, plan)
+        if special_moments and not self.program:
+            from amadeus.audio.special_moments import validate
+
+            moment_sections = special_moment_sections if special_moment_sections is not None else [
+                {"start": decision.start, "end": decision.end, "name": decision.section}
+                for decision in plan
+            ]
+            self.special_moments = validate(special_moments, analysis.duration, moment_sections)
+        else:
+            self.special_moments = ()
         if self.program == AMBIENCE:
             self._init_ambience(rig)
         elif self.program:
@@ -366,8 +378,49 @@ class Engine(
 
     def render(self, t: float) -> tuple[int, dict[str, State]]:
         i, states = self._look(t)
+        self._apply_special_moments(t, states)
         self._wheels_play(t, states)
         return i, states
+
+    def _hard_transition_at(self, time: float) -> bool:
+        return any(
+            moment.kind == "hard_transition" and abs(moment.time - time) <= 1e-3
+            for moment in self.special_moments
+        )
+
+    def _apply_special_moments(self, t: float, states: dict[str, State]) -> None:
+        if not self.special_moments or self.program:
+            return
+        hit = 0.0
+        dimmer_scale = 1.0
+        white_scale = 1.0
+        for moment in self.special_moments:
+            if moment.kind == "hit":
+                phase = (t - moment.time) / moment.duration
+                if 0 <= phase < 1:
+                    hit = max(hit, min(1.0, phase / 0.15, (1.0 - phase) / 0.35))
+            elif moment.kind == "prechorus_drop":
+                start = moment.time - moment.duration
+                if start <= t < moment.time:
+                    phase = (t - start) / moment.duration
+                    dimmer_scale = min(dimmer_scale, 1.0 - 0.78 * phase * phase)
+                elif moment.time <= t < moment.time + 0.15:
+                    phase = (t - moment.time) / 0.15
+                    hit = max(hit, 1.0 - phase)
+            elif moment.kind == "final_hit_fade" and moment.time <= t <= moment.time + moment.duration:
+                phase = (t - moment.time) / moment.duration
+                dimmer_scale = min(dimmer_scale, 1.0 - phase)
+                white_scale = min(white_scale, 1.0 - phase)
+                if phase < 0.15:
+                    hit = max(hit, 1.0 - phase / 0.15)
+        for state in states.values():
+            state.dimmer *= dimmer_scale
+            state.white *= white_scale
+            if (hit > 0 and state.strobe_hz <= 0 and state.gate >= 0.999
+                    and (state.dimmer > 0 or state.white > 0)):
+                state.r += (1.0 - state.r) * hit * 0.7
+                state.g += (1.0 - state.g) * hit * 0.7
+                state.b += (1.0 - state.b) * hit * 0.7
 
     def _xfade_held(self, i: int, d: Decision) -> dict[str, tuple[float, float]]:
         """The light of phrase i's look before it as phrase i starts (dimmer, white), per fixture: where the old look
@@ -410,7 +463,8 @@ class Engine(
         states = self._pickup(i, t, states)
         runs = i > 0 and "run" in {x for p in (self.plan[i - 1], d) for x in (p.par_accent, p.head_light)}
         # drops: a hard cut; and a run's shots (two runs blended play two rhythms on a light: flicker)
-        if i > 0 and t - d.start < XFADE and i not in self.drop_idx and not self._led_in(i) and not runs:
+        if (i > 0 and t - d.start < XFADE and i not in self.drop_idx and not self._led_in(i)
+                and not runs and not self._hard_transition_at(d.start)):
             prev = self._scene(self.plan[i - 1], t)
             # the light as notes: the new look hits on time, the old one only lets go, held where it was as the phrase
             # changed and fading out under it (colours and aims still blend). Played on under a blend, the old look's

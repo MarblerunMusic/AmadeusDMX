@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 
@@ -171,3 +172,26 @@ class RoomLights:
                 {"id": fid, "valid": self.valid[fid], **self.overrides[fid]} for fid in self.fixtures
             ],
         }
+
+    def restore(self, snapshot: dict) -> None:
+        if not isinstance(snapshot, dict) or not isinstance(snapshot.get("fixtures"), list):
+            raise ValueError("Invalid Room snapshot")
+        draft = copy.copy(self)
+        draft.shared, draft.overrides = copy.deepcopy(self.shared), copy.deepcopy(self.overrides)
+        draft.fade, draft.armed = None, False
+        draft.control(snapshot.get("shared"), 0.0)
+        seen = set()
+        for fixture in snapshot["fixtures"]:
+            if not isinstance(fixture, dict) or fixture.get("id") not in self.fixtures or fixture["id"] in seen:
+                raise ValueError("Invalid Room fixture snapshot")
+            fid = fixture["id"]
+            seen.add(fid)
+            changes = {k: fixture.get(k) for k in ("color", "brightness")}
+            if self.valid[fid]:
+                draft.control({"fixture": fid, **changes}, 0.0)
+            elif any(value is not None for value in changes.values()):
+                raise ValueError("Incompatible Room fixture must remain dark")
+        if seen != set(self.fixtures):
+            raise ValueError("Incomplete Room fixture snapshot")
+        self.shared, self.overrides = draft.shared, draft.overrides
+        self.fade, self.armed = None, False

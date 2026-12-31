@@ -12,13 +12,14 @@ public sealed class RoomPanel(AppModel model)
     public FrameworkElement Build()
     {
         _body.Bind(model.Feed, nameof(LiveFeed.Arc), _ => Refresh());
+        _body.Bind(model, [nameof(AppModel.CurrentRoom), nameof(AppModel.PersistentOutput)], _ => Refresh());
         Refresh();
         return _body;
     }
 
     void Refresh()
     {
-        var room = model.Feed.Arc?.RoomLights;
+        var room = model.CurrentRoom;
         var shape = room is null ? "none" : string.Join("|", room.Fixtures.Select(f => $"{f.Id}:{f.Valid}"));
         if (shape != _shape)
         {
@@ -55,7 +56,7 @@ public sealed class RoomPanel(AppModel model)
             Slider(L("Blue"), id, 2));
         if (id is not null)
             items.Children.Add(UI.Button(L("Use shared Room settings"), () =>
-                model.Feed.Send(ArcMessage.RoomReset(id))).Small());
+                model.SendRoom(ArcMessage.RoomReset(id))).Small());
         return items;
     }
 
@@ -72,15 +73,15 @@ public sealed class RoomPanel(AppModel model)
         var slider = UI.Slider(0, 0, 1, value =>
         {
             draft.Move(value);
-            if (model.Feed.Arc?.RoomLights is not { } current) return;
-            if (component < 0) model.Feed.Send(ArcMessage.Room(id, "brightness", value));
+            if (model.CurrentRoom is not { } current) return;
+            if (component < 0) model.SendRoom(ArcMessage.Room(id, "brightness", value));
             else
             {
                 var fixture = id is null ? null : current.Fixtures.FirstOrDefault(f => f.Id == id);
                 var color = fixture?.Color ?? current.Shared.Color;
                 var rgb = new[] { color.X, color.Y, color.Z };
                 rgb[component] = value;
-                model.Feed.Send(ArcMessage.Room(id, "color", rgb));
+                model.SendRoom(ArcMessage.Room(id, "color", rgb));
             }
         }).Grow();
         var ended = new PointerEventHandler((_, _) => draft.End());

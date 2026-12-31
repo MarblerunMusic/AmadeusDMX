@@ -1,0 +1,114 @@
+using static AmadeusKit.Strings;
+
+namespace AmadeusKit;
+
+public static class SpecialMomentEditor
+{
+    public const int MaximumMoments = 256;
+    public static readonly string[] Kinds = ["hit", "prechorus_drop", "final_hit_fade", "hard_transition"];
+
+    public static bool Same(IReadOnlyList<SongSpecialMoment> first, IReadOnlyList<SongSpecialMoment> second) =>
+        first.SequenceEqual(second);
+
+    public static SongSpecialMoment[] Add(IReadOnlyList<SongSpecialMoment> moments, string kind, double time,
+        double duration, SongPreviewSection[] sections, double songDuration)
+    {
+        if (moments.Count >= MaximumMoments) throw new InvalidOperationException(L("Too many special moments."));
+        var next = moments.Append(new SongSpecialMoment(Guid.NewGuid().ToString(), kind, time, duration))
+            .OrderBy(moment => moment.Time).ToArray();
+        Validate(next, sections, songDuration);
+        return next;
+    }
+
+    public static SongSpecialMoment[] Update(IReadOnlyList<SongSpecialMoment> moments, string id, string kind,
+        double time, double duration, SongPreviewSection[] sections, double songDuration)
+    {
+        if (!Guid.TryParse(id, out _)) throw new InvalidOperationException(L("Invalid special-moment ID."));
+        var found = false;
+        var next = moments.Select(moment =>
+        {
+            if (moment.Id != id) return moment;
+            found = true;
+            return moment with { Kind = kind, Time = time, Duration = duration };
+        }).OrderBy(moment => moment.Time).ToArray();
+        if (!found) throw new InvalidOperationException(L("The selected special moment changed."));
+        Validate(next, sections, songDuration);
+        return next;
+    }
+
+    public static SongSpecialMoment[] Move(IReadOnlyList<SongSpecialMoment> moments, string id, double time,
+        double[] beats, SongPreviewSection[] sections, double songDuration)
+    {
+        var item = moments.FirstOrDefault(moment => moment.Id == id)
+            ?? throw new InvalidOperationException(L("The selected special moment changed."));
+        var nearest = item.Kind switch
+        {
+            "hard_transition" => sections.Skip(1).Select(section => section.Start),
+            "prechorus_drop" => sections.Skip(1).Where((section, i) =>
+                sections[i].Name == "prechorus" && section.Name == "chorus").Select(section => section.Start),
+            _ => null,
+        };
+        if (nearest is not null)
+            time = nearest.OrderBy(candidate => Math.Abs(candidate - time)).FirstOrDefault(double.NaN);
+        else if (beats.Length > 0 && time >= beats[0] && time <= beats[^1]
+                 && SongFormEditor.NearestBeat(beats, time, 0, songDuration) is { } beat)
+            time = beat;
+        else time = Math.Clamp(time, 0, songDuration);
+        if (item.Kind == "final_hit_fade")
+        {
+            if (sections.Length == 0) throw new InvalidOperationException(L("The final section is unavailable."));
+            if (sections[^1].Start > songDuration - 0.25)
+                throw new InvalidOperationException(L("Special-moment duration is outside its allowed range."));
+            time = Math.Clamp(time, Math.Max(sections[^1].Start, songDuration - 30), songDuration - 0.25);
+        }
+        var length = item.Kind == "final_hit_fade" ? songDuration - time : item.Duration;
+        return Update(moments, id, item.Kind, time, length, sections, songDuration);
+    }
+
+    public static SongSpecialMoment[] Delete(IReadOnlyList<SongSpecialMoment> moments, string id)
+    {
+        if (!moments.Any(moment => moment.Id == id))
+            throw new InvalidOperationException(L("The selected special moment changed."));
+        return moments.Where(moment => moment.Id != id).ToArray();
+    }
+
+    public static void Validate(IReadOnlyList<SongSpecialMoment> moments, SongPreviewSection[] sections,
+        double songDuration)
+    {
+        if (moments.Count > MaximumMoments || !double.IsFinite(songDuration) || songDuration <= 0)
+            throw new InvalidOperationException(L("Invalid special-moment timeline."));
+        if (moments.Select(moment => moment.Id).Distinct().Count() != moments.Count)
+            throw new InvalidOperationException(L("Special moments need unique IDs."));
+        foreach (var moment in moments)
+        {
+            if (!Guid.TryParse(moment.Id, out _) || !Kinds.Contains(moment.Kind)
+                || !double.IsFinite(moment.Time) || !double.IsFinite(moment.Duration)
+                || moment.Time < 0 || moment.Time >= songDuration)
+                throw new InvalidOperationException(L("Invalid special moment."));
+            var min = moment.Kind switch { "hard_transition" => 0.0, "hit" => 0.05, _ => 0.25 };
+            var max = moment.Kind switch
+            {
+                "hit" => 2.0, "prechorus_drop" => 8.0, "final_hit_fade" => 30.0, _ => 0.0,
+            };
+            if (moment.Duration < min || moment.Duration > max)
+                throw new InvalidOperationException(L("Special-moment duration is outside its allowed range."));
+            if (moment.Kind == "hard_transition" && !sections.Skip(1).Any(section => Near(section.Start, moment.Time)))
+                throw new InvalidOperationException(L("A hard transition must sit on a song-section boundary."));
+            if (moment.Kind == "prechorus_drop")
+            {
+                var index = Array.FindIndex(sections, section => Near(section.Start, moment.Time));
+                if (index <= 0 || sections[index].Name != "chorus" || sections[index - 1].Name != "prechorus"
+                    || moment.Time - moment.Duration < sections[index - 1].Start - 0.001)
+                    throw new InvalidOperationException(L("A pre-chorus drop must end where the pre-chorus meets its chorus."));
+            }
+            if (moment.Kind == "final_hit_fade"
+                && (Math.Abs(moment.Time + moment.Duration - songDuration) > 0.001
+                    || sections.Length == 0 || moment.Time < sections[^1].Start - 0.001))
+                throw new InvalidOperationException(L("The final hit and fade must finish at the end of the song."));
+            if (moment.Kind == "hit" && moment.Time + moment.Duration > songDuration + 0.001)
+                throw new InvalidOperationException(L("A hit cannot continue past the end of the song."));
+        }
+    }
+
+    static bool Near(double a, double b) => Math.Abs(a - b) <= 0.001;
+}

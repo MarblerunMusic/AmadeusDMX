@@ -23,6 +23,17 @@ public sealed class SidePanel(AppModel model)
         var director = new DirectorInspector(model).Build();
         var noShow = UI.Unavailable("moon.stars", L("No Show Running"), L("Start the show (Ctrl+R) for the night's controls."))
             .Margin(0, 80, 0, 0).Align(VerticalAlignment.Top);
+        var outputStatus = UI.Text("", Font.Callout).Wrap()
+            .Bind(model, [nameof(AppModel.PersistentOutput), nameof(AppModel.OutputProblem)], text =>
+            {
+                text.Text = model.OutputProblem.Length > 0 ? model.OutputProblem
+                    : model.PersistentOutput?.Enabled == true
+                        ? model.PersistentOutput.Mode == "live" ? L("DMX follows the running performance.")
+                            : model.PersistentOutput.Mode == "testing" ? L("DMX is temporarily owned by fixture testing.")
+                            : L("DMX stays active for the selected Set and Rig. Performance is stopped.")
+                        : L("Choose Perform Only or Perform + Visualise to keep DMX and Room controls active without starting a show.");
+            });
+        var room = UI.Scroll(UI.VStack(12, outputStatus, new RoomPanel(model).Build()).Padding(14));
         var host = new ContentControl
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, IsTabStop = false,
@@ -30,10 +41,12 @@ public sealed class SidePanel(AppModel model)
         void Show(FrameworkElement _)
         {
             var shown = model.SideTab == SideTab.Director ? director
-                : feed.Arc is not null && feed.State == FeedState.Connected ? night : noShow;
+                : feed.Arc is not null && feed.State == FeedState.Connected ? night
+                : model.PersistentOutput?.Enabled == true || model.OutputProblem.Length > 0 ? room : noShow;
             if (!ReferenceEquals(host.Content, shown)) host.Content = shown;
         }
-        host.Bind(model, nameof(AppModel.SideTab), Show).Bind(feed, [nameof(LiveFeed.Arc), nameof(LiveFeed.State)], Show);
+        host.Bind(model, [nameof(AppModel.SideTab), nameof(AppModel.PersistentOutput), nameof(AppModel.OutputProblem)], Show)
+            .Bind(feed, [nameof(LiveFeed.Arc), nameof(LiveFeed.State)], Show);
         return UI.VStack(0, tabs, host.Grow());
     }
 }

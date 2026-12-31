@@ -672,6 +672,11 @@ public sealed record LiveSongSettings
     public bool Timecode { get; init; }
     public string? GenreChoice { get; init; }
     public bool LightingTemporary { get; init; }
+    public bool FeedbackSupported { get; init; }
+    public bool FeedbackPending { get; init; }
+    public bool FeedbackTemporary { get; init; }
+    public bool FeedbackBlocked { get; init; }
+    public string? FeedbackGeneration { get; init; }
 
     public static LiveSongSettings From(JsonElement c) => new()
     {
@@ -682,6 +687,11 @@ public sealed record LiveSongSettings
         Timecode = J.Val(c, "timecode", J.Bool) ?? false,
         GenreChoice = J.Ref(c, "genre_choice", J.String),
         LightingTemporary = J.Val(c, "lighting_temporary", J.Bool) ?? false,
+        FeedbackSupported = J.Val(c, "feedback_supported", J.Bool) ?? false,
+        FeedbackPending = J.Val(c, "feedback_pending", J.Bool) ?? false,
+        FeedbackTemporary = J.Val(c, "feedback_temporary", J.Bool) ?? false,
+        FeedbackBlocked = J.Val(c, "feedback_blocked", J.Bool) ?? false,
+        FeedbackGeneration = J.Ref(c, "feedback_generation", J.String),
     };
 }
 
