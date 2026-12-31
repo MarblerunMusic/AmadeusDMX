@@ -88,12 +88,14 @@ prepared lighting, and check items only after implementation and verification.
   Done for generation modes; continue for subsequent batches.
 - [x] Run focused Python/native tests, localization checks and a Windows build for each completed batch.
   Done for the first batch; repeat for subsequent batches.
-- [ ] Record known baseline failures separately; publish a fresh test build without replacing a running app.
+- [x] Record known baseline failures separately; publish a fresh test build without replacing a running app.
+  First batch published as 0.1.1048 from `fa60087`; repeat for subsequent batches.
 - [ ] Obtain user verification before marking hardware/GUI acceptance complete.
 
 ## Current milestone
 
 - Implemented the complete regular/timecode generation-choice batch on `feature-new-ideas-generation`.
+- Published and verified test build 0.1.1048 in a fresh output folder; no running application was replaced.
 - 177 connected Python preparation/playback/persistence tests pass; six worker-dispatch/failure cases were rerun
   after the final test update. All 76 native editor/protocol/batch/localization checks pass. Ruff and the Windows
   build pass, with no compiler warnings or errors. Six release-note checks also pass.
