@@ -378,6 +378,13 @@ class LooksMixin:
                 and not coordinated and not (grouping == "solo" and not self._featured(d, j))
             ):
                 mv = choice
+        overrides = (self.plan[d.phrase] if d.role_scope else d).role_looks.get(assigned, {}) \
+            if isinstance(assigned, str) else {}
+        if not (grouping == "solo" and not self._featured(d, j)):
+            if "movement" in overrides:
+                mv = d.movement
+            if "formation" in overrides:
+                f = d.formation
         hg = self.hgroup[j]
         k, m = hg["k"], hg["m"]
         own = (k / max(m - 1, 1)) * 2 - 1 if m > 1 else 0.0
@@ -450,7 +457,10 @@ class LooksMixin:
         anchor = max([i - i % hold, *(k for k in self.drop_idx if i - i % hold < k <= i)])
         if not 0 <= anchor < len(self.plan):
             return self._favourite_palette(i, d.palette)
-        return self._favourite_palette(anchor, self.plan[anchor].palette)
+        from amadeus.director.role_looks import effective
+
+        held = effective(self.plan[anchor], d.role_scope) if d.role_scope else self.plan[anchor]
+        return self._favourite_palette(anchor, held.palette)
 
     def _favourite_palette(self, i: int, palette: str) -> str:
         """Phrase i's palette, leaning to the favourite colours marked on the rig's colour wheels: a phrase whose
@@ -1060,14 +1070,16 @@ class LooksMixin:
             cache[key] = {eid: r for r, eid in enumerate(sorted(xs, key=lambda e: xs[e]))}
         return cache[key]
 
-    def _wash_background_colours(self, t: float):
+    def _wash_background_colours(self, t: float, role: str = ""):
         """Average recent phrase colours over a rolling window, including across short phrases."""
         left, right = t - WASH_COLOUR_WINDOW, t
         k = max(0, bisect.bisect_right(self.starts, left) - 1)
         total = np.zeros((2, 3))
         while left < right:
             end = min(right, self.starts[k + 1]) if k + 1 < len(self.starts) else right
-            cols = self._colours(self.plan[k])
+            from amadeus.director.role_looks import effective
+
+            cols = self._colours(effective(self.plan[k], role) if role else self.plan[k])
             total += np.asarray((cols[0], cols[2 % len(cols)])) * max(0.0, end - left)
             left = end
             if k + 1 < len(self.starts):
@@ -1106,6 +1118,18 @@ class LooksMixin:
                 st.white *= self.rig["safety"]["master"]
 
     def _scene(self, d: Decision, t: float) -> dict[str, State]:
+        from amadeus.director.role_looks import effective
+
+        states = self._scene_shared(d, t)
+        for role, values in d.role_looks.items():
+            ids = [eid for eid, assigned in self.look_roles.items() if assigned == role]
+            if not ids or all(name == "enabled" or value == getattr(d, name) for name, value in values.items()):
+                continue
+            chosen = self._scene_shared(effective(d, role), t)
+            states.update({eid: chosen[eid] for eid in ids})
+        return states
+
+    def _scene_shared(self, d: Decision, t: float) -> dict[str, State]:
         """Render one look from its layers: par base, par accent, trigger, head light/colour, dynamics."""
         cols = self._colours(d)
         base, accent = cols[0], cols[2 % len(cols)]
@@ -1398,7 +1422,7 @@ class LooksMixin:
         self._uplight_states(d, t, out)  # (engine/uplights.py: their level is the phrase's, set just below)
         self.spotlights.prepare(self, d, t, out)
         if self.wash_gradient:
-            background, contrast = self._wash_background_colours(t)
+            background, contrast = self._wash_background_colours(t, d.role_scope)
             for fid, position in self.wash_gradient.items():
                 st = out[fid]
                 st.r, st.g, st.b = _lerp(background, contrast, position * 0.5)

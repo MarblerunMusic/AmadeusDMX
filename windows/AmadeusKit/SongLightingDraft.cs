@@ -58,6 +58,24 @@ public sealed class SongLightingDraft(SongLightingEditorData data)
 
     bool Required(int section, string field)
     {
+        var separator = field.IndexOf("__", StringComparison.Ordinal);
+        if (separator >= 0)
+        {
+            var prefix = field[..(separator + 2)];
+            var enabled = Get(section, prefix + "enabled");
+            if (field != prefix + "enabled" && (enabled is { Manual: true, Value: "false" }
+                || !enabled.Manual && Data.Sections[section][prefix + "enabled"].Generated.All(value => value == "false")))
+                return false;
+            var name = field[(separator + 2)..];
+            if (name == "gobo_style")
+            {
+                var beam = prefix + "beam_fx";
+                return Data.Sections[section].ContainsKey(beam) && (Get(section, beam) is { Manual: true, Value: { } fx }
+                    ? fx.StartsWith("gobo", StringComparison.Ordinal)
+                    : Data.Sections[section][beam].Generated.Any(value => value.StartsWith("gobo", StringComparison.Ordinal)));
+            }
+            return true;
+        }
         string[] Values(string name) => !Data.Sections[section].ContainsKey(name) ? []
             : Get(section, name) is { Manual: true, Value: { } value } ? [value]
             : Data.Sections[section][name].Generated;

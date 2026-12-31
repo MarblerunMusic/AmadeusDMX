@@ -458,6 +458,82 @@ def test_shared_lighting_editor_saves_selected_values_and_preserves_history(show
     assert restored.data["edits"][0]["values"] == {"dynamics": None}
 
 
+def test_role_editor_generation_fill_save_and_reset_are_connected(show_preparation, monkeypatch):
+    from amadeus.rig import loader
+    from amadeus.show import edit_song, playback, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    rig = loader.load_rig(Path(__file__).parent / "sets" / "small.json")
+    rig["fixtures"][0]["lighting_role"] = "primary_wash"
+    monkeypatch.setattr(prepare_song, "load_rig", lambda *args: copy.deepcopy(rig))
+    monkeypatch.setattr(edit_song, "load_rig", lambda *args: copy.deepcopy(rig))
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    original = prepare_song.generate(song, preview["snapshot"], preview["sections"], settings,
+                                     opened["rig"], None, cache, director="rules")
+    editor = edit_song.open_editor(song, preview["snapshot"], None, cache)
+    fields = {field["name"]: field for field in editor["fields"]}
+    assert "primary_wash__enabled" in fields and "primary_wash__palette" in fields
+    assert not any(field.startswith("secondary_wash__") for field in fields)
+    operations = [
+        {"sections": [0], "field": "primary_wash__palette", "inherit": False, "value": "warm"},
+        {"sections": [1], "field": "primary_wash__enabled", "inherit": False, "value": "false"},
+    ]
+    monkeypatch.setattr(socket, "socket", lambda *args, **kwargs: pytest.fail("role rules fill used the network"))
+    filled = edit_song.fill_editor(song, preview["snapshot"], None, editor["rig"], editor["revision"],
+                                   [2], ["primary_wash__palette"], operations, settings, "rules", cache)
+    assert filled == [{"sections": [2], "field": "primary_wash__palette", "inherit": False, "value": "inherit"}]
+    assert saved.load(edits.identify(song), editor["rig"], "shared") == original
+    updated = edit_song.save_editor(song, preview["snapshot"], None, editor["rig"], editor["revision"],
+                                    [*operations, *filled], cache)
+    assert updated.data["generated"] == original.data["generated"]
+    assert updated.data["edits"][1]["values"] == {"enabled": False}
+    reopened = edit_song.open_editor(song, preview["snapshot"], None, cache)
+    assert reopened["sections"][0]["primary_wash__palette"]["value"] == "warm"
+    assert reopened["sections"][1]["primary_wash__enabled"]["value"] == "false"
+    assert reopened["sections"][2]["primary_wash__palette"]["value"] == "inherit"
+    reset = [{"sections": [0], "field": "primary_wash__palette", "inherit": True, "value": None}]
+    restored = edit_song.save_editor(song, preview["snapshot"], None, editor["rig"], updated.revision, reset, cache)
+    assert not any(entry["section"] == 0 for entry in restored.data["edits"])
+    assert playback.Decision(**restored.data["generated"][0]).role_looks["primary_wash"]["enabled"] is True
+
+
+def test_role_ai_fill_uses_draft_guidance_and_is_atomic_on_invalid_answers(show_preparation, monkeypatch):
+    from amadeus.director.llm import OpenAIDirector
+    from amadeus.rig.loader import load_rig
+    from amadeus.show import edit_song, prepare_song, saved
+
+    song, cache, preview, settings = show_preparation
+    rig = load_rig(Path(__file__).parent / "sets" / "small.json")
+    rig["fixtures"][0]["lighting_role"] = "primary_wash"
+    monkeypatch.setattr(prepare_song, "load_rig", lambda *args: copy.deepcopy(rig))
+    monkeypatch.setattr(edit_song, "load_rig", lambda *args: copy.deepcopy(rig))
+    opened = prepare_song.inspect(song, preview["snapshot"], cache)
+    original = prepare_song.generate(song, preview["snapshot"], preview["sections"], settings,
+                                     opened["rig"], None, cache, director="rules")
+    editor = edit_song.open_editor(song, preview["snapshot"], None, cache)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-real-key")
+    field = "primary_wash__palette"
+    unsaved = [{"sections": [0], "field": field, "inherit": False, "value": "warm"}]
+
+    def answer(self, prompt):
+        assert {question["name"] for question in self.questions} == {field}
+        guidance = json.loads(prompt.rsplit("\n", 1)[1])
+        assert guidance["fields"][field] == ["warm"]
+        return {field: {"type": "choice", "choice": "cool", "confidence": .9}}
+
+    monkeypatch.setattr(OpenAIDirector, "_ask", answer)
+    filled = edit_song.fill_editor(song, preview["snapshot"], None, editor["rig"], editor["revision"],
+                                   [0], [field], unsaved, settings, "openai", cache)
+    assert filled == [{"sections": [0], "field": field, "inherit": False, "value": "cool"}]
+    monkeypatch.setattr(OpenAIDirector, "_ask", lambda *args: {
+        field: {"type": "choice", "choice": "invalid", "confidence": 1}
+    })
+    with pytest.raises(ValueError, match="did not return all"):
+        edit_song.fill_editor(song, preview["snapshot"], None, editor["rig"], editor["revision"],
+                              [0], [field], unsaved, settings, "openai", cache)
+    assert saved.load(edits.identify(song), editor["rig"], "shared") == original
+
+
 def test_rules_fill_changes_only_selected_draft_fields_and_saves_explicitly(show_preparation, monkeypatch):
     from amadeus.show import edit_song, prepare_song, saved
 

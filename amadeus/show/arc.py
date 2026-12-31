@@ -548,6 +548,38 @@ def shape_plan(plan: list, shape: tuple) -> list:
     the warm-up's ambient look, the operator's intensity level, the operator's preferences: show/prefs.py key).
     The level pushes the director's plan first, the preferences follow; the knobs calm it after (a calm movement
     knob still calms a pushed plan)."""
+    from dataclasses import replace
+
+    from amadeus.director import role_looks
+
+    shaped = _shape_shared(plan, shape)
+    assigned = {role for d in plan for role in d.role_looks}
+    if not assigned:
+        return shaped
+    result = [replace(d, role_looks={}) for d in shaped]
+    for role in assigned:
+        effective = [role_looks.effective(d, role) for d in plan]
+        role_plan = _shape_shared(effective, shape)
+        for actual, original, target, chosen in zip(plan, shaped, result, role_plan, strict=True):
+            values = dict(original.role_looks.get(role, {}))
+            own = actual.role_looks.get(role, {})
+            # Off belongs to this section, not to the look the arc holds from another.
+            if "enabled" in values or "enabled" in own:
+                values["enabled"] = own.get("enabled", True)
+            if own.get("head_light") == "off":
+                values["head_light"] = "off"
+            if values:
+                look = {
+                    name: value if name == "enabled" else getattr(chosen, name)
+                    for name, value in values.items()
+                }
+                if values.get("head_light") == "off":
+                    look["head_light"] = role_looks.value(actual, role, "head_light")
+                target.role_looks[role] = look
+    return result
+
+
+def _shape_shared(plan: list, shape: tuple) -> list:
     level = shape[4] if len(shape) > 4 else PLAIN_LEVEL
     pushed = push_plan(plan, level)
     if len(shape) > 5:  # the operator's preferences: after the level (they hold at every level), before the knobs

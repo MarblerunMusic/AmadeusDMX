@@ -44,7 +44,7 @@ including manual lighting. The reserved space in the existing song editor is the
   and role; its role refines its behavior within the group instead of replacing that group. A single truss can
   therefore contain primary, secondary and tertiary movers with distinct behavior.
 - The AI directors receive group, position and role details when a behavioral role is assigned, and can choose
-  separate supporting-mover paths. Other choices still use a shared phrase look. Changing relevant rig details
+  independent capability-aware mover, wash and spotlight looks, alongside the shared phrase look. Changing relevant rig details
   invalidates affected AI plans and Astra answers, which can require another paid request.
 - The Windows and Mac apps are separate interfaces over the shared engine. This checklist covers Windows;
   Mac support will be addressed separately later.
@@ -52,7 +52,7 @@ including manual lighting. The reserved space in the existing song editor is the
 ## Phase 0 inventory: what exists today
 
 This is an inventory for discussion, not a final editor design. The existing director makes one shared decision per
-analysed phrase; it does not yet provide separate editable decisions for each fixture role.
+analysed phrase. This initial inventory predates the independent role overrides now supported below.
 
 ### Controls at different levels
 
@@ -210,7 +210,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
 
 - [x] Add persistent, editable fixture-role assignment to the Windows rig workflow with compatibility for existing rigs,
   validation, capability-aware warnings and a migration/default policy agreed in phase 0.
-- [ ] Support primary, secondary and tertiary movers: prominent primary sweeps/circles/figure eights/fans;
+- [x] Support primary, secondary and tertiary movers: prominent primary sweeps/circles/figure eights/fans;
   secondary following, mirroring, opposing or complementing with configurable range/speed/phase and occasional
   lead; tertiary slower, smaller, less competitive and optionally independent movement.
   - [x] Ordinary shows: supporting movement styles, occasional secondary lead, and per-rig
@@ -229,7 +229,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
     motors, cue timing and safety limits.
   - [x] Preserve existing physical positioning in special programs while role settings shape their continuous
     movement; their own choreography and cue timing remain unchanged.
-  - [ ] Give the AI and rules directors an accurate group-and-role description, including fixture positions and
+  - [x] Give the AI and rules directors an accurate group-and-role description, including fixture positions and
     assignments, and update plan cache keys when this information affects decisions.
     - [x] Supply grouped moving fixtures' roles and positions to the AI directors, including a single group, and
       invalidate affected plan and Astra caches. This does not yet add separate role-specific director decisions.
@@ -240,7 +240,10 @@ the selected deck. This cache is not a user-made show and must never be treated 
       update the affected plan and Astra cache signatures.
     - [x] Let the rules, OpenAI, Ollama and Astra directors choose separate supporting-mover paths where the rig's
       style permits it. Explicit styles, physical-group solo and coordinated figures retain priority.
-    - [ ] Extend independent director decisions beyond supporting-mover paths to complete looks for other roles.
+    - [x] Extend rules, OpenAI and Ollama decisions to optional complete mover, wash and spotlight looks. Describe
+      only placed, playable role fixtures and their mode-dependent fields; role/mode changes invalidate cached plans.
+      Rules keep shared inheritance where suitable and choose supporting light, colour, movement and clock variants.
+      Astra remains experimental and unchanged.
   - [x] Test mixed roles in a single group, the same role across different groups, group lead and Default fixtures,
     including rendered output, saved rigs, safety and unchanged behavior without assigned roles.
     - [x] Test ordinary moving heads and bars, special-show positioning, group lead, safety and neutral roles.
@@ -277,8 +280,11 @@ the selected deck. This cache is not a user-made show and must never be treated 
   show when released and preserve the existing all-universe shutdown blackout.
   - [x] Add a live Show Blackout control for show fixtures, preserving DJ spots, manual Room lights and haze.
     The LED wall is unaffected.
-- [ ] Connect roles to rule and AI decisions, actual rendering/DMX, fixture capabilities and physical grouping.
+- [x] Connect roles to rule and AI decisions, actual rendering/DMX, fixture capabilities and physical grouping.
   Verify that priority, complementary movement, offsets, colour and aims affect real output rather than labels only.
+  Independent looks reuse the existing scene and motion pipeline with the full physical groups. Shared choreography
+  and cue timing remain common; role paths, clocks, palette, intensity, light and effects are independently resolved.
+  Stage spotlights retain their per-rig targets and brightness ceilings; Room and DJ spots are excluded.
 - [ ] Preserve laser audience-exclusion/aiming, blackout, strobe, fog and other existing safety constraints in every
   automatic, manual, stored and live-adjusted path. Add role-specific tests and verify no regression without roles.
 
@@ -302,14 +308,17 @@ the selected deck. This cache is not a user-made show and must never be treated 
   - [ ] Connect the store to the editor and generation, define stable rig identifiers and calculate provenance
     from the actual analysis, form, beatgrid, rig and application version. Validate all generated decisions and
     map the final capability-aware role controls before using stored data for output.
-    - [x] Connect durable records to generation, the Windows shared editor and performance. Version 3 records
+    - [x] Connect durable records to generation, the Windows editor and performance. Version 4 records add optional
+      role looks; versions 1, 2 and 3 remain readable with neutral defaults and unchanged output. Version 3 records
       distinguish the settings that shaped the retained source lighting from the current saved settings; versions
-      1 and 2 remain readable. Rig rename/copy UI and independent role decisions remain outstanding.
+      1 and 2 remain readable. Stable rig identity and rig rename/copy UI remain outstanding.
 - [ ] Distinguish blank/missing from a deliberately selected None/Off in every applicable field. Define completeness
   only for relevant, available roles and fields; do not turn an omitted value into an accidental blackout or success.
   - [x] Shared editor fields distinguish generated inheritance, explicit blank and Off/None. Blank drafts play
     through temporary rules fallback without saving it. Gobo, split-group and base-glow completeness follows the
     corresponding shared choices rather than flagging inactive fields.
+  - [x] Role fields distinguish restoring generated choices, explicit shared inheritance, rules-filled blanks and
+    whole-role Off. Disabled roles do not require their other blank fields. Missing roles do not add controls.
 - [ ] Save atomically, reject stale concurrent edits, retain recoverable prior work and report missing, corrupt,
   incompatible or outdated shows. Never silently replace a user's saved show with cache data or a regenerated plan.
   - [x] Use transactional revision-checked saves and retain prior revisions for explicit recovery. Invalid and
@@ -338,7 +347,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
     are not missed even when the analysed phrases are otherwise identical. For explicitly blank applicable shared
     fields in an otherwise generated non-ambience show, the offline rules director supplies temporary values;
     explicit Off and other saved edits remain in place. The resolver still rejects boundaries inside a phrase,
-    applicable role-specific edits, edits to ambience looks, drafts without generated decisions, unsupported special
+    edits to ambience looks, drafts without generated decisions, unsupported special
     programs and changed inputs.
   - [x] Capture the generated plan after its saved intensity and preferences are shaped once. Exercise a stored and
     resolved plan through the existing engine and DMX, including Room, DJ priority and the safety master.
@@ -352,6 +361,9 @@ the selected deck. This cache is not a user-made show and must never be treated 
     again; live adaptation is read-only. Engine construction still takes time, so instant playback is not promised.
   - [ ] Connect this restricted resolver to live playback; support independent role looks, section
     boundaries inside a phrase, incomplete-draft fallback and the remaining safety and compatibility cases.
+    - [x] Resolve and play role looks, including applicable blank rules fallback, explicit shared inheritance and
+      whole-role Off, without changing the saved record. Source shaping also derives temporary role preferences;
+      section-scoped Off cannot carry into another section when the arc holds a look.
 - [x] Keep existing Timecode Show generation and storage separate from the user-made show; ensure enabling or
   regenerating timecode cannot overwrite the user's main show. The per-song switch selects the timecode path when on;
   when off, follow the normal pre-programmed-show/fallback rules.
@@ -406,11 +418,14 @@ the selected deck. This cache is not a user-made show and must never be treated 
   - [x] Filter beam and colour controls by the actual moving-head modes, excluding Room and DJ-only fixtures.
     Hide unavailable gobos and plain-only beam controls; retain older unsupported choices visibly, but disable
     assigning them. Show red section borders and text for required blank shared choices.
-  - [ ] Add independent primary, secondary and tertiary controls for movers, washes/PARs and spotlights (three
+  - [x] Add independent primary, secondary and tertiary controls for movers, washes/PARs and spotlights (three
     sets for each fixture family), alongside the existing shared choices. Lighting roles operate within and across
     physical groups; they must not replace the groups or their positions. Define per-role choice and inheritance
     behavior, account for fixture capabilities and spotlight/DJ-spot priority, and connect role-specific director
     generation, editing, resolution and playback before presenting the controls as functional.
+    Windows displays a separate group for each role present on the rig, with mode-dependent beam/gobo/colour fields.
+    Fixed fixtures have no mover controls; spotlight targets remain in the rig editor. Existing selected fills,
+    undo/redo, targeted reset, revision-checked save and unsaved-change protection also cover role fields.
 - [x] Allow selecting fields and using **Fill with rules** or **Fill with director**. Limit changes to the chosen
   fields and sections, retaining all other values and manual work.
 - [x] When filling already populated fields, pass their values as guidance rather than blindly overwriting them or
@@ -428,7 +443,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
   - [x] Add an internal multi-section manual-value operation that keeps unrelated choices, distinguishes explicit
     blank, Off and inherited values, validates the whole change, and uses the existing revision-checked store.
     The Windows inline editor keeps changes across section selections, offers undo/redo and explicit Save, and checks
-    the song, rig and show revision again before saving. Role-specific and fully capability-aware controls remain.
+    the song, rig and show revision again before saving.     Independent role controls now use this same operation; broader per-fixture capability review remains.
   - [x] Reset just selected fields on selected sections to their generated values, with one-step undo/redo.
   - [x] Add internal split, move and merge transformations that carry manual choices with their sections, copy
     choices to both halves of a split and keep the first section's choices on merge. Generated decisions and
@@ -450,7 +465,7 @@ the selected deck. This cache is not a user-made show and must never be treated 
   deliberately pre-programmed show.
   - [x] File playback and DJ decks use matching saved shows without directing; shared blanks use temporary rules,
     and the existing automatic path remains for songs without a saved show. Damaged saved shows report errors
-    rather than generating replacements. Independent role looks and cross-rig adaptation remain.
+    rather than generating replacements. Role looks and blanks also play without writing; cross-rig adaptation remains.
 - [x] Add a performance checkbox above the Night preferences to use each pre-programmed song's own settings. The
   exact saved settings use the saved show without regeneration. Live changes apply to that song only; the next
   pre-programmed song returns to its own settings. A song without a saved show uses the last used settings.
@@ -467,7 +482,8 @@ the selected deck. This cache is not a user-made show and must never be treated 
   - [x] Shared saved shows derive temporary intensity, movement and sequencing from retained source decisions,
     then keep manual choices and temporary rules fallback for blanks. Matching settings use the exact saved plan
     without shaping its preferences a second time. Each prepared song has independent settings before deck mixing.
-    The last-used intensity is preserved even while Ambience rests it.
+    The last-used intensity is preserved even while Ambience rests it. Independent generated role looks use the
+    same preference-shaping path, with manual role choices applied afterward and exact stored choices restored.
   - [x] Coalesce rapid changes into at most one queued/running preference job per song; obsolete builds do not take
     over. Keep the current show while the latest one is built, then use the existing next-phrase transition.
     Explicit failures keep the current engine and permit restoring/retrying settings. Unloaded songs do no further
@@ -490,7 +506,9 @@ the selected deck. This cache is not a user-made show and must never be treated 
     blanks, two independent deck engines and their rendered DMX mix, toggle/restore, coalesced mid-build changes,
     failures/retry, stale load tokens, unload/reload, last-used Ambience intensity and toggle persistence.
     Existing timecode and standalone saved-file playback regressions remain covered.
-  - [ ] Complete the live genre/director controls and broader arc/cross-rig/role-specific validation.
+  - [ ] Complete the live genre/director controls and broader arc/cross-rig validation.
+    Role output tests cover independent colours, paths and clocks, per-section Off, spotlight/DJ priority,
+    shared physical groups, group ceilings, source-preserving temporary settings and older saved formats.
 
 ### 6. End-to-end validation and release
 
@@ -503,15 +521,22 @@ the selected deck. This cache is not a user-made show and must never be treated 
 
 ### Current remaining milestones
 
-- Independent complete looks for the three mover, wash and spotlight roles, from directors through saved playback.
+- GUI verification of independent mover, wash and spotlight looks on the user's rigs; the connected implementation
+  and automated coverage are complete.
 - Broader capability/safety coverage, stable rig identity and explicit cross-rig/moved-copy recovery.
 - Live genre/director corrections, temporary Ambience with manual edits, and broader arc/cross-rig validation.
 - Ambience editing, fully reviewed reanalysis/reset remapping, and final large-library/accessibility validation.
 
 ### Latest validation note
 
-- 211 directly affected Python checks and 56 C# controls/protocol/localization tests passed; the Windows build is
-  clean. Saved-show and timecode checks cover the new song-settings workflow.
+- 333 connected Python checks and 58 C# controls/protocol/localization checks passed for independent roles,
+  including section-scoped Off through arc holding and strobe-free/group safety. The Windows publish succeeds.
+  A broader run passed 391 checks and found three existing group/arc failures from the missing
+  `chauvet-dj/freedom-h1` wedding fixture. The unchanged HEAD fixture library reproduces that missing fixture.
+  Those failures are not hidden or weakened.
+  A nine-fixture, nine-role synthetic rig rendered and patched 600 frames at 40 Hz: median 3.05 ms, p95 4.65 ms,
+  maximum 8.97 ms (25 ms frame budget). Cold engine construction was 1.05 s; with cached trajectories it was
+  0.05 s. These are engine-only measurements on a small rig, not promises about GUI loading or large libraries.
   Three cinematic/model-only tests currently construct an incomplete `TrackShows`
   stub without `wall_only`; they fail identically on the pre-session commit. They are not disabled or weakened.
   GUI testing and the remaining end-to-end checklist are still required.

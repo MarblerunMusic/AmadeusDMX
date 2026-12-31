@@ -106,6 +106,9 @@ class Spotlights:
             state = states.get(eid)
             if state is None:
                 continue
+            custom = d.role_looks.get(role, {}) if not d.role_scope else (
+                engine.plan[d.phrase].role_looks.get(role, {}) if d.role_scope == role else {}
+            )
             j = heads.get(eid)
             if j is not None:
                 if d.head_light == "off" or (engine._grouping(d) == "solo" and not engine._featured(d, j)):
@@ -116,17 +119,20 @@ class Spotlights:
                         brightness *= 0.12
             elif d.par_base == "off" and d.par_accent == "none":
                 continue
-            state.dimmer, state.white, state.gate, state.strobe_hz = brightness, 0.0, 1.0, 0.0
+            if not set(custom) & {"head_light", "par_base", "par_accent", "trigger", "head_trigger", "dynamics"}:
+                state.dimmer, state.white, state.gate, state.strobe_hz = brightness, 0.0, 1.0, 0.0
             if role == "secondary_spot" and d.phrase % 2:
                 colors = engine._colours(d)
                 accent = colors[2 % len(colors)]
                 color = tuple((a + b) / 2 for a, b in zip(color, accent, strict=True))
             if role == "tertiary_spot" and d.phrase % 4 == 3:
                 state.zoom, state.iris = 1.0, 0.0
-            state.r, state.g, state.b = color
-            state.fx, state.layer = "open", ""
+            if not custom.get("palette") and not custom.get("head_color"):
+                state.r, state.g, state.b = color
+            if "beam_fx" not in custom:
+                state.fx, state.layer = "open", ""
 
-    def limit(self, states, safety: float) -> None:
+    def limit(self, states, safety: float, decision=None) -> None:
         """Never relight a dark cue or exceed the role's level after show effects."""
         for eid in self.invalid:
             if eid in states:
@@ -137,7 +143,9 @@ class Spotlights:
                 continue
             state.dimmer = min(state.dimmer, brightness * safety)
             state.white = 0.0
-            if role == "primary_spot":
+            custom = decision.role_looks.get(role, {}) if decision is not None else {}
+            if role == "primary_spot" and not custom.get("palette") and not custom.get("head_color"):
                 state.r, state.g, state.b = color
             state.strobe_hz = 0.0
-            state.fx, state.layer = "open", ""
+            if "beam_fx" not in custom:
+                state.fx, state.layer = "open", ""

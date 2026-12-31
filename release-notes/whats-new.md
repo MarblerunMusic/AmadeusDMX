@@ -13,6 +13,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** **Section lighting** now includes independent primary, secondary and tertiary mover, wash and spotlight looks. Edit each role, inherit the shared lighting or turn a role off; selected rules/AI fills, undo and saving work for these controls too.
+- **Windows:** generated and saved role looks now reach performance lighting, including independent paths, clocks, colours and effects. Existing shows remain readable; physical groups, spotlight targets, brightness limits, Room and DJ lighting retain their protections.
 - **Windows:** **Use each song's saved settings** is now available above the live Night preferences. Each prepared song starts with its own settings; live changes are temporary, and *Restore song settings* brings back the saved lighting.
 - **Windows:** live preference changes keep the current show playing while the latest change is prepared. Rapid changes are combined, failed changes are explained, and leaving the decks clears the song's temporary settings without overwriting its saved show.
 - **Windows:** **Generate lighting** now lets you choose the set's director, Rules, OpenAI or a local Ollama model, without changing your set.
@@ -144,6 +146,8 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** **Iluminación de secciones** ahora incluye looks independientes para cabezas móviles, washes y spots principales, secundarios y terciarios. Edita cada rol, hereda la iluminación compartida o apágalo; también puedes completar campos seleccionados con reglas o IA, deshacer y guardar.
+- **Windows:** los looks de roles generados y guardados ahora se usan en la iluminación de la presentación, con rutas, relojes, colores y efectos independientes. Los shows anteriores siguen siendo compatibles; se conservan las protecciones de los grupos físicos, los objetivos de los spots, los límites de brillo y la iluminación de Sala y del DJ.
 - **Windows:** **Usar la configuración guardada de cada canción** ahora está disponible arriba de las preferencias de la noche en vivo. Cada canción preparada comienza con su propia configuración; los cambios en vivo son temporales y *Restaurar configuración de la canción* recupera la iluminación guardada.
 - **Windows:** al cambiar preferencias en vivo, el show actual sigue reproduciéndose mientras se prepara el último cambio. Los cambios rápidos se combinan, los errores se explican y al sacar una canción de los decks se borra su configuración temporal sin sobrescribir el show guardado.
 - **Windows:** **Generar iluminación** ahora te permite elegir el director del set, Reglas, OpenAI o un modelo local de Ollama, sin cambiar tu set.

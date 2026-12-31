@@ -427,6 +427,8 @@ class RuleDirector:
         self.style = style  # the genre's house style, if any
         self.theme = theme  # what the title is about (director/themes.py), if anything
 
+    role_fields: dict[str, dict[str, list[str]]] | None = None
+
     def decide(self, a: Analysis, i: int, history: list[Decision]) -> Decision:
         p = a.phrases[i]
         last = history[-1] if history else None
@@ -487,6 +489,9 @@ class RuleDirector:
         shape_song_section(d)
         self._role_movements(d, n_before)
         d.wall_cells = wall_cells_for(d, n_before, last)  # after the arc: it sets the intensity
+        from amadeus.director.role_looks import rule_looks
+
+        d.role_looks = rule_looks(d, self.role_fields or {})
         return d
 
     def _role_movements(self, d: Decision, n_before: int) -> None:

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from amadeus import aikey, paths
 from amadeus.audio import edits
-from amadeus.director import vocabulary
+from amadeus.director import role_looks, vocabulary
 from amadeus.rig.loader import load_rig
 from amadeus.show import playback, prepare_song, saved
 
@@ -39,7 +39,13 @@ def _head_capabilities(rig: dict) -> tuple[set[str], set[str]]:
     return effects, attributes
 
 
-def _choices(field: str, groups: list[dict], show: dict, rig: dict | None = None) -> list[str]:
+def _choices(field: str, groups: list[dict], show: dict, rig: dict | None = None,
+             roles: dict | None = None) -> list[str]:
+    role, name = role_looks.split(field)
+    if role != "shared":
+        if rig is None:
+            raise ValueError("A rig is required for role lighting controls.")
+        return ["inherit", *(roles if roles is not None else role_looks.describe(rig))[role][name]]
     if field == "beam_fx" and rig is not None:
         effects, _ = _head_capabilities(rig)
         return [value for value, _ in vocabulary.BEAM_FX if value in effects]
@@ -105,7 +111,8 @@ def editable_fields(rig: dict) -> list[str]:
         fields = [field for field in fields if field != "beam_fx"]
     if not attributes & {"red", "green", "blue", "cyan", "magenta", "yellow", "color", "color_wheel"}:
         fields = [field for field in fields if field != "head_color"]
-    return fields
+    return [*fields, *(f"{role}{role_looks.SEP}{field}" for role, choices in role_looks.describe(rig).items()
+                      for field in choices)]
 
 
 def open_editor(path: str | Path, snapshot: dict, selection: dict, cache: Path = paths.CACHE) -> dict:
@@ -117,14 +124,19 @@ def open_editor(path: str | Path, snapshot: dict, selection: dict, cache: Path =
     baseline["edits"] = []
     generated = playback.resolve(baseline, analysis, original, rig, version("amadeus-dmx"), current_sections=sections,
                                  strict=False)
-    manual = {
-        entry["section"]: entry["values"] for entry in show.data["edits"] if entry["role"] == "shared"
-    }
+    manual: dict[int, dict] = {}
+    for entry in show.data["edits"]:
+        manual.setdefault(entry["section"], {}).update({
+            name if entry["role"] == "shared" else f"{entry['role']}{role_looks.SEP}{name}": value
+            for name, value in entry["values"].items()
+        })
     groups = playback._rig_features(rig)[2]
+    roles = role_looks.describe(rig)
     def control(field: str) -> dict:
-        available = _choices(field, groups, show.data, rig)
-        existing = [str(getattr(decision, field)) for decision in generated]
-        existing += [str(values[field]) for values in manual.values() if values.get(field) is not None]
+        available = _choices(field, groups, show.data, rig, roles)
+        role, name = role_looks.split(field)
+        existing = [role_looks.text(role_looks.value(decision, role, name)) for decision in generated]
+        existing += [role_looks.text(values[field]) for values in manual.values() if values.get(field) is not None]
         choices = list(dict.fromkeys([*available, *existing]))
         return {"name": field, "choices": choices,
                 "unavailable": [value for value in choices if value not in available]}
@@ -138,8 +150,10 @@ def open_editor(path: str | Path, snapshot: dict, selection: dict, cache: Path =
         "sections": [{
             field: {
                 "manual": field in manual.get(index, {}),
-                "value": None if manual.get(index, {}).get(field) is None else str(manual[index][field]),
-                "generated": list(dict.fromkeys(str(getattr(generated[phrase], field)) for phrase in phrases)),
+                "value": None if manual.get(index, {}).get(field) is None else role_looks.text(manual[index][field]),
+                "generated": list(dict.fromkeys(
+                    role_looks.text(role_looks.value(generated[phrase], *role_looks.split(field)))
+                    for phrase in phrases)),
             } for field in fields
         } for index, phrases in enumerate(mapping)],
     }
@@ -149,23 +163,26 @@ def _apply(show: saved.SavedShow, operations: list, fields: list[str], groups: l
     if not isinstance(operations, list):
         raise ValueError("Invalid lighting edits.")
     candidate = show.data
+    roles = role_looks.describe(rig)
     for operation in operations:
         if not isinstance(operation, dict) or set(operation) != {"sections", "field", "inherit", "value"}:
             raise ValueError("Invalid lighting edit.")
         field, value, inherit = operation["field"], operation["value"], operation["inherit"]
         if not isinstance(field, str) or field not in fields or type(inherit) is not bool:
             raise ValueError("This lighting control is not available on the selected rig.")
+        role, name = role_looks.split(field)
         if inherit:
             if value is not None:
                 raise ValueError("An inherited lighting value cannot also be set.")
-            candidate = saved.edit_values(candidate, operation["sections"], "shared", {}, inherit=[field])
+            candidate = saved.edit_values(candidate, operation["sections"], role, {}, inherit=[name])
         else:
             if value is not None and (
-                not isinstance(value, str) or value not in _choices(field, groups, show.data, rig)
+                not isinstance(value, str) or value not in _choices(field, groups, show.data, rig, roles)
             ):
                 raise ValueError(f"Invalid lighting value: {field}.")
-            converted = int(value) if field == "intensity" and value is not None else value
-            candidate = saved.edit_values(candidate, operation["sections"], "shared", {field: converted})
+            converted = (int(value) if name == "intensity" else value == "true" if name == "enabled" else value) \
+                if value is not None and value != "inherit" else value
+            candidate = saved.edit_values(candidate, operation["sections"], role, {name: converted})
     return candidate
 
 
@@ -238,11 +255,17 @@ def fill_editor(path: str | Path, snapshot: dict, selection: dict, rig_id: str, 
             raise ValueError("Fill with director requires an OpenAI key in Settings and may incur API charges.")
         played_rig = room.without_room(rig)
         described = director_groups(played_rig)
-        manual = {entry["section"]: entry["values"] for entry in candidate["edits"] if entry["role"] == "shared"}
+        manual = {}
+        for entry in candidate["edits"]:
+            manual.setdefault(entry["section"], {}).update({
+                name if entry["role"] == "shared" else f"{entry['role']}{role_looks.SEP}{name}": value
+                for name, value in entry["values"].items()
+            })
         guidance = {phrase: {
             "section": sections[index], "settings": settings,
             "fields": {field: None if field in manual.get(index, {}) and manual[index][field] is None
-                       else list(dict.fromkeys(getattr(current[p], field) for p in mapping[index]))
+                       else list(dict.fromkeys(role_looks.value(current[p], *role_looks.split(field))
+                                               for p in mapping[index]))
                        for field in requested_fields},
         } for index, phrase in representatives.items()}
         cache.mkdir(parents=True, exist_ok=True)
@@ -251,6 +274,7 @@ def fill_editor(path: str | Path, snapshot: dict, selection: dict, rig_id: str, 
             screen=bool(rig.get("screen")), style=style_for(analysis.genre, getattr(analysis, "genre_facts", None)),
             theme=theme_of(original), fog=has_smoke(played_rig), outdoor=bool(rig.get("stage", {}).get("outdoor")),
             other_groups=director_other_groups(played_rig, described), guidance=guidance,
+            role_fields=role_looks.describe(rig),
         )
         questions = {question["name"]: copy.deepcopy(question) for question in model.questions}
         model.questions = [
@@ -277,7 +301,10 @@ def fill_editor(path: str | Path, snapshot: dict, selection: dict, rig_id: str, 
     result = []
     for index, phrase in representatives.items():
         for field in requested_fields:
-            value = str(getattr(proposed[phrase], field))
+            role, name = role_looks.split(field)
+            value = "inherit" if role != "shared" and name not in proposed[phrase].role_looks.get(role, {}) else (
+                role_looks.text(role_looks.value(proposed[phrase], role, name))
+            )
             choices = _choices(field, groups, show.data, rig)
             if field == "beam_fx" and director == "rules":
                 while value not in choices and value in playback.fixtures.FX_FALLBACK:

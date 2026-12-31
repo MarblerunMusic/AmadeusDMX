@@ -108,8 +108,9 @@ sealed class SongLightingPanel
         foreach (var update in _updateMissing) update();
     }
 
-    static string FieldName(string name) => name switch
+    static string FieldName(string name) => name.Split("__", StringSplitOptions.None)[^1] switch
     {
+        "enabled" => L("Role lighting"),
         "palette" => L("Palette"),
         "intensity" => L("Intensity"),
         "dynamics" => L("Dynamics"),
@@ -136,18 +137,20 @@ sealed class SongLightingPanel
         _ => name.Replace('_', ' '),
     };
 
-    static string Display(string field, string value) => field == "featured"
+    static string Display(string field, string value) => value == "inherit" ? L("Inherit shared lighting")
+        : field.EndsWith("__enabled", StringComparison.Ordinal) ? value == "true" ? L("On") : L("Off")
+        : field == "featured"
         ? value.Length == 0 ? L("None") : value
         : Formatting.Capitalized(L(value).Replace('_', ' '));
 
-    FrameworkElement Field(SongLightingDraft draft, SongLightingField field)
+    FrameworkElement Field(SongLightingDraft draft, SongLightingField field, string heading)
     {
         var values = _selected.Select(index => draft.Get(index, field.Name)).Distinct().ToArray();
         var current = values.Length == 1
             ? values[0].Manual ? new Choice("manual", values[0].Value) : new Choice("inherit")
             : new Choice("mixed");
         var picker = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = _enabled };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(picker, FieldName(field.Name));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(picker, L("{0}: {1}", L(heading), FieldName(field.Name)));
         if (current.Mode == "mixed")
             picker.Items.Add(new ComboBoxItem { Content = L("Mixed — leave unchanged"), Tag = current, IsEnabled = false });
         picker.Items.Add(new ComboBoxItem { Content = L("Use generated value"), Tag = new Choice("inherit") });
@@ -207,13 +210,15 @@ sealed class SongLightingPanel
                 {
                     _fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                     var heading = UI.Text(L(group.Title), Font.Headline);
+                    if (group.Fields.Any(field => field.Name.Contains("__")))
+                        heading.Tooltip(L("Role looks share the song's sections and physical groups. Inherit shared lighting links a field to the shared look; Use generated value restores the director's choice. Spotlights keep their rig targets and brightness limits."));
                     Grid.SetRow(heading, rowIndex++);
                     Grid.SetColumnSpan(heading, _columns);
                     _fields.Children.Add(heading);
                     for (var i = 0; i < group.Fields.Length; i++)
                     {
                         if (i % _columns == 0) _fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                        var row = Field(draft, group.Fields[i]);
+                        var row = Field(draft, group.Fields[i], group.Title);
                         Grid.SetColumn(row, i % _columns);
                         Grid.SetRow(row, rowIndex + i / _columns);
                         _fields.Children.Add(row);

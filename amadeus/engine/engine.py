@@ -139,6 +139,11 @@ class Engine(
             [e for e in rig["elements"] if e["kind"] == "head" and not e.get("uplight")], key=lambda e: e["x"]
         )
         fixture_roles = {f["id"]: f.get("lighting_role") for f in rig["fixtures"]}
+        from amadeus.director.role_looks import ROLES
+
+        self.look_roles = {e["id"]: fixture_roles.get(e["fixture"]) for e in rig["elements"]
+                           if e["kind"] in ("par", "head") and fixture_roles.get(e["fixture"]) in ROLES}
+        self.look_kinds = {e["id"]: e["kind"] for e in rig["elements"] if e["id"] in self.look_roles}
         wash_roles = ("primary_wash", "secondary_wash", "tertiary_wash")
         wash_elements = [e for e in rig["elements"] if e["kind"] in ("par", "head")]
         self.wash_roles = {
@@ -196,26 +201,32 @@ class Engine(
         self.boom_t, self.boom_s = boom(analysis)
         self.breathers = breathers(analysis)
         # the kick's runs out of the dembow ("boom boom boom boom"): a waterfall over the rig (looks.py)
-        dembow = any(d.trigger == "dembow" for d in plan)
+        used = {name for d in plan for name in (d.trigger, d.head_trigger, *(
+            value for values in d.role_looks.values() for field, value in values.items()
+            if field in ("trigger", "head_trigger")
+        ))}
+        dembow = "dembow" in used
         self.kick_runs = kickruns.kick_runs(analysis) if dembow else kickruns.KickRuns()
         # cumbia's swing (the cumbia trigger): the bass on the beat, and the güiro and the llamador on its "and"
-        if any(d.trigger == "cumbia" for d in plan):
+        if "cumbia" in used:
             bt, bs, ct, cs = cumbia.voices(analysis)
             self.dance_boom, self.dance_cha = (bt, bs), (ct, cs)
         else:
             self.dance_boom = self.dance_cha = (np.zeros(0), np.zeros(0, np.float32))
         # Afrobeats' groove (afro: the kick and the percussion's part) and amapiano's log drum (log: its notes and
         # the claps' part), each two voices (amadeus/audio/afro.py)
-        used = {d.trigger for d in plan}
         self.afro_voices = {
             name: voices(analysis)
             for name, voices in (("afro", afro.afro_voices), ("log", afro.log_voices))
             if name in used
         }
         # the drum kit (the drums trigger, rock): kick and snare from the separated drums when there are some
-        self.kit = drums.kit(analysis) if any(d.trigger == "drums" for d in plan) else drums.Kit.empty()
+        self.kit = drums.kit(analysis) if "drums" in used else drums.Kit.empty()
         # dubstep (the dubstep trigger): the growl for the main group, the half-time kick and snare for the others
-        self._init_growl(analysis, plan)
+        growl_plan = [dataclasses.replace(d, trigger="dubstep") if any(
+            values.get("trigger") == "dubstep" for values in d.role_looks.values()
+        ) else d for d in plan]
+        self._init_growl(analysis, growl_plan)
         self.hat_t, self.hat_s = analysis.onsets["hat"]
         self.acc_t, self.acc_s = analysis.onsets["accent"]
         self.lead_t, self.lead_s = analysis.onsets.get("lead", (np.zeros(0), np.zeros(0)))
@@ -369,7 +380,7 @@ class Engine(
         if self.program == AMBIENCE:
             states = self._ambience_scene(t)
             self._special_wash_roles(states, t)
-            self.spotlights.limit(states, self.rig["safety"]["master"])
+            self.spotlights.limit(states, self.rig["safety"]["master"], d)
             self._caps(states)
             return i, self._finish(states, t, peek)
         if self.program:
@@ -380,7 +391,7 @@ class Engine(
             for eid in (*self.blinder_ids, *self.uplight_ids):
                 states[eid].dimmer *= self.rig["safety"]["master"]
             self._party_lasers(i, d, states)
-            self.spotlights.limit(states, self.rig["safety"]["master"])
+            self.spotlights.limit(states, self.rig["safety"]["master"], d)
             self._caps(states)
             return i, self._finish(states, t, peek)
         states = self._scene(d, t)
@@ -417,6 +428,12 @@ class Engine(
         up = {eid: dataclasses.replace(states[eid]) for eid in self.uplight_ids}
         tertiary = {eid: dataclasses.replace(states[eid]) for eid in self.wash_gradient}
         dark = self._dark_heads(d)  # heads the look keeps dark wait for their moment through rolls and returns
+        from amadeus.director.role_looks import effective
+
+        for role in d.role_looks:
+            ids = {eid for eid, assigned in self.look_roles.items() if assigned == role}
+            dark.difference_update(ids)
+            dark.update(self._dark_heads(effective(d, role)) & ids)
         moving = {e["id"] for e in self.heads} if ahead is not None else dark
         self._shimmer(d, t, states, skip=dark | set(self.uplight_ids))
         self._build_top(d, t, states, skip=moving)
@@ -437,7 +454,7 @@ class Engine(
                     new = old + (new - old) * TERTIARY_WASH_LEVEL * safe
                 setattr(st, name, min(new, safe))
         self._party_lasers(i, d, states)
-        self.spotlights.limit(states, self.rig["safety"]["master"])
+        self.spotlights.limit(states, self.rig["safety"]["master"], d)
         self._caps(states)  # each group under the ceiling set for it on the rig
         return i, self._finish(states, t, peek)
 
@@ -515,6 +532,15 @@ class Engine(
             slot = fxlib.nearest_slot(defn, (s.r, s.g, s.b))
             s.r, s.g, s.b = slot["rgb"]
             s.dimmer, s.white = max(s.dimmer, s.white), 0.0
+        _, decision = self.decision_at(t)
+        for eid, role in self.look_roles.items():
+            values = decision.role_looks.get(role, {})
+            off = values.get("enabled") is False or (
+                self.look_kinds[eid] == "head" and values.get("head_light") == "off"
+            ) or (self.look_kinds[eid] == "par" and values.get("par_base") == "off"
+                  and values.get("par_accent") == "none")
+            if off and eid in states:
+                states[eid].dimmer = states[eid].white = states[eid].strobe_hz = 0.0
         if self.lasers and not peek:  # the very last word: nothing after this may light a laser again
             self._laser_guard(states, t)
         states.update({eid: State() for eid in self.room_ids})

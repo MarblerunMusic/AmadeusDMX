@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
+from typing import ClassVar
 
 from amadeus.director.vocabulary import (
     LAYERS,
@@ -98,6 +99,8 @@ class Decision:
     # The operator's Ambience (show/prefs.py): the track plays the ambience program (engine/ambience.py), slow light
     # that takes only the atmosphere from the music. On every phrase of a plan, or none.
     ambience: bool = False
+    role_looks: dict[str, dict[str, str | int | bool]] = field(default_factory=dict)
+    role_scope: ClassVar[str] = ""  # ephemeral rendering scope, never stored in a plan
 
     def look(self) -> tuple:
         return tuple(getattr(self, n) for n in LAYER_NAMES)

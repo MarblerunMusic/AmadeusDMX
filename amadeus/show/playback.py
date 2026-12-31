@@ -177,6 +177,9 @@ def _applicable(field: str, kinds: set[str]) -> bool:
 
 
 def _validate_decision(decision: Decision, index: int, phrase, groups: list[dict]) -> None:
+    from amadeus.director import role_looks
+
+    role_looks.validate(decision.role_looks)
     if type(decision.phrase) is not int or decision.phrase != index:
         raise ShowNotPlayable(f"Decision {index + 1} has the wrong phrase index.")
     if (
@@ -337,6 +340,9 @@ def _rules_plan(analysis: Analysis, audio_path: str | os.PathLike, rig: dict) ->
         director_groups(played_rig), laser_list(played_rig), bool(rig.get("screen")), style, theme_of(audio_path),
         has_smoke(played_rig), bool(rig.get("stage", {}).get("outdoor")),
     )
+    from amadeus.director import role_looks
+
+    director.role_fields = role_looks.describe(rig)
     return direct(analysis, director, verbose=False)
 
 
@@ -378,7 +384,7 @@ def resolve(
         fields = {field.name for field in dataclasses.fields(Decision)}
         decisions = []
         for index, data in enumerate(items):
-            if set(data) != fields:
+            if set(data) != fields and not (show["version"] < 4 and set(data) == fields - {"role_looks"}):
                 raise ShowNotPlayable(f"Decision {index + 1} is incomplete or has unsupported fields.")
             try:
                 decisions.append(Decision(**data))
@@ -394,7 +400,7 @@ def resolve(
         source = read_decisions(show["source_generated"])
         original = show.get("source_settings", show["settings"])
         shaped = arc.shape_plan(source, (2, 1, True, False, original["intensity"], prefs.key(original)))
-        if [dataclasses.asdict(d) for d in shaped] != show["generated"]:
+        if [dataclasses.asdict(d) for d in shaped] != [dataclasses.asdict(d) for d in decisions]:
             raise ShowNotPlayable("The generated lighting no longer matches its saved source decisions.")
         if target != show["settings"]:
             decisions = arc.shape_plan(source, (2, 1, True, False, target["intensity"], prefs.key(target)))
@@ -404,11 +410,31 @@ def resolve(
     if any(d.ambience != (target["ambience"] == "on") for d in decisions):
         raise ShowNotPlayable("The saved ambience setting does not match its decisions.")
     fallback = None
+    from amadeus.director import role_looks
+
+    role_fields = role_looks.describe(rig)
     for edit in show["edits"]:
         index, role, values = edit["section"], edit["role"], edit["values"]
         if role != "shared":
-            if role in present_roles and values:
-                raise ShowNotPlayable(f"Role-specific edits for {role} are not supported by playback yet.")
+            if role not in present_roles or role not in role_fields:
+                continue
+            if any(decisions[phrase].ambience for phrase in section_phrases[index]) and values:
+                raise ShowNotPlayable("Edits to an ambience look cannot yet be played reliably.")
+            for field, value in values.items():
+                if field not in role_fields[role]:
+                    raise ShowNotPlayable(f"The {field} control is not available for {role} on this rig.")
+                if value is None and fallback is None:
+                    fallback = _rules_fallback(analysis, audio_path, rig, target)
+                    _validate_timeline(analysis, show["sections"], fallback, groups)
+            for phrase in section_phrases[index]:
+                overrides = copy.deepcopy(decisions[phrase].role_looks)
+                chosen = overrides.setdefault(role, {})
+                for field, value in values.items():
+                    if value == "inherit":
+                        chosen.pop(field, None)
+                    else:
+                        chosen[field] = role_looks.value(fallback[phrase], role, field) if value is None else value
+                decisions[phrase] = dataclasses.replace(decisions[phrase], role_looks=overrides)
             continue
         if any(decisions[phrase].ambience for phrase in section_phrases[index]) and values:
             raise ShowNotPlayable("Edits to an ambience look cannot yet be played reliably.")

@@ -577,6 +577,11 @@ class MotionMixin:
 
     def _head_dir(self, d: Decision, t: float, j: int) -> np.ndarray:
         """World direction head j should point in: shape × formation × aim."""
+        from amadeus.director.role_looks import effective
+
+        assigned = self.head_fx[j][0].get("lighting_role")
+        if isinstance(assigned, str) and assigned in d.role_looks:
+            d = effective(d, assigned)
         beat, phase, _ = self.beat_info(t)
         pos = beat + phase
         at = pos
@@ -674,7 +679,7 @@ class MotionMixin:
     def _pour_period(self, d: Decision) -> float:
         """Beats per pour: the shortest cycle (two beats at the peaks, else four, else eight) in which the slowest
         head can fall, let go and fly back up in time for the next hit."""
-        key = (d.phrase, d.intensity)
+        key = (d.phrase, d.intensity, d.aim, d.role_scope)
         cache = self.__dict__.setdefault("_pour_cache", {})
         if key not in cache:
             beat = float(np.median(np.diff(self.beats))) if len(self.beats) > 2 else 0.45
@@ -820,7 +825,11 @@ class MotionMixin:
         if not self.heads:
             return {}
         h = hashlib.sha1()
-        for src in sorted(Path(__file__).parent.glob("*.py")) + [Path(geometry.__file__), Path(sections.__file__)]:
+        from amadeus.director import role_looks
+
+        for src in sorted(Path(__file__).parent.glob("*.py")) + [
+            Path(geometry.__file__), Path(sections.__file__), Path(role_looks.__file__)
+        ]:
             h.update(src.read_bytes())
         h.update(
             json.dumps(
@@ -1028,22 +1037,30 @@ class MotionMixin:
         fixed = self._direction_v(az, new_el)
         return np.where(bad[:, None], fixed, out)
 
-    def _flow_pos_v(self, ts: np.ndarray) -> np.ndarray:
+    def _flow_clock(self, plan: list[Decision]):
+        dt = 1 / MOTION_FPS
+        t = np.arange(int((float(self.a.duration) + 2 * FLOW_EASE_S) / dt) + 2) * dt
+        if plan:
+            at = np.clip(np.searchsorted(self.starts, t, side="right") - 1, 0, len(plan) - 1)
+            rate = np.array([flow_rate(d) for d in plan])[at]
+        else:
+            rate = np.full(len(t), FLOW_TEMPO[1] / FLOW_BEAT_S)
+        k = max(1, int(FLOW_EASE_S / dt))
+        eased = np.convolve(np.pad(rate, (k // 2, k - 1 - k // 2), mode="edge"), np.ones(k) / k, mode="valid")
+        clock = np.concatenate([[0.0], np.cumsum(eased[:-1]) * dt])
+        return t, clock, eased
+
+    def _flow_pos_v(self, ts: np.ndarray, role: str = "") -> np.ndarray:
         """The flowing clock at times `ts`, in its beats: one clock for the whole track, so a path runs on through a
         phrase change; each phrase's pace (flow_rate) eases into the next over FLOW_EASE_S."""
         if getattr(self, "_flow_of", None) is not self.plan:
-            dt = 1 / MOTION_FPS
-            t = np.arange(int((float(self.a.duration) + 2 * FLOW_EASE_S) / dt) + 2) * dt
-            if self.plan:
-                at = np.clip(np.searchsorted(self.starts, t, side="right") - 1, 0, len(self.plan) - 1)
-                rate = np.array([flow_rate(d) for d in self.plan])[at]
-            else:
-                rate = np.full(len(t), FLOW_TEMPO[1] / FLOW_BEAT_S)
-            k = max(1, int(FLOW_EASE_S / dt))
-            eased = np.convolve(np.pad(rate, (k // 2, k - 1 - k // 2), mode="edge"), np.ones(k) / k, mode="valid")
-            clock = np.concatenate([[0.0], np.cumsum(eased[:-1]) * dt])
-            self._flow_t, self._flow_c, self._flow_r, self._flow_of = t, clock, eased, self.plan
-        t, c, r = self._flow_t, self._flow_c, self._flow_r
+            self._flow_clocks = {"": self._flow_clock(self.plan)}
+            self._flow_of = self.plan
+        if role not in self._flow_clocks:
+            from amadeus.director.role_looks import effective
+
+            self._flow_clocks[role] = self._flow_clock([effective(d, role) for d in self.plan])
+        t, c, r = self._flow_clocks[role]
         ts = np.asarray(ts, dtype=float)
         out = np.interp(ts, t, c)
         late = ts > t[-1]  # (past the track: on at its last pace)
@@ -1051,6 +1068,11 @@ class MotionMixin:
 
     def _head_dir_v(self, d: Decision, ts: np.ndarray, j: int) -> np.ndarray:
         """_head_dir for many times at once (one decision, one head)."""
+        from amadeus.director.role_looks import effective
+
+        assigned = self.head_fx[j][0].get("lighting_role")
+        if isinstance(assigned, str) and assigned in d.role_looks:
+            d = effective(d, assigned)
         if d.movement == "follow_lead" and not self.multi:  # retired option: the scalar path
             return np.array([self._head_dir(d, float(t), j) for t in ts]).reshape(-1, 3)
         beat, phase, _ = self._beat_info_v(ts)
@@ -1060,7 +1082,7 @@ class MotionMixin:
         f, movement = role["formation"], role["movement"]
         flow = flows(d, movement)
         if flow:  # a steady pace of its own, in seconds (beat and phase stay the music's: the bars' rows use them)
-            pos = self._flow_pos_v(ts)
+            pos = self._flow_pos_v(ts, d.role_scope)
         beats = pos + role["phase"]  # (the tilt wave makes its own offsets: by place in the row)
         ring = self.rings[j] if self.rings else None  # a head on a round truss plays the circle (rings.py)
         if f == "wave" and ring:  # round the ring

@@ -24,7 +24,7 @@ from amadeus.director.decision import ROLE_MOVEMENTS, ROLE_NAMES, Decision
 from amadeus.rig.store import Selection, safe_name
 from amadeus.show import prefs
 
-VERSION = 3
+VERSION = 4
 DATABASE_VERSION = 1
 DATABASE = paths.CONFIG / "lighting-shows.sqlite3"
 _DECISION_FIELDS = {field.name for field in fields(Decision)}
@@ -103,7 +103,7 @@ def _validate_settings(settings: object) -> None:
 def _validate(data: object) -> None:
     if not isinstance(data, dict):
         raise ValueError("A lighting show must be an object.")
-    if type(data.get("version")) is not int or data["version"] not in (1, 2, VERSION):
+    if type(data.get("version")) is not int or data["version"] not in (1, 2, 3, VERSION):
         raise UnsupportedShow("Unsupported lighting show version.")
     keys = {"version", "kind", "duration", "settings", "provenance", "sections", "generated", "edits"}
     if data["version"] >= 2:
@@ -142,8 +142,14 @@ def _validate(data: object) -> None:
         raise ValueError("Generated and source lighting decisions must match.")
     for decisions in sources:
         for decision in decisions:
-            if not isinstance(decision, dict) or set(decision) != _DECISION_FIELDS:
+            if not isinstance(decision, dict) or (
+                set(decision) != _DECISION_FIELDS
+                and not (data["version"] < 4 and set(decision) == _DECISION_FIELDS - {"role_looks"})
+            ):
                 raise ValueError("Invalid generated lighting decision.")
+            from amadeus.director import role_looks
+
+            role_looks.validate(decision.get("role_looks", {}))
             if (type(decision["phrase"]) is not int or decision["phrase"] < 0
                     or not _number(decision["start"]) or not _number(decision["end"])
                     or decision["start"] >= decision["end"] or not isinstance(decision["section"], str)
@@ -163,7 +169,11 @@ def _validate(data: object) -> None:
             raise ValueError("Invalid or duplicate manual lighting edit.")
         seen.add((index, role))
         for name, value in values.items():
-            if name == "enabled":
+            from amadeus.director import role_looks
+
+            if role != "shared" and name in role_looks.FIELDS and value == "inherit":
+                valid = True
+            elif name == "enabled":
                 valid = role != "shared" and (value is None or type(value) is bool)
             elif name == "intensity":
                 valid = value is None or type(value) is int and 0 <= value <= 3

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import os
 import threading
 import time
@@ -198,6 +200,9 @@ def get_plan(
     played_rig = without_room(rig) if rig else None
     groups = director_groups(played_rig) if played_rig else []
     other_groups = director_other_groups(played_rig, groups) if played_rig else []
+    from amadeus.director import role_looks
+
+    role_fields = role_looks.describe(played_rig) if played_rig else {}
     lasers = laser_list(played_rig) if played_rig else []
     screen = bool(rig and rig.get("screen"))
     fog = has_smoke(played_rig) if played_rig else False
@@ -206,6 +211,8 @@ def get_plan(
         x
         for x in (
             director_signature(groups, other_groups),
+            "roles" + hashlib.sha1(json.dumps(role_fields, sort_keys=True).encode()).hexdigest()[:12]
+            if role_fields else None,
             f"l{len(lasers)}" if lasers else None,
             "scr" if screen else None,
             "fog" if fog else None,
@@ -255,6 +262,7 @@ def get_plan(
             fog=fog,
             outdoor=outdoor,
             other_groups=other_groups,
+            role_fields=role_fields,
         )
     elif director == ASTRA:
         d.partly = _parts(a, d, partly) if partly is not None else None
@@ -273,9 +281,11 @@ def get_plan(
             fog=fog,
             outdoor=outdoor,
             other_groups=other_groups,
+            role_fields=role_fields,
         )
     else:
         d = RuleDirector(groups, lasers, screen, style, theme, fog, outdoor)
+        d.role_fields = role_fields
     if isinstance(d, OllamaDirector):
         with LOCAL_MODEL:
             plan = direct(a, d, cancel=cancel, progress=progress)

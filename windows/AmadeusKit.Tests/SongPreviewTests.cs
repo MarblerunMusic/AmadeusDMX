@@ -265,6 +265,32 @@ public sealed class SongPreviewTests
     }
 
     [Fact]
+    public void IndependentRoleDraftDistinguishesInheritanceBlankOffAndUndo()
+    {
+        var data = new SongLightingEditorData(true, "rig", "set", "revision",
+            [new("palette", ["warm", "cool"]), new("primary_mover__enabled", ["inherit", "true", "false"]),
+                new("primary_mover__palette", ["inherit", "warm", "cool"])],
+            [new Dictionary<string, SongLightingCell>
+            {
+                ["palette"] = new(false, null, ["warm"]),
+                ["primary_mover__enabled"] = new(false, null, ["true"]),
+                ["primary_mover__palette"] = new(false, null, ["cool"]),
+            }]);
+        var draft = new SongLightingDraft(SongLighting.ParseEditor(JsonSerializer.Serialize(data), 1));
+        draft.Set([0], "primary_mover__palette", new(true, "inherit"));
+        Assert.Equal("inherit", draft.Get(0, "primary_mover__palette").Value);
+        Assert.False(draft.Get(0, "palette").Manual);
+        draft.Set([0], "primary_mover__palette", new(true, null));
+        Assert.Contains("primary_mover__palette", draft.MissingFields(0));
+        draft.Set([0], "primary_mover__enabled", new(true, "false"));
+        Assert.Empty(draft.MissingFields(0));
+        draft.Undo();
+        Assert.Contains("primary_mover__palette", draft.MissingFields(0));
+        draft.Apply([new([0], "primary_mover__palette", true, null)]);
+        Assert.False(draft.Get(0, "primary_mover__palette").Manual);
+    }
+
+    [Fact]
     public void LightingEditorAcceptsAnEmptyFeaturedGroupWithoutTreatingItAsABlank()
     {
         var editor = new SongLightingEditorData(true, "rig", "set", "revision",

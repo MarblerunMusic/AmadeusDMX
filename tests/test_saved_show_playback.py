@@ -301,8 +301,13 @@ def test_role_edits_are_never_silently_discarded(prepared):
     rig["fixtures"][0]["lighting_role"] = "secondary_mover"
     record["provenance"] = playback.provenance(analysis, song, rig, "test-v1", record["settings"])
     record["edits"] = [{"section": 0, "role": "secondary_mover", "values": {"enabled": False}}]
-    with pytest.raises(playback.ShowNotPlayable, match="Role-specific"):
-        resolve_show(record, analysis, song, rig, "test-v1")
+    before = copy.deepcopy(record)
+    plan = resolve_show(record, analysis, song, rig, "test-v1")
+    assert plan[0].role_looks["secondary_mover"]["enabled"] is False
+    engine = Engine(analysis, plan, rig)
+    ids = {e["id"] for e in rig["elements"] if e["fixture"] == rig["fixtures"][0]["id"]}
+    assert all(engine.render(3)[1][eid].lit == 0 for eid in ids)
+    assert record == before
     record["edits"][0]["role"] = "tertiary_mover"
     assert resolve_show(record, analysis, song, rig, "test-v1")
 
