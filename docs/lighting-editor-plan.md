@@ -529,6 +529,18 @@ the selected deck. This cache is not a user-made show and must never be treated 
 
 ### Latest validation note
 
+- Fixed the independent-role rendering regression reported after GUI testing: each PAR/head now renders its
+  own look once per scene instead of rendering the entire rig again for every role. Physical fixture indices,
+  groups and formations remain shared. Regression tests compare fixture states and DMX with the previous
+  full-rig algorithm, including sequences, stars and multiple sections, and count moving-head renders.
+  A larger synthetic rig (30 fixtures, 158 elements, nine roles) reproduced the slowdown. In a same-process
+  comparison, median render-and-patch time fell from 41.72 ms to 11.60 ms; shared-only lighting measured 7.98 ms.
+  Wheel look-ahead initialization still produced higher frame times (fixed p95 65.88 ms, previous p95 266.83 ms);
+  these measurements are not a guarantee of 40 FPS on every laptop or rig.
+  After warm-up, the same 158-element rig's fixed p95 was 18.08 ms (maximum 21.42 ms), versus 67.19 ms for the
+  previous algorithm, meeting the 25 ms / 40 FPS frame budget in that test. The focused role suite passed all
+  22 checks; the broader rendering/playback run passed 198 checks and hit three existing sequence-test failures
+  from the missing wedding fixture below. The fixture library, wedding rig and sequence tests are unchanged.
 - 333 connected Python checks and 58 C# controls/protocol/localization checks passed for independent roles,
   including section-scoped Off through arc holding and strobe-free/group safety. The Windows publish succeeds.
   A broader run passed 391 checks and found three existing group/arc failures from the missing

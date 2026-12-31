@@ -259,3 +259,38 @@ def test_same_role_across_groups_preserves_each_groups_ceiling(prepared):
         states["flat2"].r, states["flat2"].g, states["flat2"].b
     )
     assert any(any(buffer) for buffer in engine.dmx(states).values())
+
+
+@pytest.mark.parametrize("effect", ("", "sequence", "stars"))
+def test_role_scene_renders_heads_once_and_matches_full_rig_reference(prepared, monkeypatch, effect):
+    _, a, _, record = prepared
+    raw = json.loads(Path("tests\\sets\\showcase.json").read_text())
+    for i, fixture in enumerate(raw["fixtures"]):
+        fixture["lighting_role"] = role_looks.ROLES[i % len(role_looks.ROLES)]
+    rig = load_rig_dict(raw)
+    described = role_looks.describe(rig)
+    plan = [replace(playback.Decision(**d), role_looks={
+        role: {"palette": ("warm", "cool", "neon")[i % 3], "intensity": i % 4}
+        for i, role in enumerate(described)
+    }, sequence="4x1 colour 1/8 all" if effect == "sequence" else "",
+        special="stars" if effect == "stars" else "off") for d in record["generated"]]
+    engine, reference = Engine(a, plan, rig), Engine(a, plan, rig)
+    head_zooms = []
+    original_zoom = engine._head_zoom
+
+    def zoom(d, eid, *args):
+        head_zooms.append(eid)
+        return original_zoom(d, eid, *args)
+
+    monkeypatch.setattr(engine, "_head_zoom", zoom)
+    for t in (2, 5, 18, 35, 48, 65, 105):
+        d = engine.decision_at(t)[1]
+        expected = reference._scene_shared(d, t)
+        for role in d.role_looks:
+            chosen = reference._scene_shared(role_looks.effective(d, role), t)
+            expected.update({eid: chosen[eid] for eid in reference.look_role_ids.get(role, ())})
+        head_zooms.clear()
+        actual = engine._scene(d, t)
+        assert actual == expected
+        assert len(head_zooms) == len(set(head_zooms)) == len(engine.heads)
+        assert engine.dmx(actual) == reference.dmx(expected)

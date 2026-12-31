@@ -819,11 +819,11 @@ class LooksMixin:
         else:
             v = stab_env(self.stab_t, self.stab_s, t)
         col = (1.0, 1.0, 1.0) if d.section == "drop" and d.intensity >= 3 else accent
-        dark = self._dark_heads(d)  # heads the look keeps dark stay dark on the stabs too
+        dark = self._dark_heads(d, set(out))  # heads the look keeps dark stay dark on the stabs too
         if d.movement == "bed":  # the bed's beams stay on: a head flashing on the stabs would tear a hole in it
             dark = dark | {e["id"] for e in self.heads}
         for eid in players or lights:
-            if eid in dark:
+            if eid in dark or eid not in out:
                 continue
             s = out[eid]
             if solo or eid in self.seq_played:  # (a sequence's light: the stabs over its turns, not instead)
@@ -832,22 +832,24 @@ class LooksMixin:
             else:
                 s.dimmer, (s.r, s.g, s.b), s.white = v, col, 0.0
 
-    def _dark_heads(self, d: Decision) -> set[str]:
+    def _dark_heads(self, d: Decision, only: set[str] | None = None) -> set[str]:
         """The heads this look keeps dark: all of them while the pars carry the look alone, the others in a solo."""
         if d.movement == "bed":  # (its beams are always on)
             return set()
         if d.head_light == "off" and self.pars:
-            return {e["id"] for e in self.heads}
+            return {e["id"] for e in self.heads if only is None or e["id"] in only}
         # an interleave's heads play their own ping-pong: the dark half stays dark (a row of bars: its line)
         own = {
             e["id"]
             for j, e in enumerate(self.heads)
-            if j not in self.row_cell and self._role(d, j)["movement"] == "interleave"
+            if (only is None or e["id"] in only)
+            and j not in self.row_cell and self._role(d, j)["movement"] == "interleave"
         }
         return own | {
             e["id"]
             for j, e in enumerate(self.heads)
-            if self._grouping(d) == "solo" and not self._featured(d, j)
+            if (only is None or e["id"] in only)
+            and self._grouping(d) == "solo" and not self._featured(d, j)
         }
 
     def _break_at(self, t: float):
@@ -1120,16 +1122,20 @@ class LooksMixin:
     def _scene(self, d: Decision, t: float) -> dict[str, State]:
         from amadeus.director.role_looks import effective
 
-        states = self._scene_shared(d, t)
+        overrides = []
         for role, values in d.role_looks.items():
-            ids = [eid for eid, assigned in self.look_roles.items() if assigned == role]
+            ids = self.look_role_ids.get(role)
             if not ids or all(name == "enabled" or value == getattr(d, name) for name, value in values.items()):
                 continue
-            chosen = self._scene_shared(effective(d, role), t)
+            overrides.append((role, ids))
+        only = self.look_ids - set().union(*(ids for _, ids in overrides)) if overrides else None
+        states = self._scene_shared(d, t, only=only)
+        for role, ids in overrides:
+            chosen = self._scene_shared(effective(d, role), t, only=ids)
             states.update({eid: chosen[eid] for eid in ids})
         return states
 
-    def _scene_shared(self, d: Decision, t: float) -> dict[str, State]:
+    def _scene_shared(self, d: Decision, t: float, *, only: set[str] | None = None) -> dict[str, State]:
         """Render one look from its layers: par base, par accent, trigger, head light/colour, dynamics."""
         cols = self._colours(d)
         base, accent = cols[0], cols[2 % len(cols)]
@@ -1164,6 +1170,8 @@ class LooksMixin:
         pairs = next(iter(self.par_pair.values()))[1] if self.par_pair else 1
         sparkle = (hits * 7 + 3) % max(pairs, 1)
         for f in self.pars:
+            if only is not None and f["id"] not in only:
+                continue
             secondary = self.wash_roles.get(f["id"]) == "secondary_wash"
             par_base, par_accent = (accent, base) if secondary else (base, accent)
             par_cols = cols[2:] + cols[:2] if secondary else cols
@@ -1255,6 +1263,8 @@ class LooksMixin:
             env, hit = self._note(head_trig, t)
         rank, nh = self._x_rank(self.heads), len(self.heads)
         for j, f in enumerate(self.heads):
+            if only is not None and f["id"] not in only:
+                continue
             secondary = self.wash_roles.get(f["id"]) == "secondary_wash"
             head_base, head_accent = (accent, base) if secondary else (base, accent)
             head_cols = cols[2:] + cols[:2] if secondary else cols
@@ -1413,9 +1423,10 @@ class LooksMixin:
             out[f["id"]] = st
 
         self._sequence_states(d, t, out, cols)  # neighbours taking turns (engine/sequence.py); under the accents
-        self._laser_states(d, t, out, env, acc_env, beat, phase, cols, base, accent, bar)
-        self._blinder_states(d, t, out, acc_env)
-        self._strobe_states(d, t, out, acc_env, base, accent)
+        if only is None or not d.role_scope:
+            self._laser_states(d, t, out, env, acc_env, beat, phase, cols, base, accent, bar)
+            self._blinder_states(d, t, out, acc_env)
+            self._strobe_states(d, t, out, acc_env, base, accent)
         if getattr(d, "special", "off") == "stars":
             self._stars(d, t, out)
         self._accents(d, t, out, accent)
@@ -1424,7 +1435,9 @@ class LooksMixin:
         if self.wash_gradient:
             background, contrast = self._wash_background_colours(t, d.role_scope)
             for fid, position in self.wash_gradient.items():
-                st = out[fid]
+                st = out.get(fid)
+                if st is None:
+                    continue
                 st.r, st.g, st.b = _lerp(background, contrast, position * 0.5)
                 st.dimmer *= TERTIARY_WASH_LEVEL
                 st.white *= TERTIARY_WASH_LEVEL

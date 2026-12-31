@@ -144,6 +144,10 @@ class Engine(
         self.look_roles = {e["id"]: fixture_roles.get(e["fixture"]) for e in rig["elements"]
                            if e["kind"] in ("par", "head") and fixture_roles.get(e["fixture"]) in ROLES}
         self.look_kinds = {e["id"]: e["kind"] for e in rig["elements"] if e["id"] in self.look_roles}
+        self.look_role_ids = {}
+        for eid, role in self.look_roles.items():
+            self.look_role_ids.setdefault(role, set()).add(eid)
+        self.look_ids = {e["id"] for e in self.pars + self.heads}
         wash_roles = ("primary_wash", "secondary_wash", "tertiary_wash")
         wash_elements = [e for e in rig["elements"] if e["kind"] in ("par", "head")]
         self.wash_roles = {
@@ -431,9 +435,10 @@ class Engine(
         from amadeus.director.role_looks import effective
 
         for role in d.role_looks:
-            ids = {eid for eid, assigned in self.look_roles.items() if assigned == role}
+            ids = self.look_role_ids.get(role, set())
             dark.difference_update(ids)
-            dark.update(self._dark_heads(effective(d, role)) & ids)
+            if ids:
+                dark.update(self._dark_heads(effective(d, role), ids))
         moving = {e["id"] for e in self.heads} if ahead is not None else dark
         self._shimmer(d, t, states, skip=dark | set(self.uplight_ids))
         self._build_top(d, t, states, skip=moving)
