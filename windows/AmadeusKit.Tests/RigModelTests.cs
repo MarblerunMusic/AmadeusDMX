@@ -25,6 +25,30 @@ public class RigModelTests
         JSONValue.ParseObject(json)!["fixtures"].Array!.Select(v => v.Object!).First(o => o["id"].String == id);
 
     [Fact]
+    public void RoomSettingsRoundTripAndRejectInvalidValues()
+    {
+        var d = Document();
+        var shared = new RoomLook(new Vec3(0.3, 0.4, 0.8), 0.6);
+        var individual = new RoomOverrides(Brightness: 0.2);
+        d.SetRoomLook(shared);
+        d.SetRoomOverrides("a", individual);
+        var saved = new RigDocument("r", "s", d.Json());
+        Assert.True(saved.TryRoomLook(out var look));
+        Assert.Equal(shared, look);
+        Assert.True(saved.TryRoomOverrides("a", out var overrides));
+        Assert.Equal(individual, overrides);
+        Assert.Throws<ArgumentException>(() => d.SetRoomLook(shared with { Brightness = double.NaN }));
+        Assert.Throws<ArgumentException>(() => d.SetRoomOverrides("a", new RoomOverrides(Brightness: 2)));
+        saved.Raw["room_lighting"] = JSONValue.Of("invalid");
+        Assert.False(saved.TryRoomLook(out _));
+        saved.ResetRoomLook();
+        Assert.True(saved.TryRoomLook(out _));
+        saved.ResetRoomOverrides("a");
+        Assert.True(saved.TryRoomOverrides("a", out var reset));
+        Assert.Equal(new RoomOverrides(), reset);
+    }
+
+    [Fact]
     public void SwappedFixturesTradePlacesButKeepTheirPatch()
     {
         var d = Document();
@@ -147,6 +171,50 @@ public class RigModelTests
     }
 
     [Fact]
+    public void SpotlightLooksAndTargetsRoundTripWithTheFixtureOnTheRig()
+    {
+        var d = Document();
+        var look = new SpotlightLook(new Vec3(0.1, 0.3, 0.8), 0.6);
+        var individual = new SpotlightOverrides(new Vec3(1, 0, 0), 0.4, new Vec3(2, -1.5, 1));
+        d.SetLightingRole(["a"], "primary_spot");
+        d.SetSpotlightLook("primary_spot", look);
+        d.SetSpotlightOverrides("a", individual);
+        d.SwapPlacements("a", "b");
+        var saved = new RigDocument("r", "s", d.Json());
+        Assert.True(saved.TrySpotlightLook("primary_spot", out var readLook));
+        Assert.Equal(look, readLook);
+        Assert.True(saved.TrySpotlightOverrides("a", out var readIndividual));
+        Assert.Equal(individual, readIndividual);
+        Assert.True(saved.TrySpotlightOverrides("b", out var other));
+        Assert.Equal(new SpotlightOverrides(), other);
+        Assert.Contains("spotlight_roles", RigDocument.RigKeys);
+        Assert.Contains("spotlight", RigDocument.PlacementKeys);
+        var set = JSONValue.Parse("""{"fixtures":[],"spotlight_roles":{"unexpected":{}}}""").Object!;
+        var rig = JSONValue.Parse("""{"spotlight_roles":{"primary_spot":{"brightness":0.6}}}""").Object!;
+        var composed = RigDocument.Compose(set, rig, "s");
+        Assert.Equal(0.6, composed["spotlight_roles"]["primary_spot"]!["brightness"]!.Number);
+        Assert.Null(composed["spotlight_roles"]["unexpected"]);
+        Assert.Throws<ArgumentException>(() => d.SetSpotlightOverrides("a", individual with { Target = new Vec3(0, 0, -1) }));
+        Assert.Throws<ArgumentException>(() => d.SetSpotlightLook("primary_spot", look with { Brightness = 1.1 }));
+    }
+
+    [Fact]
+    public void InvalidSpotlightSettingsAreNotSilentlyOverwritten()
+    {
+        var d = Document();
+        d.Raw["spotlight_roles"] = JSONValue.Parse("""{"primary_spot":{"brightness":"broken"}}""");
+        Assert.False(d.TrySpotlightLook("primary_spot", out _));
+        Assert.Throws<InvalidOperationException>(() => d.SetSpotlightLook("primary_spot", FixtureRoles.SpotlightDefaults("primary_spot")));
+        d.ResetSpotlightLook("primary_spot");
+        Assert.True(d.TrySpotlightLook("primary_spot", out _));
+        d.Calibrate("a", new Dictionary<string, JSONValue> { ["spotlight"] = JSONValue.Parse("""{"target":[1,true,2]}""") });
+        Assert.False(d.TrySpotlightOverrides("a", out _));
+        Assert.Throws<InvalidOperationException>(() => d.SetSpotlightOverrides("a", new SpotlightOverrides()));
+        d.ResetSpotlightOverrides("a");
+        Assert.True(d.TrySpotlightOverrides("a", out _));
+    }
+
+    [Fact]
     public void RoleCompatibilityDistinguishesMissingAndNonMovingFixtures()
     {
         Assert.Equal(RoleCompatibility.Unknown, FixtureRoles.Compatibility("primary_mover", null, ""));
@@ -154,6 +222,28 @@ public class RigModelTests
             FixtureRoles.Compatibility("primary_mover", new FixtureDefinition { Kind = "par" }, ""));
         Assert.Equal(RoleCompatibility.Compatible,
             FixtureRoles.Compatibility("primary_mover", new FixtureDefinition { Kind = "moving_head" }, ""));
+        Assert.Equal(RoleCompatibility.Incompatible,
+            FixtureRoles.Compatibility("primary_spot", new FixtureDefinition { Kind = "laser" }, ""));
+        Assert.Equal(RoleCompatibility.Compatible,
+            FixtureRoles.Compatibility("primary_spot", new FixtureDefinition { Kind = "par" }, ""));
+        Assert.Equal(RoleCompatibility.Compatible,
+            FixtureRoles.Compatibility("room", new FixtureDefinition { Kind = "par" }, ""));
+        Assert.Equal(RoleCompatibility.Incompatible,
+            FixtureRoles.Compatibility("room", new FixtureDefinition { Kind = "moving_head" }, ""));
+        Assert.Equal(RoleCompatibility.Incompatible,
+            FixtureRoles.Compatibility("room", new FixtureDefinition { Kind = "laser" }, ""));
+    }
+
+    [Theory]
+    [InlineData("laser_mode")]
+    [InlineData("pan_fine")]
+    [InlineData("tilt_fine")]
+    [InlineData("fog_mode")]
+    public void RoomRejectsUnsafeChannelsInFixedFixtures(string attr)
+    {
+        var fixture = J.DecodeOrThrow(J.Utf8("{\"kind\":\"par_bar\",\"modes\":{\"m\":[{\"attr\":\"" + attr + "\"}]}}"),
+            FixtureDefinition.From);
+        Assert.Equal(RoleCompatibility.Incompatible, FixtureRoles.Compatibility("room", fixture, "m"));
     }
 
     [Fact]

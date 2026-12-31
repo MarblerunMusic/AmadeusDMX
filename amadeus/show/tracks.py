@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from amadeus import aikey, paths
@@ -14,6 +15,8 @@ from amadeus.director.style import SetGenre
 from amadeus.director.timecode import NAME as SHOW_PIECE
 from amadeus.engine import Engine
 from amadeus.engine.timing import TimingMixin
+from amadeus.show import prefs
+from amadeus.show import saved as saved_shows
 from amadeus.show.jobs import PLAN, SHOW, STEMS, Jobs
 
 MOVES = ("calm", "moderate", "as directed")
@@ -23,13 +26,16 @@ SLOW_S = 60.0  # a show still being written after this long: the log says what m
 PART_AHEAD_S = 45.0  # part of Astra's show plays when it says enough for this much of the song from here…
 PART_ENDS_S = 25.0  # …and the next, longer part when less than this is left of it
 RETRY_S = 30.0  # a track that couldn't be prepared is tried again this much later (not for every packet)
-LOOK_S = 1.0  # how often a running show looks for newly saved sections and genres
+LOOK_S = 1.0  # how often a running show looks for newly saved sections, genres and shows
+SAVED = "saved"  # plays the show prepared in the Songs tab (show/playback.py): no director
 
 
 def _saved_stamp() -> tuple:
-    """Changes whenever a section edit, genre choice or the beatgrid setting is saved (cheap: no file is read)."""
-    saved = (edits.DIR / "shared", edits.DIR / "copies", genre.OVERRIDES, paths.CONFIG / "beatgrid.json")
-    return tuple(p.stat().st_mtime_ns if p.exists() else None for p in saved)
+    """Changes whenever a section edit, genre choice, lighting show or the beatgrid setting is saved (cheap: no file
+    is read)."""
+    files = (edits.DIR / "shared", edits.DIR / "copies", genre.OVERRIDES, paths.CONFIG / "beatgrid.json",
+             saved_shows.DATABASE)  # fmt: skip
+    return tuple(p.stat().st_mtime_ns if p.exists() else None for p in files)
 
 
 def _saved_choices(file: str) -> tuple | None:
@@ -58,10 +64,23 @@ class TrackShows:
     """Analysis + plan + engine per track, built in the background the first time a track appears."""
 
     def __init__(
-        self, rig: dict, director: str, cache: Path, real_output: bool = False, wall_only: bool = False, helpers=None
+        self, rig: dict, director: str, cache: Path, real_output: bool = False, wall_only: bool = False, helpers=None,
+        selection=None,
     ):
-        """`helpers` (show/helper.py): processes for the heavy work, beside a running light loop; None: done here."""
+        """`helpers` (show/helper.py): processes for the heavy work, beside a running light loop; None: done here.
+        `selection` (rig/store.py): the set and rig, whose prepared shows play as they were saved."""
         self.rig, self.director, self.cache = rig, director, cache
+        self.selection = selection
+        self.prepared: dict[str, tuple] = {}  # file → (revision, intensity) of the saved show it plays
+        self.bases = {}  # file → the read-only saved show, before temporary preferences or the arc
+        self.use_song_settings = True
+        self.live_settings: dict[str, dict] = {}  # overrides for this load only, never written to a show
+        self.settings_errors: dict[str, str] = {}
+        self.requested_shapes: dict[str, tuple] = {}
+        self.settings_tokens: dict[str, str] = {}
+        self.live_controls: dict[str, dict[int, dict]] = {}
+        self.live_genres: dict[str, str] = {}
+        self.genre_versions: dict[str, int] = {}
         self.real_output = real_output
         self.wall_only = wall_only
         self.helpers = helpers
@@ -84,6 +103,7 @@ class TrackShows:
         self.remembering = threading.Lock()
         self.set_genre = SetGenre()  # the set's genre: tracks of a genre share a house style
         self.shape = (2, 1, True, False, 2)  # the show arc's shape for the plans (show/arc.py, plan_shape)
+        self.night_settings = {"intensity": 2, **prefs.DEFAULT}
         self.directed: dict[str, list] = {}  # file → the director's plan, before calming
         self.timecoded: dict[str, bool] = {}  # file → its song plays as a timecode show (timecode/songs.py)
         self.lightshow = False
@@ -91,6 +111,7 @@ class TrackShows:
         self.named = ""  # the DJ's named show (director/style.py, NAMED): every track lit in it
         self.choices: dict[str, tuple | None] = {}  # file → the saved genre and sections its show was built with
         self.loaded: set[str] = set()  # the files on the decks at the last look
+        self.following_loads = False
         self.unchecked: set[str] = set()  # loaded files whose saved choices may have changed
         self.stamp, self.looked = _saved_stamp(), time.monotonic()
         from amadeus.show import looklog
@@ -101,6 +122,8 @@ class TrackShows:
     def _style_genre(self, file: str, director: str = ""):
         if self.named:
             return self.named
+        if file in self.live_genres:
+            return self.live_genres[file]
         if director == ASTRA:  # (the track's own: another set around it is no reason to pay for it again)
             return None
         return lambda a: self.set_genre.genre_for(file, a.genre, a.genre_source)
@@ -187,6 +210,8 @@ class TrackShows:
         """Is this analysis' plan lit in the named show as it is now (or in no named show, when none is on)?"""
         from amadeus.director.style import NAMED
 
+        if getattr(a, "_live_genre_choice", None) != self.live_genres.get(file):
+            return False
         if self._timecode(file) or _programmed(a):  # a program of its own: no style at all
             return True
         style = getattr(a, "style", "")
@@ -200,50 +225,214 @@ class TrackShows:
         for f in files:
             self.pool.submit(self._build, f, False)
 
-    def set_shape(self, shape: tuple):
-        """The show arc's shape changed (head movement, look changes): every track's engine is built again from
+    def set_shape(self, shape: tuple, settings: dict | None = None):
+        """The show arc's shape changed (head movement, look changes): loaded tracks are built again from
         its reshaped plan, in the background (the old one keeps playing until the new one is ready)."""
-        if shape == self.shape:
+        target = dict(settings) if settings is not None else {
+            "intensity": shape[4] if len(shape) > 4 else 2,
+            **prefs.clean(dict(shape[5]) if len(shape) > 5 else {}),
+        }
+        if shape == self.shape and target == self.night_settings:
             return
+        self.night_settings = target
         ambient = ", warm-up ambience" if len(shape) > 3 and shape[3] else ""
         level = f", intensity level {shape[4]}" if len(shape) > 4 else ""
         level += "".join(f", {k} {v}" for k, v in (shape[5] if len(shape) > 5 else ()) if v != "auto")
         print(f"  ⇄ plans: heads {MOVES[shape[0]]}, a look held {shape[1]} phrase(s){ambient}{level}", flush=True)
-        self.shape = level = shape
+        self.shape = shape
         with self.lock:
-            files = [f for f in self.shows if f in self.directed and self.shows[f][3] != SHOW_PIECE]  # (as made)
+            files = [f for f in self.shows if f in self.directed and self.shows[f][3] != SHOW_PIECE
+                     and (not self.following_loads or f in self.loaded)]  # (as made)
         for f in files:
+            self._reshape(f)
+
+    def settings(self, file: str) -> dict:
+        """The song's temporary target, or the last-used Night settings when no saved settings apply."""
+        base = self.bases.get(file)
+        if self.use_song_settings:
+            if file in self.live_settings:
+                return dict(self.live_settings[file])
+            if base is not None:
+                return dict(base.record["settings"])
+        return dict(self.night_settings)
+
+    def _start_settings(self, file: str, director: str):
+        if self.following_loads and file not in self.loaded:
+            return
+        if self.use_song_settings and director not in (SAVED, SHOW_PIECE):
+            self.live_settings.setdefault(file, dict(self.night_settings))
+
+    def settings_token(self, file: str) -> str:
+        """A new load has a new token, even when another copy has the same displayed title."""
+        if file not in self.settings_tokens:
+            self.settings_tokens[file] = uuid.uuid4().hex
+        return self.settings_tokens[file]
+
+    def set_song_settings(self, on: bool):
+        if self.use_song_settings == on:
+            return
+        self.use_song_settings = on
+        self.live_settings.clear()
+        for file, show in list(self.shows.items()):
+            if self.following_loads and file not in self.loaded:
+                continue
+            self._start_settings(file, show[3])
+            self._reshape(file)
+
+    def change_settings(self, file: str, settings: dict):
+        """A song's own live changes, independent of the other deck."""
+        if self.following_loads and file not in self.loaded:
+            print(f"  ⚠ ignored settings for unloaded song {Path(file).name}", flush=True)
+            return
+        if self.use_song_settings and not self._timecode(file):
+            self.live_settings[file] = dict(settings)
+            self._reshape(file, retry=True)
+
+    def change_lighting(self, file: str, phrase: int, start: float, end: float, field: str, value: str | None):
+        from amadeus.show import edit_song
+
+        show = self.shows.get(file)
+        if show is None or self._timecode(file) or _programmed(show[0]) or any(d.ambience for d in show[1]):
+            raise ValueError("Live lighting controls require a regular show.")
+        if type(phrase) is not int or not 0 <= phrase < len(show[1]):
+            raise ValueError("Choose a phrase in the current song.")
+        decision = show[1][phrase]
+        if type(start) not in (int, float) or type(end) not in (int, float) \
+                or decision.start != start or decision.end != end:
+            raise ValueError("The song's phrases changed. Choose the lighting controls again.")
+        available = edit_song.editable_fields(self.rig)
+        if field not in available:
+            raise ValueError("This lighting control is not available on the selected rig.")
+        chosen = edit_song.live_value(self.rig, show[1], field, value) if value is not None else None
+        with self.lock:
+            controls = self.live_controls.setdefault(file, {})
+            fields = controls.setdefault(phrase, {})
+            if value is None:
+                fields.pop(field, None)
+            else:
+                fields[field] = chosen
+        self._reshape(file, retry=True)
+
+    def restore_lighting(self, file: str):
+        show = self.shows.get(file)
+        if show is None or self._timecode(file) or _programmed(show[0]):
+            raise ValueError("Live lighting controls require a regular show.")
+        self.live_controls[file] = {}
+        self._reshape(file, retry=True)
+
+    def change_genre(self, file: str, choice: str | None, remember: bool, token: str):
+        show = self.shows.get(file)
+        if choice is not None and (not isinstance(choice, str) or choice not in genre.GENRES):
+            raise ValueError("Choose a supported song genre.")
+        if type(remember) is not bool:
+            raise ValueError("Choose whether to remember the genre.")
+        if show is None or show[3] in (SAVED, SHOW_PIECE, ASTRA) or self._timecode(file):
+            raise ValueError("Correct the genre in Songs when this song has a prepared or special show.")
+        with self.lock:
+            previous = self.genre_versions.get(file, 0)
+            revision = self.genre_versions[file] = previous + 1
+            if choice is None:
+                self.live_genres.pop(file, None)
+            else:
+                self.live_genres[file] = choice
+        self.set_genre.forget(file)
+        self.pool.submit(self._correct_genre, file, choice, remember, token, revision)
+
+    def _correct_genre(self, file: str, choice: str | None, remember: bool, token: str, revision: int):
+        def current():
+            return (self.settings_tokens.get(file) == token and self.genre_versions.get(file) == revision
+                    and (not self.following_loads or file in self.loaded))
+        try:
+            if not current():
+                return
+            if remember:
+                from amadeus.audio import song_genre
+
+                track = edits.identify(file)
+                legacy = song_genre._legacy_key(track.path)
+                saved_choice, source = genre.track_override_for(track, legacy)
+                if not current():
+                    return
+                genre.set_track_override(track.path, choice,
+                                         expected={"content": track.content, "choice": saved_choice, "source": source},
+                                         legacy_key=legacy)
             with self.lock:
-                self.reshaping.add(f)
-            self.pool.submit(self._recalm, f, level)
+                if not current() or file in self.pending:
+                    return
+                self.pending.add(file)
+            self._build(file, False)
+        except (OSError, ValueError, RuntimeError, SystemExit) as exc:
+            if current():
+                self.settings_errors[file] = str(exc) or type(exc).__name__
+            print(f"  ⚠ could not correct {Path(file).name}'s genre: {exc}", flush=True)
+
+    def _shape_token(self, file: str, director: str) -> tuple:
+        if director == SHOW_PIECE:
+            return AS_MADE, self._timecode(file)
+        target = self.settings(file)
+        controls = self._lighting_key(file)
+        return self._shape(director, file), target["intensity"], prefs.key(target), self._timecode(file), controls
+
+    def _lighting_key(self, file: str) -> tuple:
+        return tuple((index, tuple(sorted(fields.items())))
+                     for index, fields in sorted(self.live_controls.get(file, {}).items()) if fields)
+
+    def _reshape(self, file: str, retry: bool = False):
+        """At most one queued/running preference job per song; it picks up the latest target."""
+        with self.lock:
+            show = self.shows.get(file)
+            if show is None or file not in self.directed or show[3] == SHOW_PIECE or self._timecode(file):
+                return
+            if self.following_loads and file not in self.loaded:
+                return
+            token = self._shape_token(file, show[3])
+            if self.requested_shapes.get(file) == token and not (retry and file in self.settings_errors):
+                return
+            self.requested_shapes[file] = token
+            if file in self.reshaping:
+                return
+            self.reshaping.add(file)
+        self.pool.submit(self._recalm, file)
 
     def replanning(self) -> bool:
         """Is a track being planned again for the arc's new shape (a level, a knob, a preference)?"""
         with self.lock:
             return bool(self.reshaping)
 
-    def _recalm(self, file: str, level: tuple):
-        from amadeus.show.arc import shape_plan
-
-        try:
+    def _recalm(self, file: str):
+        while True:
             with self.lock:
                 show, plan = self.shows.get(file), self.directed.get(file)
-            if show is None or plan is None or level != self.shape:
-                return
-            played = shape_plan(self._tonight(file, show[0], plan, show[3]), level)
-            engine = self._engine(file, show[0], played, show[3])
-            with self.lock:  # only if nothing newer came meanwhile (the AI's plan, another level)
-                if self.directed.get(file) is plan and self.shape == level:
-                    self.shows[file] = (show[0], played, engine, show[3])
-                    print(
-                        f"  ✓ {Path(file).name}: reshaped (heads {MOVES[level[0]]}, looks held {level[1]})", flush=True
-                    )
-        except BaseException as e:  # noqa: BLE001 - a bad track must never stop the show
-            print(f"  ⚠ could not calm {Path(file).name}: {e}")
-        finally:
-            with self.lock:
-                if level == self.shape:  # (a newer shape's plans are still on their way)
+                if (show is None or plan is None or show[3] == SHOW_PIECE or self._timecode(file)
+                        or self.following_loads and file not in self.loaded):
                     self.reshaping.discard(file)
+                    return
+                token = self._shape_token(file, show[3])
+            try:
+                played = self._played(file, show[0], plan, show[3])
+                engine = self._engine(file, show[0], played, show[3])
+            except BaseException as e:  # noqa: BLE001 - keep the current show and expose the failed change
+                with self.lock:
+                    if self.shows.get(file) is not show:
+                        continue
+                    if token != self._shape_token(file, show[3]):
+                        continue
+                    self.settings_errors[file] = str(e)
+                    self.reshaping.discard(file)
+                print(f"  ⚠ could not change {Path(file).name}'s settings: {e} "
+                      "(its current show keeps playing)", flush=True)
+                return
+            with self.lock:
+                if self.shows.get(file) is not show:
+                    continue  # a newer director plan arrived while this engine was built
+                if token != self._shape_token(file, show[3]):
+                    continue
+                self.shows[file] = (show[0], played, engine, show[3])
+                self.requested_shapes[file] = token
+                self.settings_errors.pop(file, None)
+                self.reshaping.discard(file)
+                print(f"  ✓ {Path(file).name}: temporary settings ready", flush=True)
+                return
 
     def get(self, file: str):
         with self.lock:
@@ -260,7 +449,24 @@ class TrackShows:
     def apply_saved(self, loaded: set[str], audible: set[str]):
         """Use newly saved sections, genres and beatgrids without restarting: a song is checked when it is loaded
         onto a deck, and, when something is saved, once it isn't heard. Changed shows are built in the background."""
-        new, self.loaded = loaded - self.loaded, set(loaded)
+        new, gone = loaded - self.loaded, self.loaded - loaded
+        self.following_loads = True
+        self.loaded = set(loaded)
+        for file in gone | new:
+            corrected_genre = file in self.live_genres or file in self.genre_versions
+            self.live_settings.pop(file, None)
+            self.settings_errors.pop(file, None)
+            self.settings_tokens.pop(file, None)
+            self.requested_shapes.pop(file, None)
+            self.live_controls.pop(file, None)
+            self.live_genres.pop(file, None)
+            self.genre_versions.pop(file, None)
+            if corrected_genre:
+                self.set_genre.forget(file)
+        for file in new:
+            if show := self.shows.get(file):
+                self._start_settings(file, show[3])
+            self._reshape(file)
         now = time.monotonic()
         if now - self.looked >= LOOK_S:
             self.looked = now
@@ -286,10 +492,70 @@ class TrackShows:
     def _refresh(self, file: str) -> None:
         with self.lock:
             show = self.shows.get(file)
-        if show is None or (self.choices.get(file) == _saved_choices(file) and not _grid_changed(file, show[0])):
+        if show is None:
             return
-        print(f"  ⇄ {Path(file).name}: its saved sections, genre or beatgrid changed", flush=True)
-        self._again(file)
+        changed = self.choices.get(file) != _saved_choices(file) or _grid_changed(file, show[0])
+        changed = changed or getattr(show[0], "_live_genre_choice", None) != self.live_genres.get(file)
+        if not changed and not self._saved_changed(file):
+            return
+        print(f"  ⇄ {Path(file).name}: its saved sections, genre, beatgrid or lighting changed", flush=True)
+        self._again(file, changed)
+
+    def _saved_changed(self, file: str) -> bool:
+        if self.selection is None or self.wall_only:
+            return False
+        from amadeus.show import playback
+
+        try:
+            revision = playback.saved_revision(file, self.selection)
+        except Exception:  # noqa: BLE001 - a bad record must never stop the show
+            return False
+        return revision != self.prepared.get(file, (None,))[0]
+
+    def _saved(self, file: str, meanwhile: bool = False) -> bool:
+        """The song's prepared show, installed as it was saved: nothing is analysed, separated or directed. False:
+        there is none to play. `meanwhile`: it plays while the song's timecode show is written."""
+        if self.wall_only or self.selection is None or (self._timecode(file) and not meanwhile):
+            return False
+        from importlib.metadata import version
+
+        from amadeus.audio import stems as stemlib
+        from amadeus.audio.analysis import readable_audio
+        from amadeus.show import playback
+
+        try:
+            show = playback.load_live(Path(file), self.selection, self.rig, version("amadeus-dmx"), self.cache)
+            if show is None:
+                self.prepared.pop(file, None)
+                self.bases.pop(file, None)
+                return False
+            if show.record is None or show.sections is None:
+                raise playback.ShowNotPlayable("The saved show has no performance source metadata.")
+            with self.lock:
+                current = self.shows.get(file)
+            unchanged = (current is not None and current[3] == SAVED
+                         and self.prepared.get(file, ("",))[0] == show.revision)
+            if unchanged:
+                return True
+            previous = self.bases.get(file)
+            self.bases[file] = show
+            try:
+                self._install(file, show.analysis, show.plan, SAVED)
+            except BaseException:
+                if previous is None:
+                    self.bases.pop(file, None)
+                else:
+                    self.bases[file] = previous
+                raise
+            self.prepared[file] = (show.revision, show.intensity)
+            split = stemlib.load_notes(readable_audio(Path(file), self.cache)) is not None
+        except Exception as e:  # noqa: BLE001 - keep the current show; never replace a damaged saved show
+            self.settings_errors[file] = str(e)
+            print(f"  ⚠ {Path(file).name}: its saved show can't be played: {e}", flush=True)
+            raise
+        self.stood_in.pop(file, None)
+        self._step(file, analysis="done", stems="done" if split else "n/a", ai="n/a")
+        return True
 
     def _note_choices(self, file: str):
         choices = _saved_choices(file)
@@ -297,9 +563,12 @@ class TrackShows:
             self.set_genre.forget(file)
         self.choices[file] = choices
 
-    def _again(self, file: str) -> None:
+    def _again(self, file: str, force: bool = False) -> None:
         self._note_choices(file)
+        if force:  # (the saved show is loaded again, though its revision is the same)
+            self.prepared.pop(file, None)
         self._direct(file, None)
+
     def follow(self, playing, on_deck):
         """The tracks heard now, loudest first, and all on a deck (every frame): they are prepared first, and a
         playing one without a show gets the helpers at the show's own priority."""
@@ -378,6 +647,7 @@ class TrackShows:
                 self.pool.add(step, self._step_of, file, fn, *args)
         except BaseException as e:  # noqa: BLE001 - a bad track must never stop the show
             self.failed[file] = time.monotonic()  # not again for every packet: in RETRY_S, if it's still on a deck
+            self.settings_errors[file] = str(e) or type(e).__name__
             for step, state in list(self.status.get(file, {}).items()):
                 if state == "running" or (step, state) == ("timecode", "waiting"):  # (not at work for ever)
                     self._step(file, **{step: "failed"})
@@ -403,16 +673,20 @@ class TrackShows:
         piece = self._timecode(file) and self._written(file)  # (else the rules' plays while it is written)
         quick = SHOW_PIECE if piece else "rules"  # (the timecode show needs no model either)
         heard = self.helpers.listen(file, piece) if self.helpers is not None else None
-        a, plan = get_plan(Path(file), quick, False, rig=self.rig, style_genre=self._style_genre(file), analysis=heard)
+        a, plan = get_plan(Path(file), quick, False, rig=self.rig, style_genre=self._style_genre(file), analysis=heard,
+                           genre_override=self.live_genres.get(file))
         self._step(file, analysis="done")
         self._install(file, a, plan, _label(a, quick))
         return quick
 
-    def _first_show(self, file: str) -> tuple:
-        self._step(file, analysis="running")
+    def _first_show(self, file: str) -> tuple | None:
         self._note_choices(file)
         self._look_up(file)
-        done = self._quick(file)
+        if self._saved(file):
+            return None
+        self._step(file, analysis="done" if _analysed(file) else "running")
+        waits = self._timecode(file) and not self._written(file)
+        done = SAVED if waits and self._saved(file, meanwhile=True) else self._quick(file)
         if done == "rules" and self.wanted(file) == "openai" and aikey.missing():
             self._step(file, ai="n/a")
         if self.wall_only:
@@ -430,14 +704,16 @@ class TrackShows:
         from amadeus.timecode import songs
 
         try:
-            if self.timecoded.setdefault(file, songs.on(file)):
+            if file not in self.timecoded:
+                self.timecoded[file] = songs.known(file)
+            if self.timecoded[file]:
                 self._step(file, timecode="waiting")
         except (OSError, ValueError, SystemExit) as e:  # (its analysis will say what is wrong with the file)
             print(f"  ⚠ {Path(file).name}: {e}", flush=True)
 
     def _instruments(self, file: str, done: str) -> tuple:
         try:
-            if self._separate(file):  # the lights ran meanwhile; now the show gets the synth notes
+            if self._separate(file) and done != SAVED:  # the lights ran meanwhile; now the show gets the synth notes
                 done = self._quick(file)
         except GiveWay:
             print(f"  ⧗ {Path(file).name}: separating it waits, a track on a deck goes first", flush=True)
@@ -446,19 +722,23 @@ class TrackShows:
         return PLAN, self._direct, done
 
     def _direct(self, file: str, done: str | None) -> None:
-        """The chosen director's plan, when `done` (the plan installed last; None: planned again) isn't it already."""
+        """The chosen director's plan, when `done` (the plan installed last; None: planned again) isn't it already.
+        A show saved for the song wins over every director."""
         from amadeus.director import Cancelled
         from amadeus.pipeline import get_plan
 
+        if self._saved(file):
+            return
         with self.lock:
             showing = self.shows.get(file)
         a = showing[0] if showing is not None else None
         restyled = a is not None and not self._in_style(a, file)
-        other = showing is not None and (showing[3] == SHOW_PIECE or restyled)
+        other = showing is not None and (showing[3] in (SHOW_PIECE, SAVED) or restyled)
         if done is None and other and not self._timecode(file):
             # the timecode show switched off, or a named show on or off: the rules' show at once (a model's plan can
             # take minutes, or fail), then on to the model's
-            a, plan = get_plan(Path(file), "rules", False, rig=self.rig, style_genre=self._style_genre(file))
+            a, plan = get_plan(Path(file), "rules", False, rig=self.rig, style_genre=self._style_genre(file),
+                               genre_override=self.live_genres.get(file))
             if not self._timecode(file):
                 self._install(file, a, plan, _label(a, "rules"))
                 done = "rules"
@@ -470,17 +750,20 @@ class TrackShows:
             no_key = director == "openai" and done == "rules" and aikey.missing()
             if director not in ("rules", SHOW_PIECE) and not _programmed(a) and not no_key:
                 self._step(file, ai="running", ai_done=0, ai_total=0, ai_model=director)
+            genre_choice = self.live_genres.get(file)
             try:
                 a, plan = get_plan(
                     Path(file),
                     director,
                     False,
-                    cancel=lambda d=director, n=self.named: self.wanted(file) != d or self.named != n,
+                    cancel=lambda d=director, n=self.named, g=genre_choice:
+                        self.wanted(file) != d or self.named != n or self.live_genres.get(file) != g,
                     rig=self.rig,
                     style_genre=self._style_genre(file, director),
                     progress=lambda k, n, f=file: self.status[f].update(ai_done=k, ai_total=n),
                     saved_only=no_key,
-                    analysis=a if done is not None else None,  # (just made: the step before this one)
+                    analysis=a if done not in (None, SAVED) else None,  # (just made: the step before this one)
+                    genre_override=self.live_genres.get(file),
                 )
             except Cancelled:
                 print(f"  ✗ {Path(file).name}: stopped {director} (decision model or named show switched)")
@@ -657,12 +940,20 @@ class TrackShows:
         self._step(file, stems="done", stems_s=round(time.monotonic() - t0))
         return True
 
-    def _shape(self, director: str) -> tuple:
-        """The show arc's shape for this director's plans; a timecode show plays its plan as made."""
-        return AS_MADE if director == SHOW_PIECE else self.shape
+    def _shape(self, director: str, file: str = "") -> tuple:
+        """The arc's shaping, separate from a saved song's intensity and preferences."""
+        if director == SHOW_PIECE:
+            return AS_MADE
+        if director == SAVED:
+            # Preferences and intensity come from the retained source, not an already-shaped saved plan.
+            return (*self.shape[:4], 2)
+        target = self.settings(file)
+        return (*self.shape[:4], target["intensity"], prefs.key(target))
 
-    def _level(self, director: str) -> int | None:
-        shape = self._shape(director)
+    def _level(self, director: str, file: str) -> int | None:
+        if director == SAVED:
+            return self.settings(file)["intensity"]
+        shape = self._shape(director, file)
         return shape[4] if len(shape) > 4 else None
 
     def _engine(self, file: str, a, played, director: str):
@@ -670,7 +961,7 @@ class TrackShows:
         the deck's status says which step it is at, and whether it was written now or played from the store."""
         if self.wall_only:
             return WallEngine(a, played)
-        options = {"real_output": self.real_output, "fog_carry": True, "level": self._level(director)}
+        options = {"real_output": self.real_output, "fog_carry": True, "level": self._level(director, file)}
         name, t0 = Path(file).name, time.monotonic()
 
         def writing():
@@ -689,7 +980,9 @@ class TrackShows:
             t.daemon = True
             t.start()
         try:
-            return self._engine_of(file, a, played, director, options)
+            engine = self._engine_of(file, a, played, director, options)
+            engine.live_lighting_key = self._lighting_key(file)
+            return engine
         finally:
             for t in timers:
                 t.cancel()
@@ -785,27 +1078,56 @@ class TrackShows:
 
             return [dataclasses.replace(d, palette=named_palette(self.named, d.section, d.phrase) or d.palette)
                     for d in plan]  # fmt: skip
-        if self.named or director == SHOW_PIECE or _programmed(a):
+        if self.named or director in (SHOW_PIECE, SAVED) or _programmed(a):
             return plan
         return self.repertoire.apply(file, getattr(a, "style", "") or getattr(a, "genre", ""), plan, director)
 
     def _install(self, file, a, plan, director):
-        from amadeus.show.arc import shape_plan
-
-        level = self._shape(director)
-        played = shape_plan(self._tonight(file, a, plan, director), level)
-        engine = self._engine(file, a, played, director)
-        with self.lock:
-            if level != self._shape(director):  # changed while building: the next build has it
-                self.pool.submit(self._recalm, file, self.shape)
-            self.directed[file] = plan
-            self.shows[file] = (a, played, engine, director)
-            self.parts.pop(file, None)  # (a whole show, or `_install_part` says how far it goes)
-            if until := (getattr(engine, "tc_reading", None) or {}).get("until"):
-                self.parts[file] = until  # (a timecode show of the part of Astra's score there was)
+        self._start_settings(file, director)
+        while True:
+            token = self._shape_token(file, director)
+            played = self._played(file, a, plan, director)
+            engine = self._engine(file, a, played, director)
+            with self.lock:
+                if token != self._shape_token(file, director):
+                    continue
+                self.directed[file] = plan
+                self.shows[file] = (a, played, engine, director)
+                self.requested_shapes[file] = token
+                self.settings_errors.pop(file, None)
+                self.parts.pop(file, None)  # (a whole show, or `_install_part` says how far it goes)
+                if until := (getattr(engine, "tc_reading", None) or {}).get("until"):
+                    self.parts[file] = until  # (a timecode show of the part of Astra's score there was)
+                break
+        level = self._shape(director, file)
         how = "" if level[:2] == (2, 1) else f", heads {MOVES[level[0]]}, looks held {level[1]}"
         how += f", intensity level {level[4]}" if len(level) > 4 and level[4] != 2 else ""
         print(f"  ✓ {Path(file).name}: {len(plan)} phrases, {a.bpm:.1f} BPM ({director}{how})")
+
+    def _played(self, file: str, a, plan: list, director: str) -> list:
+        from amadeus.show import playback
+        from amadeus.show.arc import shape_plan
+
+        if director == SAVED:
+            base = self.bases[file]
+            target = self.settings(file)
+            plan = base.plan if target == base.record["settings"] else playback.resolve(
+                base.record, a, file, self.rig, "", current_sections=base.sections, settings=target, strict=False,
+            )
+        from amadeus.show.edit_song import apply_live
+
+        return apply_live(shape_plan(self._tonight(file, a, plan, director), self._shape(director, file)),
+                          self.live_controls.get(file, {}))
+
+
+def _analysed(file: str) -> bool:
+    """Was the song analysed before (in the Songs tab, say)?"""
+    from amadeus.audio import preparation_status
+
+    try:
+        return preparation_status.status(file)["analysis"] == "cached"
+    except Exception:  # noqa: BLE001 - only what the deck's card says
+        return False
 
 
 def astra_directs() -> bool:

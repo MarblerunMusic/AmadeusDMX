@@ -53,8 +53,12 @@ public sealed class SongBrowserPage
     int _page, _pageSize = SongsPerPage;
     int _rootsVersion, _selectionVersion, _songCount, _unavailableCount, _genreVersion;
     bool _started, _isLoaded, _queueWasRunning, _genresPaused;
-    CancellationTokenSource? _statusCancellation, _genreCancellation, _storageCancellation;
+    CancellationTokenSource? _statusCancellation, _genreCancellation, _storageCancellation, _lightingCancellation;
     string? _preparationNotice;
+    string? _lightingMessage;
+    IReadOnlyList<SongLightingFailure> _lightingFailures = [];
+    Workspace? _lightingFailuresWorkspace;
+    int _lightingDone, _lightingTotal;
 
     public SongBrowserPage(AppModel model)
     {
@@ -181,7 +185,8 @@ public sealed class SongBrowserPage
         Grid.SetRow(preparationStatus, 3);
         Grid.SetRow(listInfo, 1);
         Grid.SetRow(_songs, 4);
-        right.Children.Add(_path);
+        right.Children.Add(UI.HStack(8, _path.Grow(),
+            new SongLightingRigMenu(_model, _ => !_model.LightingPreparationInProgress).Build()));
         right.Children.Add(listInfo);
         right.Children.Add(actions);
         right.Children.Add(preparationStatus);
@@ -205,6 +210,7 @@ public sealed class SongBrowserPage
             _model.SongAnalysis.Changed += QueueChanged;
             _model.SongAnalysis.ProgressChanged += QueueProgressChanged;
             _model.PropertyChanged += ModelChanged;
+            _model.SongLightingTarget.PropertyChanged += LightingTargetChanged;
             _model.Feed.PropertyChanged += FeedChanged;
             _queueWasRunning = _model.SongAnalysis.IsRunning;
             QueueChanged();
@@ -217,9 +223,11 @@ public sealed class SongBrowserPage
             _model.SongAnalysis.Changed -= QueueChanged;
             _model.SongAnalysis.ProgressChanged -= QueueProgressChanged;
             _model.PropertyChanged -= ModelChanged;
+            _model.SongLightingTarget.PropertyChanged -= LightingTargetChanged;
             _model.Feed.PropertyChanged -= FeedChanged;
             _statusCancellation?.Cancel();
             _storageCancellation?.Cancel();
+            _lightingCancellation?.Cancel();
             StopGenreReads();
         };
         var host = new ContentControl
@@ -236,6 +244,7 @@ public sealed class SongBrowserPage
     {
         if (e.PropertyName == nameof(AppModel.Workspace))
         {
+            _lightingCancellation?.Cancel();
             _storageCancellation?.Cancel();
             _genreVersion++;
             StopGenreReads();
@@ -247,18 +256,29 @@ public sealed class SongBrowserPage
                 _ = RefreshStatuses();
             }
         }
-        else if (e.PropertyName is nameof(AppModel.EngineRunning) or nameof(AppModel.ShowState))
+        else if (e.PropertyName is nameof(AppModel.EngineRunning) or nameof(AppModel.ShowState)
+                 or nameof(AppModel.LightingPreparationInProgress))
         {
+            if (_model.EngineRunning) _lightingCancellation?.Cancel();
             if (!CanPrepareBase) _storageCancellation?.Cancel();
             UpdateQueue();
             UpdateGenreAvailability();
         }
     }
 
+    void LightingTargetChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(SongLightingTarget.Selection)) return;
+        _lightingCancellation?.Cancel();
+        _statusCancellation?.Cancel();
+        if (_isLoaded) _ = RefreshStatuses();
+    }
+
     void FeedChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(LiveFeed.State))
         {
+            if (_model.Feed.State == FeedState.Connected) _lightingCancellation?.Cancel();
             if (!CanPrepareBase) _storageCancellation?.Cancel();
             UpdateQueue();
             UpdateGenreAvailability();
@@ -320,8 +340,9 @@ public sealed class SongBrowserPage
         if (content is DJList dj && dj.Value.Kind != VirtualDJListKind.Directory)
         {
             var prepareList = UI.Item(L("Prepare songs in this VirtualDJ list"), () => _ = StartDJList(dj.Value));
-            prepareList.IsEnabled = CanPrepare;
-            var listMenu = UI.Menu(prepareList);
+            var lightingList = UI.Item(L("Generate lighting for this VirtualDJ list…"), () => _ = StartDJLighting(dj.Value));
+            prepareList.IsEnabled = lightingList.IsEnabled = CanPrepare;
+            var listMenu = UI.Menu(prepareList, lightingList);
             if (e.TryGetPosition(item, out var where)) listMenu.ShowAt(item, where);
             else listMenu.ShowAt(item);
             e.Handled = true;
@@ -333,8 +354,9 @@ public sealed class SongBrowserPage
             () => ChangeFavorite(folder.Value.Path, !favorite));
         action.IsEnabled = _favoritesReady;
         var prepare = UI.Item(L("Prepare songs in this folder (no subfolders)"), () => _ = StartFolder(folder.Value.Path));
-        prepare.IsEnabled = CanPrepare;
-        var menu = UI.Menu(action, prepare);
+        var lightingFolder = UI.Item(L("Generate lighting for this folder (no subfolders)…"), () => _ = StartFolderLighting(folder.Value.Path));
+        prepare.IsEnabled = lightingFolder.IsEnabled = CanPrepare;
+        var menu = UI.Menu(action, prepare, lightingFolder);
         if (e.TryGetPosition(item, out var point)) menu.ShowAt(item, point);
         else menu.ShowAt(item);
         e.Handled = true;
@@ -366,7 +388,8 @@ public sealed class SongBrowserPage
     static readonly SongPreparationKind[] Both = [SongPreparationKind.Audio, SongPreparationKind.Instruments];
 
     bool CanPrepareBase => _model.Workspace is not null && !_model.EngineRunning
-        && _model.Feed.State != FeedState.Connected && !_model.SongAnalysis.IsRunning;
+        && _model.Feed.State != FeedState.Connected && !_model.SongAnalysis.IsRunning
+        && !_model.LightingPreparationInProgress;
     bool CanPrepare => CanPrepareBase && _storageCancellation is null;
     bool CanPrepareSelected => CanPrepare && _songs.SelectedItems.OfType<ListViewItem>().Any(item => item.Tag is string);
 
@@ -375,13 +398,19 @@ public sealed class SongBrowserPage
         var all = UI.Item(L("Analyse audio and separate instruments"), () => _ = StartSelected(Both));
         var audio = UI.Item(L("Analyse selected audio"), () => _ = StartSelected([SongPreparationKind.Audio]));
         var instruments = UI.Item(L("Separate selected instruments"), () => _ = StartSelected([SongPreparationKind.Instruments]));
+        var lighting = UI.Item(L("Generate lighting for selected songs…"), () => _ = StartSelectedLighting());
         var errors = UI.Item(L("View preparation errors…"), () => _ = ShowPreparationErrors());
+        var lightingErrors = UI.Item(L("View lighting preparation errors…"), () => _ = ShowLightingErrors());
+        var retryLighting = UI.Item(L("Retry failed lighting preparation…"), () => _ = RetryLighting());
         all.IsEnabled = audio.IsEnabled = instruments.IsEnabled = CanPrepareSelected;
+        lighting.IsEnabled = CanPrepareSelected;
         errors.IsEnabled = _model.SongAnalysis.Workspace == _model.Workspace
             && _model.SongAnalysis.Items.Any(item => item.State == SongAnalysisState.Failed);
-        return UI.Menu(all, audio, instruments, includeDownload ? UI.Separator() : null,
+        lightingErrors.IsEnabled = _lightingFailures.Count > 0 && _lightingFailuresWorkspace == _model.Workspace;
+        retryLighting.IsEnabled = CanPrepare && lightingErrors.IsEnabled;
+        return UI.Menu(all, audio, instruments, lighting, includeDownload ? UI.Separator() : null,
             includeDownload ? UI.Item(L("Download instrument model…"), () => _ = DownloadModel()) : null,
-            includeDownload ? errors : null);
+            includeDownload ? errors : null, includeDownload ? lightingErrors : null, includeDownload ? retryLighting : null);
     }
 
     async Task StartSelected(SongPreparationKind[] kinds)
@@ -395,6 +424,172 @@ public sealed class SongBrowserPage
                 _status.Text = L("{0} selected tracks unavailable or unsupported; they were not queued.", rows.Count - selected.Count);
             await StartPreparation(workspace, selected, kinds);
         }
+    }
+
+    async Task StartSelectedLighting()
+    {
+        if (!CanPrepareSelected) return;
+        var rows = _songs.SelectedItems.OfType<ListViewItem>().ToArray();
+        var files = rows.Select(row => row.Tag).OfType<string>().ToArray();
+        if (rows.Length > files.Length)
+            _status.Text = L("{0} selected tracks unavailable or unsupported; they were not queued.", rows.Length - files.Length);
+        await StartLighting(files);
+    }
+
+    async Task StartFolderLighting(string path)
+    {
+        if (!CanPrepare || _model.Workspace is not { } workspace) return;
+        try
+        {
+            var files = await Task.Run(() => SongBrowser.Songs(path));
+            if (!_isLoaded || !CanPrepare || workspace != _model.Workspace) return;
+            if (files.Count == 0) _treeStatus.Text = L("No supported audio files in this folder.");
+            else await StartLighting(files);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            _treeStatus.Text = L("Could not read this folder: {0}", e.Message);
+        }
+    }
+
+    async Task StartDJLighting(VirtualDJList list)
+    {
+        if (!CanPrepare || _model.Workspace is not { } workspace) return;
+        try
+        {
+            var contents = await Task.Run(() => VirtualDJLibrary.Read(list));
+            if (!_isLoaded || !CanPrepare || workspace != _model.Workspace) return;
+            if (contents.IsFilter)
+            {
+                _treeStatus.Text = L("VirtualDJ filter folders are dynamic searches and aren't supported yet.");
+                return;
+            }
+            var files = contents.Tracks.Where(track => track.State == VirtualDJTrackState.Ready)
+                .Select(track => track.Path).OfType<string>().ToArray();
+            var skipped = contents.Tracks.Count - files.Length;
+            if (files.Length == 0) _treeStatus.Text = L("No available songs in this VirtualDJ list.");
+            else
+            {
+                _treeStatus.Text = skipped == 0 ? "" : L("{0} unavailable or unsupported tracks were not queued.", skipped);
+                await StartLighting(files);
+            }
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.SecurityException
+                                  or System.Xml.XmlException or System.Text.DecoderFallbackException)
+        {
+            _treeStatus.Text = L("Could not read this VirtualDJ list: {0}", e.Message);
+        }
+    }
+
+    async Task StartLighting(IReadOnlyList<string> paths)
+    {
+        if (!CanPrepare || _model.Workspace is not { } workspace || _prepareButton?.XamlRoot is not { } root) return;
+        if (_model.SongLightingTarget.Selection.Rig.Length == 0 || _model.SongLightingTarget.Selection.Set.Length == 0)
+        {
+            _preparationNotice = L("Choose a set and rig before generating lighting.");
+            UpdateQueue();
+            return;
+        }
+        if (!_model.BeginLightingPreparation()) return;
+        using var cancellation = new CancellationTokenSource();
+        _lightingCancellation = cancellation;
+        _lightingFailures = [];
+        _lightingFailuresWorkspace = workspace;
+        _preparationNotice = null;
+        _lightingDone = 0;
+        _lightingTotal = paths.Count;
+        var selection = _model.SongLightingTarget.Selection;
+        var activity = _model.BeginSongActivity(L("Preparing song lighting…"));
+        void Progress(int index, int total, string path)
+        {
+            if (workspace != _model.Workspace || selection != _model.SongLightingTarget.Selection
+                || _model.EngineRunning || _model.Feed.State == FeedState.Connected)
+                cancellation.Cancel();
+            _lightingDone = index - 1;
+            _lightingTotal = total;
+            _lightingMessage = L("Preparing lighting {0} of {1}: {2}", index, total, System.IO.Path.GetFileName(path));
+            UpdateQueue();
+        }
+        try
+        {
+            var inspection = await SongLightingBatch.Inspect(workspace, paths, selection, Progress, cancellation.Token);
+            _lightingFailures = inspection.Failures;
+            if (inspection.Candidates.Count == 0)
+            {
+                _preparationNotice = L("No songs were ready for lighting generation. View lighting preparation errors for details.");
+                return;
+            }
+            if (!_isLoaded || cancellation.IsCancellationRequested)
+            {
+                _preparationNotice = L("Lighting preparation stopped before generation; no shows were changed.");
+                return;
+            }
+            var existing = inspection.Candidates.Count(candidate => candidate.Info.Revision is not null);
+            var summary = L("Ready: {0}; unavailable: {1}; duplicates skipped: {2}; existing shows to replace: {3}.",
+                inspection.Candidates.Count, inspection.Failures.Count, inspection.Duplicates, existing);
+            var settings = await SongLightingDialog.Show(root, inspection.Candidates[0].Info.RigLabel, existing, summary: summary);
+            if (settings is null || cancellation.IsCancellationRequested || !_isLoaded)
+            {
+                _preparationNotice = L("Lighting preparation stopped before generation; no shows were changed.");
+                return;
+            }
+            if (workspace != _model.Workspace || selection != _model.SongLightingTarget.Selection
+                || _model.EngineRunning || _model.Feed.State == FeedState.Connected)
+                throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
+            var result = await SongLightingBatch.Generate(workspace, inspection, selection,
+                settings with { Environment = _model.EngineEnvironment }, Progress, cancellation.Token, path =>
+                {
+                    if (_isLoaded && workspace == _model.Workspace && selection == _model.SongLightingTarget.Selection
+                        && _rows.TryGetValue(path, out var rows))
+                        foreach (var row in rows) row.ShowGenerated(settings.Timecode);
+                });
+            _lightingFailures = result.Failures;
+            _preparationNotice = result.Stopped
+                ? L("Lighting preparation stopped: {0} saved, {1} skipped or failed. Check preparation errors before retrying.", result.Completed, result.Failures.Count)
+                : L("Lighting preparation finished: {0} saved, {1} skipped or failed.",
+                    result.Completed, result.Failures.Count);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            _preparationNotice = L("Lighting preparation stopped before generation; no shows were changed.");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                  or InvalidOperationException or JsonException)
+        {
+            _preparationNotice = L("Could not prepare song lighting: {0}", e.Message);
+        }
+        finally
+        {
+            _lightingCancellation = null;
+            _lightingMessage = null;
+            _model.EndSongActivity(activity);
+            _model.EndLightingPreparation();
+            UpdateQueue();
+            UpdateGenreAvailability();
+            if (_isLoaded) _ = RefreshStatuses();
+            if (!_model.Updates.IsBusy()) _model.Updates.BecameIdle();
+        }
+    }
+
+    async Task ShowLightingErrors()
+    {
+        if (_lightingFailures.Count == 0 || _lightingFailuresWorkspace != _model.Workspace
+            || _prepareButton?.XamlRoot is not { } root) return;
+        var text = L("A failed generation may already have saved. Open Generate lighting for the song to check before trying again.")
+            + "\n\n" + string.Join("\n\n", _lightingFailures.Select(item => item.Path + "\n" + item.Error));
+        await Dialogs.Show(new ContentDialog
+        {
+            XamlRoot = root, Title = L("Lighting preparation errors"),
+            Content = new ScrollViewer { MaxHeight = 400, Content = UI.Text(text, Font.Callout).Wrap().Selectable() },
+            CloseButtonText = L("Close"),
+        });
+    }
+
+    async Task RetryLighting()
+    {
+        if (!CanPrepare || _lightingFailuresWorkspace != _model.Workspace || _lightingFailures.Count == 0) return;
+        var paths = _lightingFailures.Select(failure => failure.Path).ToArray();
+        await StartLighting(paths);
     }
 
     async Task StartFolder(string path)
@@ -540,7 +735,13 @@ public sealed class SongBrowserPage
 
     void StopAnalysis()
     {
-        if (_storageCancellation is { } storage) storage.Cancel();
+        if (_lightingCancellation is { } lighting)
+        {
+            lighting.Cancel();
+            _lightingMessage = L("Stopping lighting preparation after the current song…");
+            UpdateQueue();
+        }
+        else if (_storageCancellation is { } storage) storage.Cancel();
         else _model.SongAnalysis.StopAndWait();
     }
 
@@ -602,8 +803,8 @@ public sealed class SongBrowserPage
             : new Dictionary<string, Dictionary<SongPreparationKind, SongAnalysisItem>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (path, rows) in _rows)
             foreach (var row in rows) row.SetJobs(entries.GetValueOrDefault(path), queue.IsRunning);
-        if (finished) _ = RefreshStatuses();
         _queueWasRunning = queue.IsRunning;
+        if (finished) _ = RefreshStatuses();
         UpdateQueue();
         UpdateGenreAvailability(refreshOnResume: !finished);
     }
@@ -613,8 +814,16 @@ public sealed class SongBrowserPage
         if (_prepareButton is null || _cancelButton is null || _retryButton is null) return;
         var queue = _model.SongAnalysis;
         _prepareButton.IsEnabled = CanPrepare;
-        _cancelButton.IsEnabled = queue.IsRunning || _storageCancellation is not null;
+        _cancelButton.IsEnabled = queue.IsRunning || _storageCancellation is not null || _lightingCancellation is not null;
         _retryButton.IsEnabled = CanPrepare && queue.Workspace == _model.Workspace && queue.CanRetry;
+        if (_lightingCancellation is not null)
+        {
+            _queueProgress.Visibility = Visibility.Visible;
+            _queueProgress.Maximum = Math.Max(1, _lightingTotal);
+            _queueProgress.Value = Math.Min(_lightingDone, _lightingTotal);
+            _queueStatus.Text = _lightingMessage ?? L("Preparing song lighting…");
+            return;
+        }
         var current = queue.Items.FirstOrDefault(item => item.State == SongAnalysisState.Running);
         var done = queue.Items.Count(item => item.State == SongAnalysisState.Complete);
         var failures = queue.Items.Where(item => item.State == SongAnalysisState.Failed).ToList();
@@ -1039,6 +1248,7 @@ public sealed class SongBrowserPage
         var version = _selectionVersion;
         var files = _rows.Keys.ToList();
         if (files.Count == 0) return;
+        foreach (var row in _rows.Values.SelectMany(rows => rows)) row.ForgetLightingStatus();
         if (_model.Workspace is not { } workspace)
         {
             _status.Text = L("Choose an engine workspace to check song cache status.");
@@ -1047,7 +1257,12 @@ public sealed class SongBrowserPage
         }
         try
         {
-            var statuses = await SongPreparationStatuses.Read(workspace, workspace.Environment, files, cancellation);
+            var statuses = await SongPreparationStatuses.Read(workspace, workspace.Environment, files, cancellation,
+                _model.SongLightingTarget.Selection, row =>
+                {
+                    if (_isLoaded && version == _selectionVersion && !cancellation.IsCancellationRequested
+                        && workspace == _model.Workspace) ShowStatuses([row]);
+                });
             if (version != _selectionVersion || cancellation.IsCancellationRequested || workspace != _model.Workspace) return;
             ShowStatuses(statuses);
             UpdateSongCount();
@@ -1069,7 +1284,7 @@ public sealed class SongBrowserPage
     }
 
     bool GenreReadsPaused => _model.EngineRunning || _model.Feed.State == FeedState.Connected
-        || _model.SongAnalysis.IsRunning || _storageCancellation is not null;
+        || _model.SongAnalysis.IsRunning || _storageCancellation is not null || _model.LightingPreparationInProgress;
 
     void UpdateGenreAvailability(bool refreshOnResume = true)
     {
@@ -1177,9 +1392,11 @@ public sealed class SongBrowserPage
     sealed class SongRow
     {
         readonly string _title;
+        readonly string _file;
         readonly string? _unavailable;
-        readonly FontIcon _analysis = UI.Icon("waveform", 12), _stems = UI.Icon(Decks.Step.InstrumentsIcon, 12);
-        readonly Border _analysisIndicator, _stemsIndicator;
+        readonly FontIcon _analysis = UI.Icon("waveform", 12), _stems = UI.Icon(Decks.Step.InstrumentsIcon, 12),
+            _show = UI.Icon("lightbulb", 12), _timecode = UI.Icon("clock", 12);
+        readonly Border _analysisIndicator, _stemsIndicator, _showIndicator, _timecodeIndicator;
         readonly TextBlock _progress = UI.Text("", Font.Caption).Secondary().Lines(1);
         SongPreparationStatus? _status;
         IReadOnlyDictionary<SongPreparationKind, SongAnalysisItem>? _jobs;
@@ -1189,6 +1406,7 @@ public sealed class SongBrowserPage
 
         public SongRow(VirtualDJTrack track)
         {
+            _file = track.Path ?? track.Reference;
             _title = track.Name.Length == 0 ? L("Unknown track") : track.Name;
             _unavailable = track.State switch
             {
@@ -1205,20 +1423,25 @@ public sealed class SongBrowserPage
                 _status = new SongPreparationStatus(track.Reference, "error", "error", _unavailable);
             _analysisIndicator = Indicator(_analysis);
             _stemsIndicator = Indicator(_stems);
+            _showIndicator = Indicator(_show);
+            _timecodeIndicator = Indicator(_timecode);
             var line = new Grid();
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            for (var i = 0; i < 4; i++) line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             Grid.SetColumn(_analysisIndicator, 1);
             Grid.SetColumn(_stemsIndicator, 2);
-            Grid.SetColumn(Genre.Control, 3);
+            Grid.SetColumn(_showIndicator, 3);
+            Grid.SetColumn(_timecodeIndicator, 4);
+            Grid.SetColumn(Genre.Control, 5);
             Genre.Control.HorizontalAlignment = HorizontalAlignment.Right;
             Genre.Control.IsEnabled = track.State == VirtualDJTrackState.Ready;
             line.Children.Add(UI.VStack(0, _unavailable is null ? UI.Text(_title, Font.Body).Lines(1)
                 : UI.Text(_title, Font.Body).Secondary().Lines(1), _progress));
             line.Children.Add(_analysisIndicator);
             line.Children.Add(_stemsIndicator);
+            line.Children.Add(_showIndicator);
+            line.Children.Add(_timecodeIndicator);
             line.Children.Add(Genre.Control);
             Item = new ListViewItem
             {
@@ -1236,7 +1459,33 @@ public sealed class SongBrowserPage
         };
 
         public void SetStatus(SongPreparationStatus? status) { _status = status; Update(); }
-        public void SetJobs(IReadOnlyDictionary<SongPreparationKind, SongAnalysisItem>? jobs, bool running) { _jobs = jobs; _running = running; Update(); }
+        public void ForgetLightingStatus()
+        {
+            if (_status is { } status && _unavailable is null)
+                _status = status with { Show = null, Timecode = null };
+            Update();
+        }
+        public void ShowGenerated(bool timecode)
+        {
+            _status = (_status ?? new SongPreparationStatus(_file, "cached", "missing", null))
+                with { Show = "saved", Timecode = timecode ? "saved" : _status?.Timecode };
+            Update();
+        }
+        public void SetJobs(IReadOnlyDictionary<SongPreparationKind, SongAnalysisItem>? jobs, bool running)
+        {
+            var audio = jobs?.GetValueOrDefault(SongPreparationKind.Audio)?.State == SongAnalysisState.Complete
+                && _jobs?.GetValueOrDefault(SongPreparationKind.Audio)?.State != SongAnalysisState.Complete;
+            var stems = jobs?.GetValueOrDefault(SongPreparationKind.Instruments)?.State == SongAnalysisState.Complete
+                && _jobs?.GetValueOrDefault(SongPreparationKind.Instruments)?.State != SongAnalysisState.Complete;
+            if (audio || stems)
+            {
+                var status = _status ?? new SongPreparationStatus(_file, "missing", "missing", null);
+                _status = status with { Analysis = audio ? "cached" : status.Analysis, Stems = stems ? "cached" : status.Stems };
+            }
+            _jobs = jobs;
+            _running = running;
+            Update();
+        }
         public void SetProgress(SongAnalysisItem job)
         {
             if (_jobs is null || !_jobs.ContainsKey(job.Kind)) return;
@@ -1297,8 +1546,20 @@ public sealed class SongBrowserPage
             }
             SetIndicator(_analysisIndicator, _analysis, analysisState, analysisLabel, analysisError);
             SetIndicator(_stemsIndicator, _stems, stemsState, stemsLabel, stemsError);
+            static string Saved(string? value) => value switch
+            {
+                "saved" => L("Saved"),
+                "missing" => L("None"),
+                "error" => L("Error"),
+                _ => L("Checking…"),
+            };
+            var showLabel = L("Show: {0}", Saved(_status?.Show));
+            var timecodeLabel = L("Timecode show: {0}", Saved(_status?.Timecode));
+            SetIndicator(_showIndicator, _show, _status?.Show == "saved" ? "cached" : _status?.Show, showLabel, null);
+            SetIndicator(_timecodeIndicator, _timecode, _status?.Timecode == "saved" ? "cached" : _status?.Timecode,
+                timecodeLabel, null);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Item,
-                $"{_title}, {analysisLabel}, {stemsLabel}{(_unavailable is null ? "" : $", {_unavailable}")}");
+                $"{_title}, {analysisLabel}, {stemsLabel}, {showLabel}, {timecodeLabel}{(_unavailable is null ? "" : $", {_unavailable}")}");
         }
     }
 

@@ -15,6 +15,22 @@ public sealed class AppModel : Observable
 
     public EngineProcess Engine { get; } = new("show");
     public SongAnalysisQueue SongAnalysis { get; } = new();
+    bool _lightingPreparationInProgress;
+    public bool LightingPreparationInProgress
+    {
+        get => _lightingPreparationInProgress;
+        private set => Set(ref _lightingPreparationInProgress, value);
+    }
+    internal bool BeginLightingPreparation(SongLightingSelection? editing = null)
+    {
+        if (LightingPreparationInProgress || SongAnalysis.IsRunning
+            || !AmadeusKit.SongLightingTarget.AllowsAccess(EngineRunning || Feed.State == FeedState.Connected,
+                new(SelectedRig, SelectedSet), editing))
+            return false;
+        LightingPreparationInProgress = true;
+        return true;
+    }
+    internal void EndLightingPreparation() => LightingPreparationInProgress = false;
     string? _songActivity;
     int _songActivityVersion;
     readonly SortedDictionary<int, string> _songActivities = [];
@@ -92,15 +108,17 @@ public sealed class AppModel : Observable
     public IReadOnlyList<RigSummary> Rigs { get => _rigs; private set { if (Set(ref _rigs, value)) Derived(); } }
 
     string _selectedSet = "", _selectedRig = "";
+    bool _choosingShow;
+    public SongLightingTarget SongLightingTarget { get; } = new();
     public string SelectedSet
     {
         get => _selectedSet;
-        set { if (Set(ref _selectedSet, value)) { SelectionChanged(); Derived(); } }
+        set { if (Set(ref _selectedSet, value)) { if (!_choosingShow) SongLightingTarget.FollowShow(_selectedRig, _selectedSet); SelectionChanged(); Derived(); } }
     }
     public string SelectedRig
     {
         get => _selectedRig;
-        set { if (Set(ref _selectedRig, value)) { SelectionChanged(); Derived(); } }
+        set { if (Set(ref _selectedRig, value)) { if (!_choosingShow) SongLightingTarget.FollowShow(_selectedRig, _selectedSet); SelectionChanged(); Derived(); } }
     }
 
     /// Everything computed from the sets, rigs and the selection.
@@ -245,8 +263,14 @@ public sealed class AppModel : Observable
     public void ChooseShow(Combination c)
     {
         if (EngineRunning) return;
-        SelectedRig = c.Rig;
-        SelectedSet = c.Set;
+        _choosingShow = true;
+        try
+        {
+            SelectedRig = c.Rig;
+            SelectedSet = c.Set;
+        }
+        finally { _choosingShow = false; }
+        SongLightingTarget.FollowShow(c.Rig, c.Set);
     }
 
     /// Puts a set on a rig (a new combination), auto-mounting its fixtures or leaving them to place by hand.
@@ -420,7 +444,8 @@ public sealed class AppModel : Observable
 
     public AppModel(IUpdater? updater = null)
     {
-        Updates = new Updates(updater) { IsBusy = () => EngineRunning || SongEditor?.RequiresLeaveConfirmation == true };
+        Updates = new Updates(updater) { IsBusy = () => EngineRunning || LightingPreparationInProgress
+            || SongEditor?.RequiresLeaveConfirmation == true };
         Engine.OnLine = line =>
         {
             if (line.Contains("timecode show")) TimecodeLine = line.Trim();
@@ -696,12 +721,14 @@ public sealed class AppModel : Observable
     }
 
     /// Start live mode: the lights follow the DJ software on this computer (VirtualDJ, Mixxx, …) or on a DJ laptop.
-    public void StartLive(string? dj = null, string? code = null, string? source = null)
+    public async void StartLive(string? dj = null, string? code = null, string? source = null)
     {
         if (Workspace is not { } ws || SelectedSet.Length == 0) return;
         if (!StopSongAnalysisForShow()) return;
         Section = Section.Show;  // starting a show: watch it
         PlayingFile = null;
+        PlayingAs = null;
+        TimecodeLine = null;
         RemoteDJ = dj;
         _remoteCode = code;
         var d = Defaults.Standard;
@@ -716,13 +743,14 @@ public sealed class AppModel : Observable
             args.AddRange(["--source", src]);  // another DJ software on this computer (the last one chosen in the Start menu)
         if (SendArtNet) args.Insert(1, "--artnet");
         if (_runningWallOnly) { args.Add("--wall-only"); WallOutput.Settings = WallOutput.Settings with { On = true }; }
-        Engine.Start(ws, args, EngineEnvironment, readyWhen: "Live mode", keepAwake: true);
+        if (await Engine.Restart(ws, args, EngineEnvironment, readyWhen: "Live mode", keepAwake: true))
+            Feed.Restart();
     }
 
     /// Play a track with the engine itself (no VirtualDJ): to try a set or a look. `program`: as a timecode
     /// show or not, from now on for this song (null: as remembered for it). A timecode show is written first if there is none for this set
     /// and rig yet (the engine says "Visualiser" once it is).
-    public void Play(string file, double from = 0, PlayProgram? program = null)
+    public async void Play(string file, double from = 0, PlayProgram? program = null)
     {
         if (Workspace is not { } ws || SelectedSet.Length == 0) return;
         if (!StopSongAnalysisForShow()) return;
@@ -739,13 +767,19 @@ public sealed class AppModel : Observable
         if (_runningWallOnly) { args.Add("--wall-only"); WallOutput.Settings = WallOutput.Settings with { On = true }; }
         if (from > 0) args.AddRange(["--start", ((int)from).ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         if (Defaults.Standard.Bool("muted")) args.Add("--mute");  // -muted YES (testing)
-        Engine.Start(ws, args, EngineEnvironment, readyWhen: "Visualiser", keepAwake: true);
+        if (await Engine.Restart(ws, args, EngineEnvironment, readyWhen: "Visualiser", keepAwake: true))
+            Feed.Restart();
     }
 
     public void StopShow() => Engine.Stop();
 
     bool StopSongAnalysisForShow()
     {
+        if (LightingPreparationInProgress)
+        {
+            Section = Section.Songs;
+            return false;
+        }
         if (SongAnalysis.StopAndWait()) return true;
         Section = Section.Songs;
         return false;
@@ -760,12 +794,10 @@ public sealed class AppModel : Observable
 
     /// The track that plays, started again at `at` seconds (the timeline's click to jump). The old engine has to
     /// be gone first: it says so on this thread, so waiting for it here would leave Play to find it still running.
-    public async void JumpTo(double at, PlayProgram? program = null)
+    public void JumpTo(double at, PlayProgram? program = null)
     {
         if (PlayingFile is not { } file) return;
-        Engine.Stop();
-        for (var i = 0; i < 80 && Engine.IsRunning; i++) await Task.Delay(100);
-        Play(file, at, program);
+        Play(file, at, program ?? PlayingAs);
     }
 
     /// Switch the mode. Turning the lights on or off needs a new engine: a running show asks first.
@@ -776,15 +808,13 @@ public sealed class AppModel : Observable
     }
 
     /// The operator said yes: switch and restart the show where it was.
-    public async void ConfirmPendingMode()
+    public void ConfirmPendingMode()
     {
         if (PendingMode is not { } m) return;
         PendingMode = null;
         Mode = m;
         var (file, at, dj, code) = (PlayingFile, Feed.Time, RemoteDJ, _remoteCode);
-        Engine.Stop();
-        for (var i = 0; i < 80 && Engine.IsRunning; i++) await Task.Delay(100);
-        if (file is not null) Play(file, at); else StartLive(dj, code);
+        if (file is not null) Play(file, at, PlayingAs); else StartLive(dj, code);
     }
 
     public IReadOnlyDictionary<string, string> EngineEnvironment

@@ -1842,10 +1842,6 @@ class TimecodeMixin(LightshowMixin):
         off = xs[j] - mid if j < len(xs) else 0.0
         side = 0.0 if abs(off) < 1e-3 else float(np.sign(off))
         out_ = abs(off) / max(max(xs) - mid, 1e-3) if xs else 0.0  # (0 in the middle, 1 at the sides)
-        if j in self.mover_layouts:
-            own = self.mover_layouts[j]["side"]
-            side = float(np.sign(own))
-            out_ = abs(own)
         extent, speed, offset, horizontal, vertical = self._program_mover(j)
         if getattr(self, "tc_motion", None):  # a read show: how the heads hang and wave is written out
             m = self.tc_motion

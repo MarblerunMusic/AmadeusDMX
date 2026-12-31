@@ -282,6 +282,7 @@ def change_scope(
     directory: Path | None = None,
     validate: Callable[[LoadedEdits | None], None] | None = None,
     on_fork: Callable[[Track, Track], None] | None = None,
+    on_untagged_copy: Callable[[Track], None] | None = None,
 ) -> LoadedEdits | None:
     """Make an independent snapshot or discard it in favour of the current shared edits.
 
@@ -331,6 +332,8 @@ def change_scope(
                 on_fork(track, fork)
             song_identity.set_id(track, new_id)
         elif scope == "copy":
+            if on_untagged_copy is not None:
+                on_untagged_copy(track)
             _save(track, result.edits, "copy", directory)
         elif track.parent:
             song_identity.set_id(track, track.parent)
@@ -594,3 +597,5 @@ def apply(analysis: Analysis, edits: SongEdits, *, vocal=None) -> None:
                     piece.lift = 0.0
             result.append(piece)
     analysis.phrases = result
+    # where the user's sections begin and end, for the live timeline (two alike in a row stay two)
+    analysis.section_edges = boundaries

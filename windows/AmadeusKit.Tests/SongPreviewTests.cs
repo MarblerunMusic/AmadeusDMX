@@ -1,10 +1,101 @@
 using System.Text.Json;
 using System.Diagnostics;
+using AmadeusDMX;
 
 namespace AmadeusKit.Tests;
 
 public sealed class SongPreviewTests
 {
+    [Fact]
+    public void LiveLightingMetadataIsOptionalAndPreservesChoicesAndSongScope()
+    {
+        using var old = JsonDocument.Parse("""{"track":"Deck 1: song.wav","plan":[]}""");
+        Assert.Empty(Hello.From(old.RootElement).LightingFields);
+        using var current = JsonDocument.Parse("""
+            {"track":"Deck 1: song.wav","plan":[],"genres":["pop","rock"],"live_token":"this-load",
+             "lighting_fields":[{"name":"palette","choices":["warm","cool"]}]}
+            """);
+        var hello = Hello.From(current.RootElement);
+        Assert.Equal(["pop", "rock"], hello.Genres);
+        Assert.Equal(["warm", "cool"], Assert.Single(hello.LightingFields).Choices);
+        using var status = JsonDocument.Parse("""
+            {"deck":1,"track":"song","saved":true,"temporary":false,"token":"this-load",
+             "genre_choice":"rock","lighting_temporary":true}
+            """);
+        var song = LiveSongSettings.From(status.RootElement);
+        Assert.Equal("this-load", song.Token);
+        Assert.Equal(song.Token, hello.LiveToken);
+        Assert.Equal("rock", song.GenreChoice);
+        Assert.True(song.LightingTemporary);
+    }
+
+    [Fact]
+    public void SongLightingTargetFollowsShowChoicesWithoutChangingTheActiveShow()
+    {
+        var target = new SongLightingTarget();
+        var active = new SongLightingSelection("venue-a", "gear");
+        target.FollowShow(active.Rig, active.Set);
+        target.Choose(new("venue-b", "gear"));
+        Assert.Equal(new SongLightingSelection("venue-a", "gear"), active);
+        Assert.Equal(new SongLightingSelection("venue-b", "gear"), target.Selection);
+        target.FollowShow(active.Rig, active.Set);
+        Assert.Equal(active, target.Selection);
+        active = new("venue-c", "other-gear");
+        target.FollowShow(active.Rig, active.Set);
+        Assert.Equal(active, target.Selection);
+    }
+
+    [Fact]
+    public void EditingTargetChangesNotifyBothSongViewsOnlyWhenThePairChanges()
+    {
+        var target = new SongLightingTarget();
+        var changes = 0;
+        target.PropertyChanged += (_, args) =>
+        {
+            Assert.Equal(nameof(SongLightingTarget.Selection), args.PropertyName);
+            changes++;
+        };
+        target.FollowShow("venue-a", "gear");
+        target.Choose(new("venue-b", "gear"));
+        target.Choose(new("venue-b", "gear"));
+        target.FollowShow("venue-c", "other-gear");
+        Assert.Equal(3, changes);
+    }
+
+    [Fact]
+    public void LiveEditingAllowsOnlyPreparedLightingForAnInactiveSetAndRig()
+    {
+        var active = new SongLightingSelection("venue-a", "gear");
+        Assert.True(SongLightingTarget.AllowsAccess(false, active, active));
+        Assert.True(SongLightingTarget.AllowsAccess(true, active, new("venue-b", "gear")));
+        Assert.True(SongLightingTarget.AllowsAccess(true, active, new("venue-a", "other-gear")));
+        Assert.False(SongLightingTarget.AllowsAccess(true, active, active));
+        Assert.False(SongLightingTarget.AllowsAccess(true, active, null));
+        Assert.False(SongLightingTarget.AllowsAccess(true, active, new("", "gear")));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Source not supported")]
+    public void ExclusiveAudioExplainsWhyTheEditorCannotPlay(string message)
+    {
+        var details = SongPreview.PlaybackErrorDetails(message, "SourceNotSupported", unchecked((int)0xC00D4E85));
+        Assert.Contains("exclusive control", details);
+        Assert.Contains("DJ software", details);
+        Assert.Contains("reopen this song", details);
+        Assert.Contains("0xC00D4E85", details);
+    }
+
+    [Fact]
+    public void PlaybackFailuresRetainNativeDetailsAndNeverDisplayAnEmptyError()
+    {
+        Assert.Equal("Missing codec (0x80004005)",
+            SongPreview.PlaybackErrorDetails("Missing codec", "Unknown", unchecked((int)0x80004005)));
+        Assert.Equal("SourceNotSupported (0x80004005)",
+            SongPreview.PlaybackErrorDetails(" ", "SourceNotSupported", unchecked((int)0x80004005)));
+        Assert.Equal("Unknown", SongPreview.PlaybackErrorDetails(null, "Unknown", null));
+    }
+
     [Fact]
     public void PlayheadFollowKeepsTheTwentyPercentAnchorAndClampsToBothEnds()
     {
@@ -151,6 +242,403 @@ public sealed class SongPreviewTests
         Assert.Equal(1, root.GetProperty("selected").GetProperty("start").GetDouble());
         Assert.True(root.GetProperty("selected").GetProperty("manual").GetBoolean());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("name").ValueKind);
+    }
+
+    [Fact]
+    public void LightingResponsesRequireConsistentSettingsAndRevision()
+    {
+        var settings = new SongLightingSettings(4, "beat", "boost", "off");
+        var json = JsonSerializer.Serialize(new
+        {
+            ok = true, rig = "selected-rig", rig_label = "set on rig", song_key = "song", revision = "revision", settings,
+        });
+        var info = SongLighting.ParseInfo(json);
+        Assert.Equal(settings, info.Settings);
+        Assert.DoesNotContain("\"Valid\"", json);
+        Assert.Throws<JsonException>(() => SongLighting.ParseInfo(json.Replace("\"revision\":\"revision\"", "\"revision\":null")));
+        Assert.Throws<JsonException>(() => SongLighting.ParseInfo(json.Replace("\"intensity\":4", "\"intensity\":6")));
+        Assert.Throws<JsonException>(() => SongLighting.ParseInfo(json.Replace("\"movement\":\"beat\"", "\"movement\":\"invalid\"")));
+    }
+
+    [Fact]
+    public void LightingDraftKeepsChangesAcrossSelectionsAndSupportsUndoAndSave()
+    {
+        var field = new SongLightingField("palette", ["warm", "cool"]);
+        Dictionary<string, SongLightingCell> Section(bool manual = false, string? value = null) =>
+            new() { ["palette"] = new SongLightingCell(manual, value, ["warm"]) };
+        var data = new SongLightingEditorData(true, "rig", "set", "old", [field],
+            [Section(), Section(true, "cool"), Section()]);
+        var draft = new SongLightingDraft(data);
+        draft.Set([0, 1], "palette", new SongLightingValue(true, null));
+        draft.Set([2], "palette", new SongLightingValue(true, "cool"));
+        Assert.Null(draft.Get(0, "palette").Value);
+        Assert.Equal("cool", draft.Get(2, "palette").Value);
+        draft.Undo();
+        Assert.False(draft.Get(2, "palette").Manual);
+        draft.Redo();
+        Assert.Equal(2, draft.Operations().Length);
+        draft.Accept("new");
+        Assert.False(draft.Dirty);
+        Assert.False(draft.CanUndo);
+        Assert.Equal("new", draft.Data.Revision);
+        Assert.True(draft.Get(0, "palette").Manual);
+        Assert.Null(draft.Get(0, "palette").Value);
+        Assert.Equal("cool", draft.Get(2, "palette").Value);
+        Assert.False(data.Sections[0]["palette"].Manual);
+    }
+
+    [Fact]
+    public void LightingDraftRestoringOriginalRemovesChangeAndDiscardPreservesSavedValues()
+    {
+        var field = new SongLightingField("palette", ["warm", "cool"]);
+        var data = new SongLightingEditorData(true, "rig", "set", "revision", [field],
+            [new Dictionary<string, SongLightingCell> { ["palette"] = new(true, "cool", ["warm"]) }]);
+        var draft = new SongLightingDraft(data);
+        draft.Set([0], "palette", new SongLightingValue(false, null));
+        Assert.True(draft.Dirty);
+        draft.Set([0], "palette", new SongLightingValue(true, "cool"));
+        Assert.False(draft.Dirty);
+        draft.Undo();
+        Assert.True(draft.Dirty);
+        draft.Discard();
+        Assert.Equal(new SongLightingValue(true, "cool"), draft.Get(0, "palette"));
+        Assert.Throws<ArgumentException>(() => draft.Set([0], "palette", new SongLightingValue(true, "invalid")));
+    }
+
+    [Fact]
+    public void SelectedFieldFillsAreAtomicAndUndoAsOneOperation()
+    {
+        var data = new SongLightingEditorData(true, "rig", "set", "revision",
+            [new("palette", ["warm", "cool"]), new("head_light", ["off", "pulse"])],
+            Enumerable.Range(0, 3).Select(_ => new Dictionary<string, SongLightingCell>
+            {
+                ["palette"] = new(false, null, ["warm"]), ["head_light"] = new(false, null, ["pulse"]),
+            }).ToArray());
+        var draft = new SongLightingDraft(data);
+        Assert.Throws<ArgumentException>(() => draft.Apply(
+            [new([0], "palette", false, "cool"), new([1], "head_light", false, "invalid")]));
+        Assert.False(draft.Dirty);
+        Assert.False(draft.CanUndo);
+        draft.Set([2], "palette", new(true, "cool"));
+        draft.Apply([new([0, 1], "palette", false, "cool"), new([0, 1], "head_light", false, "off")]);
+        draft.Undo();
+        Assert.False(draft.Get(0, "palette").Manual);
+        Assert.Equal("cool", draft.Get(2, "palette").Value);
+        draft.Redo();
+        draft.Apply([new([0], "palette", true, null)]);
+        Assert.False(draft.Get(0, "palette").Manual);
+        Assert.Equal("off", draft.Get(0, "head_light").Value);
+        Assert.Equal("cool", draft.Get(1, "palette").Value);
+    }
+
+    [Fact]
+    public void MissingLightingHonoursConditionalFieldsAndExplicitOff()
+    {
+        var data = new SongLightingEditorData(true, "rig", "set", "revision",
+            [new("beam_fx", ["open", "gobo"]), new("gobo_style", ["dots"]), new("head_light", ["off", "pulse"])],
+            [new Dictionary<string, SongLightingCell>
+            {
+                ["beam_fx"] = new(false, null, ["open"]), ["gobo_style"] = new(true, null, ["dots"]),
+                ["head_light"] = new(true, "off", ["pulse"]),
+            }]);
+        var draft = new SongLightingDraft(data);
+        Assert.Empty(draft.MissingFields(0));
+        draft.Set([0], "beam_fx", new(true, "gobo"));
+        Assert.Equal(["gobo_style"], draft.MissingFields(0));
+        draft.Set([0], "head_light", new(true, null));
+        Assert.Contains("head_light", draft.MissingFields(0));
+        draft.Set([0], "head_light", new(true, "off"));
+        Assert.DoesNotContain("head_light", draft.MissingFields(0));
+        var unsupported = data with { Fields = [new("beam_fx", ["open", "gobo"]) { Unavailable = ["gobo"] },
+            data.Fields[1], data.Fields[2]] };
+        Assert.Throws<ArgumentException>(() => new SongLightingDraft(unsupported).Set([0], "beam_fx", new(true, "gobo")));
+    }
+
+    [Fact]
+    public void LaserOffDoesNotRequireBlankMovementOrColour()
+    {
+        var data = new SongLightingEditorData(true, "rig", "set", "revision",
+            [new("laser_look", ["off", "fan"]), new("laser_move", ["scan"]), new("laser_color", ["base"])],
+            [new Dictionary<string, SongLightingCell>
+            {
+                ["laser_look"] = new(false, null, ["off"]), ["laser_move"] = new(true, null, ["scan"]),
+                ["laser_color"] = new(true, null, ["base"]),
+            }]);
+        var draft = new SongLightingDraft(data);
+        Assert.Empty(draft.MissingFields(0));
+        draft.Set([0], "laser_look", new(true, "fan"));
+        Assert.Equal(["laser_move", "laser_color"], draft.MissingFields(0));
+        draft.Undo();
+        Assert.Empty(draft.MissingFields(0));
+    }
+
+    [Fact]
+    public void IndependentRoleDraftDistinguishesInheritanceBlankOffAndUndo()
+    {
+        var data = new SongLightingEditorData(true, "rig", "set", "revision",
+            [new("palette", ["warm", "cool"]), new("primary_mover__enabled", ["inherit", "true", "false"]),
+                new("primary_mover__palette", ["inherit", "warm", "cool"])],
+            [new Dictionary<string, SongLightingCell>
+            {
+                ["palette"] = new(false, null, ["warm"]),
+                ["primary_mover__enabled"] = new(false, null, ["true"]),
+                ["primary_mover__palette"] = new(false, null, ["cool"]),
+            }]);
+        var draft = new SongLightingDraft(SongLighting.ParseEditor(JsonSerializer.Serialize(data), 1));
+        draft.Set([0], "primary_mover__palette", new(true, "inherit"));
+        Assert.Equal("inherit", draft.Get(0, "primary_mover__palette").Value);
+        Assert.False(draft.Get(0, "palette").Manual);
+        draft.Set([0], "primary_mover__palette", new(true, null));
+        Assert.Contains("primary_mover__palette", draft.MissingFields(0));
+        draft.Set([0], "primary_mover__enabled", new(true, "false"));
+        Assert.Empty(draft.MissingFields(0));
+        draft.Undo();
+        Assert.Contains("primary_mover__palette", draft.MissingFields(0));
+        draft.Apply([new([0], "primary_mover__palette", true, null)]);
+        Assert.False(draft.Get(0, "primary_mover__palette").Manual);
+    }
+
+    [Fact]
+    public void LightingEditorAcceptsAnEmptyFeaturedGroupWithoutTreatingItAsABlank()
+    {
+        var editor = new SongLightingEditorData(true, "rig", "set", "revision",
+            [new SongLightingField("featured", ["", "front"])],
+            [new Dictionary<string, SongLightingCell> { ["featured"] = new(false, null, [""]) }]);
+        var parsed = SongLighting.ParseEditor(JsonSerializer.Serialize(editor), 1);
+        var draft = new SongLightingDraft(parsed);
+        draft.Set([0], "featured", new SongLightingValue(true, ""));
+        var operation = Assert.Single(draft.Operations());
+        Assert.False(operation.Inherit);
+        Assert.Equal("", operation.Value);
+        draft.Set([0], "featured", new SongLightingValue(true, null));
+        Assert.Null(Assert.Single(draft.Operations()).Value);
+        var invalid = editor with { Fields = [new SongLightingField("palette", ["", "warm"])] };
+        Assert.Throws<JsonException>(() => SongLighting.ParseEditor(JsonSerializer.Serialize(invalid), 1));
+    }
+
+    [Fact]
+    public void LightingEditorGroupsAllRequestedControlsAndKeepsUnknownOnesVisible()
+    {
+        string[][] expected =
+        [
+            ["intensity", "palette"],
+            ["par_base", "par_accent", "trigger"],
+            ["head_light", "movement", "formation", "aim", "head_color", "beam_fx", "gobo_style",
+                "dynamics", "move_clock", "head_trigger"],
+            ["grouping", "featured", "movement2", "formation2", "layer_split", "base_glow"],
+            ["wall_cells", "fog", "future_field"],
+        ];
+        var fields = expected.SelectMany(group => group).Reverse()
+            .Select(name => new SongLightingField(name, ["value"])).ToArray();
+        var grouped = SongLightingLayout.Arrange(fields);
+        Assert.Equal(["Moment", "PARs", "Moving heads", "Groups", "More"], grouped.Select(group => group.Title));
+        for (var i = 0; i < expected.Length; i++)
+            Assert.Equal(expected[i], grouped[i].Fields.Select(field => field.Name));
+        var filtered = SongLightingLayout.Arrange([new SongLightingField("fog", ["light"])]);
+        Assert.Equal("More", Assert.Single(filtered).Title);
+    }
+
+    [Fact]
+    public async Task LightingWorkerSavesSelectedRigAndRejectsStaleReplacement()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "pyproject.toml")))
+            directory = directory.Parent;
+        if (directory is null) return;
+        var root = directory.FullName;
+        var python = Environment.GetEnvironmentVariable("AMADEUS_TEST_PYTHON") ?? Workspace.VenvPython(root);
+        if (!File.Exists(python)) return;
+        var temp = Directory.CreateTempSubdirectory("amadeus-lighting-test-").FullName;
+        try
+        {
+            var song = Path.Combine(temp, "song.wav");
+            var workspace = new Workspace(root, temp, python);
+            var start = new ProcessStartInfo(python)
+            {
+                WorkingDirectory = root, UseShellExecute = false, RedirectStandardError = true,
+                RedirectStandardOutput = true, CreateNoWindow = true,
+            };
+            foreach (var (key, value) in workspace.Environment) start.Environment[key] = value;
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add(
+                "import sys, pathlib, json, numpy as np, soundfile as sf; " +
+                "from tests.synthetic import synthetic_analysis; from amadeus.audio import analysis; " +
+                "from amadeus.rig import store; p=pathlib.Path(sys.argv[1]); c=pathlib.Path(sys.argv[2]) / '.cache'; c.mkdir(); " +
+                "a=synthetic_analysis(); a.path=str(p); a.roll=np.zeros(len(a.beats)); a.pauses=np.zeros((0,2)); " +
+                "sf.write(p,np.zeros(round(a.duration*1000)),1000); analysis._save(a,*analysis.cache_paths(p,c)); " +
+                "doc=json.loads((pathlib.Path(sys.argv[3]) / 'tests' / 'sets' / 'small.json').read_text()); " +
+                "gear,venue=store.split(doc,'test',{}); store.sets.save('test',gear); store.rigs.save('test',venue)");
+            start.ArgumentList.Add(song);
+            start.ArgumentList.Add(temp);
+            start.ArgumentList.Add(root);
+            using var process = Process.Start(start)!;
+            var stderr = await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            Assert.True(process.ExitCode == 0, stderr);
+            var preview = await SongPreview.Read(workspace, song, CancellationToken.None);
+            Assert.Equal("ready", preview.Form);
+            var selection = new SongLightingSelection("test", "test");
+            var opened = await SongLighting.Inspect(workspace, song, preview.Snapshot!, selection, CancellationToken.None);
+            Assert.Null(opened.Revision);
+            var settings = new SongLightingSettings(3, "beat", "boost", "off");
+            var revision = await SongLighting.Generate(workspace, song, preview.Snapshot!, preview.Sections, selection, opened, settings);
+            var saved = await SongLighting.Inspect(workspace, song, preview.Snapshot!, selection, CancellationToken.None);
+            Assert.Equal(revision, saved.Revision);
+            Assert.Equal(settings, saved.Settings);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                SongLighting.Generate(workspace, song, preview.Snapshot!, preview.Sections, selection, opened, settings));
+            Assert.Equal(revision, (await SongLighting.Inspect(workspace, song, preview.Snapshot!, selection, CancellationToken.None)).Revision);
+            var editor = await SongLighting.OpenEditor(workspace, song, preview.Snapshot!, selection,
+                preview.Sections.Length, CancellationToken.None);
+            Assert.Equal(revision, editor.Revision);
+            Assert.Contains(editor.Fields, field => field.Name == "palette");
+            var draft = new SongLightingDraft(editor);
+            draft.Set([0], "palette", new SongLightingValue(true, "warm"));
+            var firstRevision = await SongLighting.SaveEditor(workspace, song, preview.Snapshot!, selection,
+                draft.Data, draft.Operations());
+            draft.Accept(firstRevision);
+            draft.Set([0], "palette", new SongLightingValue(true, "cool"));
+            var secondRevision = await SongLighting.SaveEditor(workspace, song, preview.Snapshot!, selection,
+                draft.Data, draft.Operations());
+            draft.Accept(secondRevision);
+            var edited = await SongLighting.OpenEditor(workspace, song, preview.Snapshot!, selection,
+                preview.Sections.Length, CancellationToken.None);
+            Assert.True(edited.Sections[0]["palette"].Manual);
+            Assert.Equal("cool", edited.Sections[0]["palette"].Value);
+            Assert.Equal(secondRevision, edited.Revision);
+            Assert.NotEqual(firstRevision, secondRevision);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                SongLighting.SaveEditor(workspace, song, preview.Snapshot!, selection, editor,
+                    [new SongLightingOperation([0], "palette", false, "warm")]));
+            Assert.Equal(edited.Revision, (await SongLighting.OpenEditor(workspace, song, preview.Snapshot!, selection,
+                preview.Sections.Length, CancellationToken.None)).Revision);
+            var history = await SongLighting.History(workspace, song, preview.Snapshot!, selection, CancellationToken.None);
+            Assert.Equal(edited.Revision, history.Revision);
+            Assert.Contains(history.Versions, item => item.Revision == revision);
+            await SongLighting.Restore(workspace, song, preview.Snapshot!, selection, history, revision);
+            var restored = await SongLighting.OpenEditor(workspace, song, preview.Snapshot!, selection,
+                preview.Sections.Length, CancellationToken.None);
+            Assert.False(restored.Sections[0]["palette"].Manual);
+            var received = new List<SongPreparationStatus>();
+            var statuses = await SongPreparationStatuses.Read(workspace, workspace.Environment, [song], CancellationToken.None,
+                selection, received.Add);
+            Assert.Equal(statuses, received);
+            Assert.Equal("saved", Assert.Single(received).Show);
+            Assert.Equal("missing", received[0].Timecode);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                SongLighting.Restore(workspace, song, preview.Snapshot!, selection, history, revision));
+            var filling = new SongLightingDraft(restored);
+            filling.Set([2], "palette", new(true, "warm"));
+            var filled = await SongLighting.Fill(workspace, song, preview.Snapshot!, selection, restored, [0, 1],
+                ["palette", "head_light"], filling.Operations(), settings, true, CancellationToken.None);
+            Assert.Equal(4, filled.Length);
+            Assert.Equal(restored.Revision, (await SongLighting.Inspect(workspace, song, preview.Snapshot!,
+                selection, CancellationToken.None)).Revision);
+            filling.Apply(filled);
+            var filledRevision = await SongLighting.SaveEditor(workspace, song, preview.Snapshot!, selection,
+                restored, filling.Operations());
+            filling.Accept(filledRevision);
+            var changedSettings = settings with { Intensity = 5 };
+            var keptRevision = await SongLighting.KeepSettings(workspace, song, preview.Snapshot!, selection,
+                filling.Data, changedSettings);
+            var kept = await SongLighting.OpenEditor(workspace, song, preview.Snapshot!, selection,
+                preview.Sections.Length, CancellationToken.None);
+            Assert.Equal(keptRevision, kept.Revision);
+            Assert.Equal(changedSettings, kept.Settings);
+            Assert.Equal("warm", kept.Sections[2]["palette"].Value);
+            await SongLighting.Generate(workspace, song, preview.Snapshot!, preview.Sections, selection,
+                new SongLightingInfo(true, kept.Rig, kept.RigLabel, song, kept.Revision, kept.Settings),
+                settings with { Blank = true, Director = "rules" });
+            var blank = await SongLighting.OpenEditor(workspace, song, preview.Snapshot!, selection,
+                preview.Sections.Length, CancellationToken.None);
+            Assert.All(blank.Sections.SelectMany(section => section.Values),
+                cell => Assert.True(cell.Manual && cell.Value is null));
+        }
+        finally { Directory.Delete(temp, recursive: true); }
+    }
+
+    static SongPreviewData ReadyLightingPreview()
+    {
+        var snapshot = new SongEditSnapshot("content", "location", 4, null);
+        SongPreviewSection[] sections = [new(0, 4, "verse", false)];
+        return new SongPreviewData("song", 4, [], sections, sections, [], [], "ready", null, snapshot);
+    }
+
+    [Fact]
+    public async Task LightingBatchPreflightReportsFailuresAndDeduplicatesByShowIdentity()
+    {
+        var workspace = new Workspace("root");
+        var selection = new SongLightingSelection("rig", "set");
+        var preview = ReadyLightingPreview();
+        Task<SongPreviewData> Read(Workspace _, string path, CancellationToken __) =>
+            path == "unanalysed" ? Task.FromResult(preview with { Form = "missing" }) : Task.FromResult(preview);
+        Task<SongLightingInfo> Inspect(Workspace _, string path, SongEditSnapshot __, SongLightingSelection ___, CancellationToken ____) =>
+            Task.FromResult(new SongLightingInfo(true, "rig", "set on rig",
+                path.StartsWith("shared") ? "shared" : path, path == "shared-a" ? "old" : null,
+                path == "shared-a" ? new SongLightingSettings(2, "auto", "auto", "off") : null));
+        var result = await SongLightingBatch.Inspect(workspace,
+            ["shared-a", "shared-b", "copy-a", "copy-b", "unanalysed"], selection, null, CancellationToken.None, Read, Inspect);
+        Assert.Equal(new[] { "shared-a", "copy-a", "copy-b" }, result.Candidates.Select(c => c.Path));
+        Assert.Equal("old", result.Candidates[0].Info.Revision);
+        Assert.Equal(1, result.Duplicates);
+        Assert.Equal("unanalysed", Assert.Single(result.Failures).Path);
+    }
+
+    [Fact]
+    public async Task LightingBatchStopsOnlyAfterActiveGenerationCompletes()
+    {
+        var workspace = new Workspace("root");
+        var selection = new SongLightingSelection("rig", "set");
+        var settings = new SongLightingSettings(2, "auto", "auto", "off");
+        var preview = ReadyLightingPreview();
+        var info = new SongLightingInfo(true, "rig", "set", "key", null, null);
+        var inspection = new SongLightingInspection(
+            [new("first", preview, info), new("second", preview, info)], [], 0);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new List<string>();
+        Task<string> Generate(Workspace _, string path, SongEditSnapshot __, SongPreviewSection[] ___,
+            SongLightingSelection ____, SongLightingInfo _____, SongLightingSettings ______)
+        {
+            calls.Add(path);
+            started.SetResult();
+            return finish.Task;
+        }
+        using var cancellation = new CancellationTokenSource();
+        var running = SongLightingBatch.Generate(workspace, inspection, selection, settings, null, cancellation.Token, Generate);
+        await started.Task;
+        cancellation.Cancel();
+        Assert.False(running.IsCompleted);
+        finish.SetResult("saved");
+        var result = await running;
+        Assert.True(result.Stopped);
+        Assert.Equal(1, result.Completed);
+        Assert.Empty(result.Failures);
+        Assert.Equal(new[] { "first" }, calls);
+    }
+
+    [Fact]
+    public async Task LightingBatchContinuesAfterRevisionConflictAndReportsEachFailure()
+    {
+        var workspace = new Workspace("root");
+        var selection = new SongLightingSelection("rig", "set");
+        var settings = new SongLightingSettings(2, "auto", "auto", "off");
+        var preview = ReadyLightingPreview();
+        var info = new SongLightingInfo(true, "rig", "set", "key", "old", settings);
+        var inspection = new SongLightingInspection(
+            [new("stale", preview, info), new("good", preview, info)], [new("missing", "no analysis")], 0);
+        Task<string> Generate(Workspace _, string path, SongEditSnapshot __, SongPreviewSection[] ___,
+            SongLightingSelection ____, SongLightingInfo _____, SongLightingSettings ______) =>
+            path == "stale" ? Task.FromException<string>(new InvalidOperationException("changed"))
+                : Task.FromResult("saved");
+        var generated = new List<string>();
+        var result = await SongLightingBatch.Generate(workspace, inspection, selection, settings, null, CancellationToken.None,
+            Generate, generated.Add);
+        Assert.Equal(1, result.Completed);
+        Assert.False(result.Stopped);
+        Assert.Equal(new[] { "missing", "stale" }, result.Failures.Select(f => f.Path));
+        Assert.Equal(new[] { "good" }, generated);
+        Assert.Equal("changed", result.Failures[1].Error);
     }
 
     [Fact]

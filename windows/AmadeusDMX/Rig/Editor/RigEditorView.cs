@@ -96,7 +96,7 @@ public sealed class RigEditorView(AppModel model, RigEditorModel editor)
         void Show(string p) => body.Content = p switch
         {
             "groups" => groups ??= new GroupTable(model, editor).Build(),
-            "roles" => roles ??= new RoleTable(editor).Build(),
+            "roles" => roles ??= new RoleTable(model, editor).Build(),
             _ => inspector ??= new EditorInspector(model, editor).Build(),
         };
         var picker = UI.Segmented(panes, pane, p => p switch

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -12,7 +13,7 @@ import numpy as np
 import soundfile as sf
 
 from amadeus import paths
-from amadeus.audio import analysis, stems
+from amadeus.audio import analysis, edits, stems
 
 
 class _AnalysisCacheFiles:
@@ -126,13 +127,81 @@ def status(path: str | Path, listing: _AnalysisCacheFiles | None = None) -> dict
     return {"analysis": analysed, "stems": split, **({"error": "; ".join(errors)} if errors else {})}
 
 
+class _Shows:
+    """Which songs have a regular and a timecode show for this set and rig."""
+
+    def __init__(self, selection: dict):
+        from amadeus.rig import store
+        from amadeus.rig.loader import load_rig
+        from amadeus.show import saved
+
+        self.rig = self.rig_id = self.keys = None
+        self.has_timecode = False
+        try:
+            chosen = store.current(selection["rig"], selection["set"])
+            self.rig = load_rig(chosen)
+            self.rig_id = saved.rig_identifier(chosen)
+            self.keys = saved.keys(self.rig_id)
+            from amadeus.timecode import tape
+
+            self.has_timecode = tape.DIR.is_dir() and any(tape.DIR.glob(f"*.{tape.rig_id(self.rig)}*.timecode.json"))
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - the other columns still work
+            print(f"Shows: {error}", file=sys.stderr)
+
+    def status(self, path: str) -> dict[str, str]:
+        from amadeus.show import saved
+        from amadeus.timecode import tape
+
+        show = timecode = "missing"
+        track = None
+        try:
+            if self.keys is None:
+                show = "error"
+            elif self.keys:  # (hashing the song is only worth it once this rig has a show at all)
+                track = edits.identify(Path(path))
+                song_edits = edits.load(track)
+                scope = "copy" if track.parent or song_edits is not None and song_edits.scope == "copy" else "shared"
+                if saved.key(track, self.rig_id, scope)[:2] in self.keys:
+                    show = "saved" if saved.load(track, self.rig_id, scope) is not None else "missing"
+        except (OSError, ValueError):
+            show = "error"
+        try:
+            if self.rig is None:
+                timecode = "error"
+            elif self.has_timecode and Path(path).is_file():
+                track = track or edits.identify(Path(path))
+                candidates = [tape.path_for(path, self.rig, by, identity=track) for by in ("", "astra")]
+                present = [file for file in candidates if file.is_file()]
+                if present:
+                    timecode = "saved" if any(tape.load(file) is not None for file in present) else "error"
+        except (OSError, ValueError):
+            timecode = "error"
+        return {"show": show, "timecode": timecode}
+
+
 def main() -> None:
     requested = json.load(sys.stdin)
+    selection = None
+    stream = False
+    if isinstance(requested, dict):
+        stream = requested.get("stream") is True
+        selection, requested = requested.get("selection"), requested.get("paths")
     if not isinstance(requested, list) or not all(isinstance(p, str) for p in requested):
         raise ValueError("Expected a list of song paths")
     listing = _AnalysisCacheFiles(paths.CACHE)
-    json.dump([{"path": path, **status(path, listing)} for path in requested], sys.stdout, ensure_ascii=False)
-    sys.stdout.write("\n")
+    output = sys.stdout
+    with contextlib.redirect_stdout(sys.stderr):
+        shows = _Shows(selection) if selection else None
+        results = []
+        for path in requested:
+            result = {"path": path, **status(path, listing), **(shows.status(path) if shows else {})}
+            if stream:
+                print(json.dumps(result, ensure_ascii=False), file=output, flush=True)
+            else:
+                results.append(result)
+    if not stream:
+        json.dump(results, sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
 
 
 if __name__ == "__main__":

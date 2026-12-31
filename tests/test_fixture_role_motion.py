@@ -38,7 +38,10 @@ def engines(tmp_path_factory):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(motion, "TRAJ_CACHE", tmp_path_factory.mktemp("role-trajectories"))
         result = {}
-        for role in (None, "default", "primary_mover", "secondary_mover", "tertiary_mover", "room"):
+        for role in (
+            None, "default", "effect", "laser", "strobe", "blinder",
+            "primary_mover", "secondary_mover", "tertiary_mover",
+        ):
             fixture = {
                 "id": "head",
                 "fixture": "claypaky/sharpy",
@@ -55,12 +58,22 @@ def engines(tmp_path_factory):
         yield result
 
 
-def test_default_primary_and_unimplemented_roles_preserve_existing_motion(engines):
+def test_default_and_primary_preserve_existing_motion(engines):
     base = engines[None]
-    for role in ("default", "primary_mover", "room"):
+    for role in ("default", "primary_mover"):
         other = engines[role]
         assert all(np.array_equal(a, b) for a, b in zip(base.traj["head"], other.traj["head"], strict=True))
         assert all(np.array_equal(a, b) for a, b in zip(base.goals["head"], other.goals["head"], strict=True))
+
+
+@pytest.mark.parametrize("role", ("default", "effect", "laser", "strobe", "blinder"))
+def test_organizational_roles_leave_show_output_unchanged(engines, role):
+    base, labeled = engines[None], engines[role]
+    for t in (1.0, 5.0, 9.0):
+        baseline = base.render(t)[1]
+        actual = labeled.render(t)[1]
+        assert actual == baseline
+        assert labeled.dmx(actual) == base.dmx(baseline)
 
 
 def test_supporting_roles_change_smooth_motion_and_dmx_targets(engines):
@@ -296,6 +309,10 @@ def test_special_program_mover_settings_reach_dmx_without_retiming_cues(tmp_path
     original = Engine(a, list(plan), load_rig_dict(rig), real_output=True)
     ts = np.arange(2.0, 30.0, 0.1)
     initial = original.mover_settings["secondary_mover"]
+    unassigned = [{key: value for key, value in f.items() if key != "lighting_role"} for f in fixtures]
+    physical = Engine(a, list(plan), load_rig_dict({**rig, "fixtures": unassigned}), real_output=True)
+    for j in range(len(fixtures)):
+        assert np.allclose(original._head_dirs_v(ts, j), physical._head_dirs_v(ts, j))
     baseline = original._head_dirs_v(ts, 0)
     for field, value in (("range", 0.4), ("speed", 0.5), ("phase", 2.0), ("style", "opposite")):
         monkeypatch.setitem(original.mover_settings, "secondary_mover", replace(initial, **{field: value}))
@@ -403,7 +420,7 @@ def test_each_configurable_movement_control_changes_the_path(engines, monkeypatc
     assert not np.allclose(before, e._head_dir_v(e.plan[0], ts, 0))
 
 
-def test_assigned_roles_override_lead_group_but_default_fixtures_keep_it(tmp_path, monkeypatch):
+def test_assigned_roles_follow_their_physical_group_for_solo_and_split(tmp_path, monkeypatch):
     monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path)
     a = synthetic_analysis()
     a.duration = 8.0
@@ -428,20 +445,88 @@ def test_assigned_roles_override_lead_group_but_default_fixtures_keep_it(tmp_pat
         head_light="steady",
         dynamics="steady",
     )
-    assert e._featured(d, index["primary"])
-    assert not e._featured(d, index["secondary"])
+    assert not e._featured(d, index["primary"])
+    assert e._featured(d, index["secondary"])
     assert e._featured(d, index["default"])
-    assert e._role(d, index["primary"])["movement"] == "circle"
+    assert e._role(d, index["primary"])["movement"] == "still"
     assert e._role(d, index["secondary"])["movement"] == "circle"
-    assert e._scene(d, 2.0)["primary"].dimmer > 0
-    takeover = replace(d, phrase=7)
-    assert e._featured(takeover, index["secondary"])
-    assert not e._featured(takeover, index["primary"])
-    assert e._featured(takeover, index["default"])
-    assert e._role(takeover, index["primary"])["movement"] == "sweep"
+    states = e._scene(d, 2.0)
+    assert states["primary"].dimmer == 0
+    assert states["secondary"].dimmer > 0 and states["default"].dimmer > 0
+    split = replace(d, grouping="split")
+    assert e._role(split, index["primary"])["movement"] == "sweep"
+    assert e._role(split, index["secondary"])["movement"] == "circle"
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", mover_roles.Settings(0.75, 1, 0.5, "independent"))
+    assert e._role(d, index["secondary"])["movement"] == "sweep"
+    assert e._role(split, index["primary"])["movement"] == "sweep"
+    assert e._role(split, index["secondary"])["movement"] == "sweep"
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", mover_roles.Settings(0.75, 1, 0.5, "auto"))
+    assert e._role(replace(d, phrase=7), index["primary"])["movement"] == "still"
 
 
-def test_physical_lead_does_not_override_assigned_roles(tmp_path, monkeypatch):
+def test_director_role_paths_respect_groups_and_explicit_movement_styles(tmp_path, monkeypatch):
+    from amadeus.rig.groups import director_groups
+
+    monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path)
+    a = synthetic_analysis()
+    a.duration = 8.0
+    fixtures = [
+        {"id": "p", "group": "front", "lighting_role": "primary_mover", "x": 0.2},
+        {"id": "s", "group": "front", "lighting_role": "secondary_mover", "x": 0.4},
+        {"id": "t", "group": "back", "lighting_role": "tertiary_mover", "x": 0.6},
+        {"id": "default", "group": "back", "x": 0.8},
+    ]
+    for k, fixture in enumerate(fixtures):
+        fixture.update(fixture="claypaky/sharpy", address=1 + k * 20, universe=1, mount="hang")
+    rig = load_rig_dict({"fixtures": fixtures})
+    plan = direct(a, RuleDirector(director_groups(rig)), verbose=False)
+    assert any(d.secondary_movement != "inherit" for d in plan)
+    assert any(d.tertiary_movement != "inherit" for d in plan)
+    e = Engine(a, plan, rig, real_output=True)
+    index = {f["fixture"]: j for j, f in enumerate(e.heads)}
+    d = replace(plan[0], movement="circle", grouping="unison",
+                secondary_movement="sweep", tertiary_movement="nod")
+    assert [e._role(d, index[x])["movement"] for x in ("p", "s", "t", "default")] == [
+        "circle", "sweep", "nod", "circle"
+    ]
+    solo = replace(d, grouping="solo", featured="front")
+    assert e._role(solo, index["t"])["movement"] == "still"
+    assert e._role(replace(d, movement="pour"), index["s"])["movement"] == "pour"
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", mover_roles.Settings(0.75, 1, 0.5, "mirror"))
+    assert e._role(d, index["s"])["movement"] == "circle"
+    ts = np.arange(2.0, 5.0, 0.1)
+    monkeypatch.setitem(e.mover_settings, "secondary_mover", mover_roles.Settings(0.75, 1, 0.5, "auto"))
+    assert not np.allclose(e._head_dir_v(d, ts, index["s"]),
+                           e._head_dir_v(replace(d, secondary_movement="inherit"), ts, index["s"]))
+
+
+@pytest.mark.parametrize("kind", ("openai", "ollama"))
+def test_ai_directors_accept_valid_supporting_paths_and_reject_invalid_ones(kind, tmp_path, monkeypatch):
+    from amadeus import aikey
+    from amadeus.director.llm import OllamaDirector, OpenAIDirector
+    from amadeus.rig.groups import director_groups
+
+    monkeypatch.setattr(aikey, "missing", lambda: True)
+    monkeypatch.setattr(aikey, "note_missing", lambda: None)
+    rig = load_rig_dict({"fixtures": [{
+        "id": "support", "fixture": "claypaky/sharpy", "address": 1,
+        "x": 0.5, "lighting_role": "secondary_mover",
+    }]})
+    groups = director_groups(rig)
+    director = (OpenAIDirector if kind == "openai" else OllamaDirector)(tmp_path / "cache.json", groups=groups)
+    a = synthetic_analysis()
+    monkeypatch.setattr(director, "_ask", lambda _: {
+        "secondary_movement": {"type": "choice", "choice": "figure8", "confidence": 0.9},
+    })
+    assert director.decide(a, 0, []).secondary_movement == "figure8"
+    fallback = director.fallback.decide(a, 0, []).secondary_movement
+    monkeypatch.setattr(director, "_ask", lambda _: {
+        "secondary_movement": {"type": "choice", "choice": "not-a-path", "confidence": 0.9},
+    })
+    assert director.decide(a, 0, []).secondary_movement == fallback
+
+
+def test_physical_lead_also_applies_to_assigned_roles(tmp_path, monkeypatch):
     monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path)
     a = synthetic_analysis()
     a.duration = 8.0
@@ -467,15 +552,14 @@ def test_physical_lead_does_not_override_assigned_roles(tmp_path, monkeypatch):
     indices = {head["fixture"]: j for j, head in enumerate(e.heads)}
     d = e.plan[0]
     assert d.grouping == "solo"
-    assert e._mover_decision(d, indices["secondary"]).grouping == "unison"
-    assert e._mover_decision(d, indices["default"]).grouping == "solo"
-    assert indices["secondary"] not in e.camera_heads
+    assert indices["secondary"] in e.camera_heads
     assert indices["default"] in e.camera_heads
     states = e._scene(d, 2.0)
-    assert all(states[fixture].dimmer > 0 for fixture in ("primary", "secondary", "default"))
+    assert states["primary"].dimmer == 0
+    assert all(states[fixture].dimmer > 0 for fixture in ("secondary", "default"))
 
 
-def test_cache_distinguishes_role_decisions_before_lead_group_shaping(tmp_path, monkeypatch):
+def test_lead_group_shaping_applies_equally_to_role_fixtures(tmp_path, monkeypatch):
     monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path)
     a = synthetic_analysis()
     a.duration = 5.0
@@ -501,7 +585,7 @@ def test_cache_distinguishes_role_decisions_before_lead_group_shaping(tmp_path, 
     together = Engine(a, list(plan), rig, real_output=True)
     individual = Engine(a, [replace(d, grouping="individual") for d in plan], rig, real_output=True)
     assert together.plan == individual.plan
-    assert any(not np.array_equal(a, b) for a, b in zip(together.goals["h1"], individual.goals["h1"], strict=True))
+    assert all(np.array_equal(a, b) for a, b in zip(together.goals["h1"], individual.goals["h1"], strict=True))
 
 
 def test_default_fixture_keeps_its_physical_group_behavior_in_a_mixed_rig(tmp_path, monkeypatch):
@@ -533,7 +617,7 @@ def test_default_fixture_keeps_its_physical_group_behavior_in_a_mixed_rig(tmp_pa
 
 
 @pytest.mark.parametrize("separate_groups", (False, True))
-def test_mover_roles_form_their_own_scope_without_changing_default_grouping(tmp_path, monkeypatch, separate_groups):
+def test_mover_roles_use_physical_group_geometry(tmp_path, monkeypatch, separate_groups):
     monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path)
     a = synthetic_analysis()
     a.duration = 5.0
@@ -557,11 +641,14 @@ def test_mover_roles_form_their_own_scope_without_changing_default_grouping(tmp_
     d = replace(e.plan[0], grouping="split", movement="circle", formation="fan", movement2="sweep")
     left = e._role(d, index["h0"])
     right = e._role(d, index["h2"])
-    assert left["count"] == right["count"] == 2
-    assert left["side"] == pytest.approx(-1)
-    assert right["side"] == pytest.approx(1)
-    assert e._fixture_grouping(d, index["h0"]) == "split"
-    assert e._fixture_grouping(d, index["h3"]) == e._grouping(d)
+    assert left["count"] == right["count"] == (1 if separate_groups else 4)
+    if separate_groups:
+        assert left["side"] == right["side"] == 0
+        assert not np.array_equal(left["centre"], right["centre"])
+    else:
+        assert left["side"] == pytest.approx(-1)
+        assert right["side"] == pytest.approx(1 / 3)
+    assert e._grouping(d) == ("split" if separate_groups else "unison")
 
 
 def test_invalid_saved_settings_are_reported(caplog):

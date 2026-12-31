@@ -12,7 +12,7 @@ from amadeus.director import RuleDirector, direct
 from amadeus.engine import Engine, barrow, motion, mover_roles
 from amadeus.library import fixtures as fxlib
 from amadeus.rig import geometry
-from amadeus.rig.groups import head_groups, laser_list
+from amadeus.rig.groups import director_groups, head_groups, laser_list
 from amadeus.rig.loader import load_rig_dict
 from amadeus.rig.uplights import is_uplight, uplight_fixtures
 from tests.synthetic import synthetic_analysis
@@ -92,7 +92,7 @@ def test_a_bar_given_its_own_group_by_hand_plays_with_that_group():
 
 
 @pytest.mark.parametrize("separate_groups", (False, True))
-def test_mover_roles_group_bar_motion_without_changing_default_bars(tmp_path, monkeypatch, separate_groups):
+def test_mover_roles_use_physical_rows_without_changing_default_bars(tmp_path, monkeypatch, separate_groups):
     monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path)
     a = synthetic_analysis()
     a.duration = 6.0
@@ -109,11 +109,16 @@ def test_mover_roles_group_bar_motion_without_changing_default_bars(tmp_path, mo
     selected = (0, 2) if separate_groups else (0, 1)
     assigned = [dict(f, lighting_role="primary_mover") if k in selected else dict(f) for k, f in enumerate(fixtures)]
     edited = Engine(a, list(plan), load_rig_dict({**rig, "fixtures": assigned}), real_output=True)
+    described = [member for group in director_groups(edited.rig) for member in group["members"]]
+    assert len(described) == 4
+    assert sum(m["role"] == "primary_mover" for m in described) == 2
     js = {e["fixture"]: j for j, e in enumerate(edited.heads) if e["id"].endswith(".1")}
     second = f"bar{selected[1] + 1}"
     assert edited.mover_row_cell[js["bar1"]]["bar"] == 0
-    assert edited.mover_row_cell[js[second]]["bar"] == 1
-    assert edited.mover_row_cell[js["bar1"]]["bars"] == edited.mover_row_cell[js[second]]["bars"] == 2
+    assert edited.mover_row_cell[js[second]]["bar"] == (0 if separate_groups else 1)
+    assert edited.mover_row_cell[js["bar1"]]["bars"] == edited.mover_row_cell[js[second]]["bars"] == (
+        2 if separate_groups else 4
+    )
     for k in set(range(4)) - set(selected):
         bar = f"bar{k + 1}"
         assert js[bar] not in edited.mover_row_cell
@@ -128,14 +133,14 @@ def test_mover_roles_group_bar_motion_without_changing_default_bars(tmp_path, mo
         old_light = original._row_light(old_d, 3.0, old_js[bar], "beat", "kick", 1, "all", 0)
         assert old_light is not None
         assert edited._row_light(new_d, 3.0, j, "beat", "kick", 1, "all", 0) == old_light
-    assert any(
-        not np.array_equal(a, b)
+    assert all(
+        np.array_equal(a, b)
         for a, b in zip(original.goals[f"{second}.1"], edited.goals[f"{second}.1"], strict=True)
     )
     before, after = bytearray(512), bytearray(512)
     fxlib.patch(before, original.rig["fixtures"][selected[1]], original.render(3.0)[1])
     fxlib.patch(after, edited.rig["fixtures"][selected[1]], edited.render(3.0)[1])
-    assert before != after
+    assert before == after
 
 
 def test_a_single_bar_in_each_role_moves_without_breaking_interleave(tmp_path, monkeypatch):

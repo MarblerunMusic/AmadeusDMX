@@ -7,6 +7,8 @@ public sealed class DirectorInspector(AppModel model)
 {
     int? _pinned;
     string? _shown;
+    bool _rememberGenre;
+    string? _genreToken;
     readonly ContentControl _host = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, IsTabStop = false };
 
     public FrameworkElement Build()
@@ -25,7 +27,9 @@ public sealed class DirectorInspector(AppModel model)
         var running = h is not null && feed.State == FeedState.Connected && h.Phrases.Count > 0;
         var i = running ? Director.Shown(_pinned, feed.Phrase, h!.Phrases.Count) : -1;
         var note = running && h!.Phrases[i].Source == "rules" ? Director.RulesNote(feed.Decks) : "";
-        var key = running ? $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(h)}|{i}|{_pinned is not null}|{note}" : "none";
+        var song = feed.Arc?.SettingsSong;
+        if (song?.Token != _genreToken) { _genreToken = song?.Token; _rememberGenre = false; }
+        var key = running ? $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(h)}|{i}|{_pinned is not null}|{note}|{song?.Deck}|{song?.Token}|{song?.GenreChoice}|{song?.LightingTemporary}|{song?.Error}" : "none";
         if (key == _shown && !force) return;
         _shown = key;
         _host.Rebuild(() => running ? Content(h!, i, note) : NoShow());
@@ -44,7 +48,8 @@ public sealed class DirectorInspector(AppModel model)
     {
         var d = h.Phrases[i];
         var hasLasers = h.Fixtures.Any(f => f.Kind == FixtureKind.Laser);
-        var hasGroups = d.Fields.ContainsKey("grouping") && h.Fixtures.Count(f => f.Kind == FixtureKind.Head) > 4;
+        var hasGroups = d.Fields.ContainsKey("grouping") && h.Fixtures.Count(f => f.Kind == FixtureKind.Head) > 4
+            || Editable(h, "grouping");
         var hasSmoke = h.Fixtures.Any(f => f.Kind == FixtureKind.Smoke);
         var hasWallCells = Director.ShowsWallCells(d, model.Feed.Arc);
 
@@ -56,6 +61,7 @@ public sealed class DirectorInspector(AppModel model)
         title.Alignment = 0.5;
         var sections = new List<UIElement?>
         {
+            Corrections(h, i),
             Director.Ambience(d) ? ShowUI.FormSection(null, UI.HStack(8, UI.Icon("moon.haze").Secondary(),
                 UI.Text(L("Ambience: slow light, only the atmosphere from the music"), Font.Callout).Secondary().Wrap().Grow())) : null,
             ShowUI.FormSection(null,
@@ -67,13 +73,14 @@ public sealed class DirectorInspector(AppModel model)
                     UI.Text(Capitalized(d.Source == "astra" ? d["role"] : d.Section)).Secondary(),
                     d.DropScore >= Timeline.DropScore ? UI.Icon("bolt.fill").Foreground(Tint.Yellow) : null,
                     Confidence(d, "section"))),
-                ShowUI.Labeled(L("Intensity"), IntensityPips.Build(d.Intensity)),
+                ShowUI.Labeled(L("Intensity"), LiveValue(d, "intensity", IntensityPips.Build(d.Intensity))),
                 ShowUI.Labeled(L("Palette"), UI.HStack(4, [
                     UI.Text(Capitalized(d.Palette)).Secondary(),
                     .. d.Swatches.Select(c => (UIElement)new Border
                     {
                         Width = 12, Height = 12, CornerRadius = new CornerRadius(3), Background = Tint.Brush(Tint.From(c)),
                     })])),
+                Editable(h, "palette") ? Row(L("Live palette"), d, "palette") : null,
                 Director.Brightness(d) is { } brightness ? ShowUI.Labeled(L("Brightness"), IntensityPips.Build(brightness, labelHidden: true)) : null,
                 Director.Drop(d) is { } drop ? ShowUI.Labeled(L("Drop"), drop) : null,
                 ShowUI.Labeled(L("Decided by"), Director.Source(d.Source))),
@@ -95,23 +102,24 @@ public sealed class DirectorInspector(AppModel model)
                 Row(L("Dynamics"), d, "dynamics"),
                 d.Fields.ContainsKey("move_clock") ? Row(L("Clock"), d, "move_clock", Director.Clock) : null,
                 Director.Pace(d) is { } pace ? ShowUI.Labeled(L("Pace"), pace) : null,
-                Director.Has(d, "head_trigger", "same") ? Row(L("Pulses on"), d, "head_trigger") : null),
+                Director.Has(d, "head_trigger", "same") || Editable(h, "head_trigger")
+                    ? Row(L("Pulses on"), d, "head_trigger") : null),
         ]);
         if (hasGroups)
             sections.Add(ShowUI.FormSection(L("Groups"),
                 Row(L("Together"), d, "grouping"),
-                Director.ShowsFeatured(d) ? Row(L("Featured"), d, "featured") : null,
-                d["grouping"] == "split" ? Row(L("Others' path"), d, "movement2") : null,
-                d["grouping"] == "split" ? Row(L("Others' formation"), d, "formation2") : null,
+                Director.ShowsFeatured(d) || Editable(h, "featured") ? Row(L("Featured"), d, "featured") : null,
+                d["grouping"] == "split" || Editable(h, "movement2") ? Row(L("Others' path"), d, "movement2") : null,
+                d["grouping"] == "split" || Editable(h, "formation2") ? Row(L("Others' formation"), d, "formation2") : null,
                 Row(L("Layering"), d, "layer_split"),
                 Row(L("Base glow"), d, "base_glow")));
         if (hasLasers)
             sections.Add(ShowUI.FormSection(L("Lasers"),
                 Row(L("Look"), d, "laser_look"),
-                d["laser_look"] != "off" ? Row(L("Movement"), d, "laser_move") : null,
-                d["laser_look"] != "off" ? Row(L("Colour"), d, "laser_color") : null));
+                d["laser_look"] != "off" || Editable(h, "laser_move") ? Row(L("Movement"), d, "laser_move") : null,
+                d["laser_look"] != "off" || Editable(h, "laser_color") ? Row(L("Colour"), d, "laser_color") : null));
         var sequence = Director.Has(d, "sequence", "");
-        var special = Director.Has(d, "special", "off");
+        var special = Director.Has(d, "special", "off") || Editable(h, "special");
         if (sequence || hasWallCells || hasSmoke || special)
             sections.Add(ShowUI.FormSection(L("More"),
                 sequence ? Row(L("Sequencing"), d, "sequence") : null,
@@ -148,8 +156,96 @@ public sealed class DirectorInspector(AppModel model)
     ];
 
     /// A decision's value, and how sure the director was of it.
-    static Stack Row(string title, Decision d, string key, Func<string, string>? label = null) =>
-        ShowUI.Labeled(title, UI.HStack(6, UI.Text(label is null ? Director.Value(d, key) : label(d[key])).Secondary(), Confidence(d, key)));
+    Stack Row(string title, Decision d, string key, Func<string, string>? label = null) =>
+        ShowUI.Labeled(title, UI.HStack(6, LiveValue(d, key,
+            UI.Text(label is null ? Director.Value(d, key) : label(d[key])).Secondary()), Confidence(d, key)));
+
+    bool Scoped(Hello h) => model.Feed.Arc?.SettingsSong is { Token.Length: > 0, Timecode: false } song
+        && song.Token == h.LiveToken && h.Written.Count == 0 && h.Program.Length == 0;
+
+    bool Editable(Hello h, string field) => Scoped(h) && h.LightingFields.Any(f => f.Name == field);
+
+    void Send(Dictionary<string, object?> message, LiveSongSettings? song)
+    {
+        if (song is not { Token.Length: > 0 }) return;
+        message["type"] = "director";
+        message["deck"] = song.Deck;
+        message["track"] = song.Track;
+        message["token"] = song.Token;
+        model.Feed.Send(message);
+    }
+
+    FrameworkElement LiveValue(Decision decision, string field, FrameworkElement value)
+    {
+        if (model.Feed.Hello is not { } h || !Editable(h, field)) return value;
+        var song = model.Feed.Arc?.SettingsSong;
+        var choices = h.LightingFields.First(f => f.Name == field).Choices;
+        return UI.MenuButton(value, () => UI.Menu([
+            UI.Item(L("Restore this live choice"), () => Send(new()
+            {
+                ["phrase"] = decision.Phrase, ["start"] = decision.Start, ["end"] = decision.End,
+                ["field"] = field, ["value"] = null,
+            }, song)),
+            .. choices.Select(choice => UI.Choice(choice == "inherit" ? L("Inherit shared lighting")
+                : field.EndsWith("__enabled", StringComparison.Ordinal) ? choice == "true" ? L("On") : L("Off")
+                : Capitalized(choice), "live-lighting",
+                (field.Contains("__") ? RoleValue(decision, field) : decision[field]) == choice,
+                () => Send(new()
+                {
+                    ["phrase"] = decision.Phrase, ["start"] = decision.Start, ["end"] = decision.End,
+                    ["field"] = field, ["value"] = choice,
+                }, song))),
+        ]));
+    }
+
+    FrameworkElement Corrections(Hello h, int index)
+    {
+        var song = model.Feed.Arc?.SettingsSong;
+        var remember = new CheckBox { Content = L("Remember genre for this song"), IsChecked = _rememberGenre };
+        remember.Click += (_, _) => _rememberGenre = remember.IsChecked == true;
+        var genre = UI.MenuButton(UI.Text(Capitalized(song?.GenreChoice ?? h.Genre)), () => UI.Menu([
+            UI.Choice(L("Use saved or automatic genre"), "live-genre", song?.GenreChoice is null,
+                () => Send(new() { ["genre"] = null, ["remember"] = _rememberGenre }, song)),
+            .. h.Genres.Select(choice => UI.Choice(Capitalized(choice), "live-genre", choice == song?.GenreChoice,
+                () => Send(new() { ["genre"] = choice, ["remember"] = _rememberGenre }, song))),
+        ]));
+        genre.IsEnabled = remember.IsEnabled = Scoped(h) && song?.Saved == false && h.Genres.Count > 0;
+        genre.Tooltip(L("Correct this deck's genre temporarily, or remember it for future loads. Prepared shows keep their genre; edit it in Songs."));
+        var restore = UI.Button(L("Restore live lighting"), () => Send(new() { ["restore"] = true }, song));
+        restore.IsEnabled = Scoped(h) && song?.LightingTemporary == true;
+        var decision = h.Phrases[index];
+        var roles = SongLightingLayout.Arrange([.. h.LightingFields]).Where(group =>
+            group.Fields.Any(field => field.Name.Contains("__"))).Select(group =>
+            (UIElement)ShowUI.FormSection(group.Title, [.. group.Fields.Select(field =>
+                (UIElement)ShowUI.Labeled(SongLightingPanel.FieldName(field.Name),
+                    LiveValue(decision, field.Name, UI.Text(RoleCaption(decision, field.Name)))))]));
+        return ShowUI.FormSection(L("Live corrections"),
+            song is not null ? UI.Text(L("Deck {0}: {1}", song.Deck, song.Track), Font.Caption).Secondary().Wrap() : null,
+            ShowUI.Labeled(L("Genre"), genre), remember, restore,
+            UI.Text(L("Lighting changes are temporary for this load and take over as soon as they are ready. Shared choices affect roles that inherit them. Saved shows are never overwritten."), Font.Caption).Secondary().Wrap(),
+            string.IsNullOrEmpty(song?.Error) ? null : UI.Text(song.Error, Font.Caption).Foreground(Tint.Orange).Wrap(),
+            h.LightingFields.Any(f => f.Name.Contains("__")) ? new Expander
+            {
+                Header = L("Fixture role lighting"), Content = UI.VStack(8, [.. roles]),
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            } : null);
+    }
+
+    static string RoleValue(Decision decision, string field)
+    {
+        var parts = field.Split("__", StringSplitOptions.None);
+        var value = decision.Fields.GetValueOrDefault("role_looks")?.Object?.GetValueOrDefault(parts[0])?.Object?
+            .GetValueOrDefault(parts[1]);
+        return value?.Bool is { } on ? on ? "true" : "false" : value?.Text ?? "inherit";
+    }
+
+    static string RoleCaption(Decision decision, string field)
+    {
+        var value = RoleValue(decision, field);
+        return value == "inherit" ? L("Inherit shared lighting")
+            : field.EndsWith("__enabled", StringComparison.Ordinal) ? value == "true" ? L("On") : L("Off")
+            : Capitalized(value);
+    }
 
     static FrameworkElement? Confidence(Decision d, string key)
     {

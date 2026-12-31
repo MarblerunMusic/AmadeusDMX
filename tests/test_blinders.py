@@ -12,7 +12,7 @@ from amadeus.director.lightshow import LightshowDirector
 from amadeus.engine import Engine
 from amadeus.engine.blinders import heavy_phrases, pick_punches
 from amadeus.rig.groups import head_groups, laser_list
-from amadeus.rig.loader import load_rig
+from amadeus.rig.loader import load_rig, load_rig_dict
 from tests.synthetic import synthetic_analysis
 from tests.test_cinematic import cinematic_analysis
 
@@ -67,6 +67,26 @@ def test_punches_are_few_and_apart():
     times = np.arange(0, 16, 0.5)
     got = pick_punches(times, np.linspace(0.5, 1, len(times)), 0, 16, 0.5, 2.0, avoid=(0.0,))
     assert len(got) == 2 and abs(got[1] - got[0]) >= 4 - 0.02 and all(t >= 4 - 0.02 for t in got)
+
+
+def test_blinder_role_keeps_native_major_hit_behavior():
+    from copy import deepcopy
+
+    rig = load_rig(FUZE)
+    fixture = next(f for f in rig["fixtures"] if f["id"] == "blinder1")
+    raw = {"fixtures": [deepcopy(fixture)]}
+    analysis = synthetic_analysis()
+    plan = direct(analysis, RuleDirector(), verbose=False)
+    baseline = Engine(analysis, plan, load_rig_dict(raw))
+    raw["fixtures"][0]["lighting_role"] = "blinder"
+    labeled = Engine(analysis, plan, load_rig_dict(raw))
+    assert baseline.blinder_heavy
+    for i in baseline.blinder_heavy:
+        t = plan[i].start
+        before, after = baseline.render(t)[1], labeled.render(t)[1]
+        assert before["blinder1"].dimmer > 0
+        assert after == before
+        assert labeled.dmx(after) == baseline.dmx(before)
 
 
 @pytest.mark.parametrize("program", ["", "cinematic", "lightshow"])

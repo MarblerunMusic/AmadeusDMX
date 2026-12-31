@@ -133,9 +133,10 @@ def test_a_file_played_by_itself(answers, live, monkeypatch, tmp_path):
     monkeypatch.setattr(pipeline, "separate_now", lambda wav: None)
     doc = load_rig(RIG)
     monkeypatch.setattr("amadeus.rig.loader.load_rig", lambda s: doc)
+    monkeypatch.setattr("amadeus.show.playback.load_live", lambda *args: None)
     args = SimpleNamespace(cmd="play", director="auto", wav=Path(file), timecode=None, redo=False, tempo=None,
                            style=None, mute=True, artnet=None, start=0, port=0, ws_port=0,
-                           show=SimpleNamespace(load=lambda: {"director": "rules"}))  # fmt: skip
+                           wall_only=False, show=SimpleNamespace(load=lambda: {"director": "rules"}))  # fmt: skip
     cli.direct_or_play(args)
     assert asked == [1]
     assert played == [("astra", {D.SOURCE}, True) if answers else ("rules", {"rules"}, True)]

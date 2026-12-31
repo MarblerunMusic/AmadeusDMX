@@ -395,8 +395,6 @@ class AmbienceMixin:
         xs = [p[0] for p in self.head_pos]
         mid = float(self.stage["width_m"]) / 2
         side = float(np.clip((pos[0] - mid) / max(max(abs(x - mid) for x in xs), 0.5), -1, 1))
-        if j in self.mover_layouts:
-            side = self.mover_layouts[j]["side"]
         sign = -1.0 if side < -0.02 else 1.0
         spread = min(abs(side), 1.0) if abs(side) > 0.02 else 0.0
         lo, hi = self._amb_ranges[j]

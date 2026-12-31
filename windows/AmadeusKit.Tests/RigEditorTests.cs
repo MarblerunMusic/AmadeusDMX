@@ -622,6 +622,42 @@ public class RigEditorTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void SpotlightSettingsAreUndoable()
+    {
+        using var w = new EditorWorkspace();
+        var e = w.Editor();
+        var id = e.Doc.Fixtures.First(f => !f.Waiting).Id;
+        var changed = new SpotlightOverrides(Target: new Vec3(2, -1, 1), Brightness: 0.3);
+        e.SetSpotlightOverrides(id, changed);
+        Assert.True(e.Doc.TrySpotlightOverrides(id, out var saved));
+        Assert.Equal(changed, saved);
+        e.UndoManager!.Undo();
+        Assert.True(e.Doc.TrySpotlightOverrides(id, out var undone));
+        Assert.Equal(new SpotlightOverrides(), undone);
+        e.UndoManager.Redo();
+        Assert.True(e.Doc.TrySpotlightOverrides(id, out var redone));
+        Assert.Equal(changed, redone);
+    }
+
+    [Fact]
+    public void RoomSettingsAreUndoable()
+    {
+        using var w = new EditorWorkspace();
+        var e = w.Editor();
+        var id = e.Doc.Fixtures.First(f => !f.Waiting).Id;
+        var changed = new RoomOverrides(Color: new Vec3(0.2, 0.4, 0.8), Brightness: 0.3);
+        e.SetRoomOverrides(id, changed);
+        Assert.True(e.Doc.TryRoomOverrides(id, out var saved));
+        Assert.Equal(changed, saved);
+        e.UndoManager!.Undo();
+        Assert.True(e.Doc.TryRoomOverrides(id, out var undone));
+        Assert.Equal(new RoomOverrides(), undone);
+        e.UndoManager.Redo();
+        Assert.True(e.Doc.TryRoomOverrides(id, out var redone));
+        Assert.Equal(changed, redone);
+    }
+
+    [Fact]
     public void ASliderDragIsOneUndoStep()
     {
         using var w = new EditorWorkspace();

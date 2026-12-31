@@ -219,21 +219,19 @@ class BarRowMixin:
             cells.setdefault(e["fixture"], []).append(j)
         for row in barrows.across_rows(rig):
             groups: dict[int, list[dict]] = {}  # (a bar given a group of its own by hand plays with that group)
-            roles: dict[str, list[dict]] = {}
             for f in row:
                 if f["id"] in cells:
                     groups.setdefault(self.hgroup[cells[f["id"]][0]]["g"], []).append(f)
-                    role = f.get("lighting_role")
-                    if isinstance(role, str) and role in mover_roles.ROLES:
-                        roles.setdefault(role, []).append(f)
             for bars in groups.values():
-                if len(bars) < 2:
-                    continue
-                self._init_bar_row(bars, cells, self.row_cell, len(self.bar_rows))
-                self.bar_rows.append([f["id"] for f in bars])
-            # Movement follows the assigned role; physical rows still own the kick's line of light.
-            for bars in roles.values():
-                self._init_bar_row(bars, cells, self.mover_row_cell, -1)
+                assigned = [f for f in bars if f.get("lighting_role") in mover_roles.ROLES]
+                if len(bars) >= 2:
+                    self._init_bar_row(bars, cells, self.row_cell, len(self.bar_rows))
+                    self.bar_rows.append([f["id"] for f in bars])
+                    for f in assigned:
+                        for j in cells[f["id"]]:
+                            self.mover_row_cell[j] = self.row_cell[j]
+                elif assigned:
+                    self._init_bar_row(bars, cells, self.mover_row_cell, -1)
 
     def _init_bar_row(self, bars: list[dict], cells: dict[str, list[int]], target: dict[int, dict], row: int):
         js = [j for f in bars for j in cells[f["id"]]]

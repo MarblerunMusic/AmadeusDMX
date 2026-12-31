@@ -37,7 +37,7 @@ HOLD_CONFIDENCE = 0.35  # mean look confidence below this, in an unchanged secti
 
 
 PROMPT_VERSION = (
-    33  # 28: interleave; 29: rule looks per track; 30: whole repertoire; 31: a song keeps few looks (night repertoire);
+    34  # 34: independent, capability-aware fixture-role looks
     # 32: the heads' clock (move_clock: glide or land on the beat); 33: afrobeats/amapiano, a genre's own palette
 )
 
@@ -62,6 +62,9 @@ class OpenAIDirector:
         theme: str | None = None,
         fog: bool = False,
         outdoor: bool = False,
+        other_groups: list[dict] | None = None,
+        guidance: dict[int, dict] | None = None,
+        role_fields: dict[str, dict[str, list[str]]] | None = None,
     ):
         from openai import OpenAI  # imported lazily so the rules mode works without a key
 
@@ -73,11 +76,20 @@ class OpenAIDirector:
         self.cache = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.exists() else {}
         self.groups, self.lasers, self.screen, self.style, self.theme = groups, lasers, screen, style, theme
         self.fog, self.outdoor = fog, outdoor
+        self.other_groups = other_groups
+        self.guidance = guidance
+        self.role_fields = role_fields or {}
         self.questions = questions_for(groups, lasers, screen, style, theme, fog)
+        from amadeus.director import role_looks
+
+        self.questions += role_looks.questions(self.role_fields)
         self.fallback = RuleDirector(groups, lasers, screen, style, theme, fog, outdoor)
+        self.fallback.role_fields = self.role_fields
         self.timings = []
 
     timings: list[float]
+    guidance: dict[int, dict] | None = None
+    role_fields: dict[str, dict[str, list[str]]] = {}
 
     def _ask(self, prompt: str) -> dict:
         key = hashlib.sha1(json.dumps([self.model, PROMPT_VERSION, prompt, self.questions]).encode()).hexdigest()
@@ -94,8 +106,19 @@ class OpenAIDirector:
 
     def decide(self, a: Analysis, i: int, history: list[Decision]) -> Decision:
         prompt = build_prompt(
-            a, i, history, self.groups, self.lasers, self.screen, self.style, self.theme, self.fog, self.outdoor
+            a, i, history, self.groups, self.lasers, self.screen, self.style, self.theme, self.fog, self.outdoor,
+            self.other_groups,
         )
+        guidance = self.guidance.get(i) if self.guidance else None
+        if self.role_fields:
+            prompt += "\n\nIndependent role controls on this rig:\n" + json.dumps(self.role_fields)
+        if guidance is not None:
+            prompt += (
+                "\n\nThe operator is filling selected section-lighting fields. Use these existing choices as "
+                "guidance, not requirements: you may keep or improve them. Leave the musical form unchanged. "
+                "The settings describe this fill, not a change to the saved show's settings.\n"
+                + json.dumps(guidance, ensure_ascii=False)
+            )
         if not hasattr(self, "base_questions"):
             self.base_questions = self.questions
         self.questions = shuffled_for_track(self.base_questions, a.path)  # the movements in this track's own order
@@ -111,10 +134,18 @@ class OpenAIDirector:
             return d
 
         d.source = self.name
-        names = [*LAYER_NAMES, *GROUP_NAMES, *LASER_NAMES, *SCREEN_NAMES, *SPECIAL_NAMES, *FOG_NAMES]
-        for name in ["section", "palette", *names]:
+        from amadeus.director.decision import ROLE_MOVEMENTS, ROLE_NAMES
+
+        names = [*LAYER_NAMES, *GROUP_NAMES, *ROLE_NAMES, *LASER_NAMES, *SCREEN_NAMES, *SPECIAL_NAMES, *FOG_NAMES]
+        from amadeus.director import role_looks
+
+        extra = [name for name in guidance["fields"] if name != "intensity" and role_looks.SEP not in name] \
+            if guidance is not None else []
+        for name in dict.fromkeys(["section", "palette", *names, *extra]):
             ans = answers.get(name)
             if ans and ans.get("type") == "choice":
+                if name in ROLE_NAMES and ans.get("choice") not in ROLE_MOVEMENTS:
+                    continue
                 setattr(d, name, ans["choice"])
                 d.confidence[name] = round(ans.get("confidence", 0.0), 3)
                 d.probabilities[name] = {x["value"]: round(x["probability"], 3) for x in ans.get("probabilities", [])}
@@ -122,6 +153,22 @@ class OpenAIDirector:
         if ans and ans.get("type") == "score":
             d.intensity = max(0, min(3, round(ans["score"])))
             d.confidence["intensity"] = round(ans.get("confidence", 0.0), 3)
+        for question in self.questions:
+            role, field = role_looks.split(question["name"])
+            if role == "shared":
+                continue
+            ans = answers.get(question["name"])
+            allowed = {option["value"] for option in question["choices"]}
+            if not ans or ans.get("type") != "choice" or ans.get("choice") not in allowed:
+                continue
+            choice = ans["choice"]
+            values = d.role_looks.setdefault(role, {})
+            if choice == "inherit":
+                values.pop(field, None)
+            else:
+                values[field] = (choice == "true" if field == "enabled"
+                                 else int(choice) if field == "intensity" else choice)
+            d.confidence[question["name"]] = round(ans.get("confidence", 0.0), 3)
 
         # Musical facts first: a drop the analysis is sure about stays a drop (the AI keeps its other choices).
         manual = a.phrases[i].manual_section
@@ -303,17 +350,26 @@ class OllamaDirector(OpenAIDirector):
         theme: str | None = None,
         fog: bool = False,
         outdoor: bool = False,
+        other_groups: list[dict] | None = None,
+        role_fields: dict[str, dict[str, list[str]]] | None = None,
     ):
         from amadeus import paths
 
         self.model, self.host = model, host or paths.ollama_host()
+        self.guidance = None
+        self.role_fields = role_fields or {}
         self.name = f"ollama-{model.replace(':', '-').replace('/', '-')}"
         self.cache_file = cache_file
         self.cache = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.exists() else {}
         self.groups, self.lasers, self.screen, self.style, self.theme = groups, lasers, screen, style, theme
         self.fog, self.outdoor = fog, outdoor
+        self.other_groups = other_groups
         self.questions = questions_for(groups, lasers, screen, style, theme, fog)
+        from amadeus.director import role_looks
+
+        self.questions += role_looks.questions(self.role_fields)
         self.fallback = RuleDirector(groups, lasers, screen, style, theme, fog, outdoor)
+        self.fallback.role_fields = self.role_fields
         self.timings = []
 
     def _questions(self) -> dict:

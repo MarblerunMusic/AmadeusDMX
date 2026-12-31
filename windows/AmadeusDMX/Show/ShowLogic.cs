@@ -203,6 +203,21 @@ public static class Night
 
     public static string ReplanHelp => L("A change you made (intensity, a knob, a preference) is planned into the tracks first, then the playing track takes it over as the next phrase starts, so the switch lands with the music");
 
+    public static string SongSettingsHelp => L("On: each prepared song starts with its own saved settings. Live changes affect that song only until it leaves the decks; other prepared songs keep their own settings. Songs without saved lighting use the last-used settings. Off: Night settings apply to all songs. Saved lighting is never overwritten.");
+
+    public static bool SongSettingsRest(ArcStatus arc) => arc.Timecode == true || arc.SettingsSong?.Timecode == true;
+
+    public static string SongSettingsStatus(ArcStatus arc)
+    {
+        if (arc.SettingsSong is not { } song) return L("Waiting for a song.");
+        var status = song.Error is { } error ? L("Could not apply settings; the current show keeps playing: {0}", error)
+            : SongSettingsRest(arc) ? L("Timecode uses its own show; these settings rest.")
+            : !song.Saved ? L("No saved lighting: using last-used settings.")
+            : song.Temporary ? L("Temporary settings; saved lighting is unchanged.")
+            : L("Using the song's saved settings.");
+        return L("Deck {0}: {1} — {2}", song.Deck, song.Track, status);
+    }
+
     /// A show preference's name, a step's, the line under it and its tooltip (amadeus/show/prefs.py).
     public static string PrefTitle(string name) => name switch
     {
@@ -307,12 +322,29 @@ public static class ArcMessage
     public static Dictionary<string, object> UncleJoe(bool on) => Make("uncle_joe", on);
     public static Dictionary<string, object> Lightshow(bool on) => Make("lightshow", on);
     public static Dictionary<string, object> ShowBlackout(bool on) => Make("show_blackout", on);
+    public static Dictionary<string, object> Room(string? fixture, string field, object? value)
+    {
+        var change = new Dictionary<string, object?> { [field] = value };
+        if (fixture is not null) change["fixture"] = fixture;
+        return Make("room", change);
+    }
+    public static Dictionary<string, object> RoomReset(string fixture) =>
+        Make("room", new Dictionary<string, object?> { ["fixture"] = fixture, ["brightness"] = null, ["color"] = null });
     /// The DJ's named show by its key ("": none, each track in its genre's style).
     public static Dictionary<string, object> Named(string key) => Make("named", key);
     /// The operator's intensity level (1..5; 2: the show as designed).
     public static Dictionary<string, object> Level(int level) => Make("level", level);
     /// The operator's show preferences, by name: a step each ("auto": the show's own way).
     public static Dictionary<string, object> Prefs(Dictionary<string, string> steps) => Make("prefs", steps);
+    public static Dictionary<string, object> UseSongSettings(bool on) => Make("use_song_settings", on);
+    public static Dictionary<string, object> RestoreSongSettings() => Make("restore_song_settings", true);
+    public static Dictionary<string, object> ForSong(Dictionary<string, object> message, LiveSongSettings? song)
+    {
+        if (song is null) return message;
+        var scoped = new Dictionary<string, object>(message) { ["deck"] = song.Deck, ["track"] = song.Track };
+        if (song.Token is not null) scoped["token"] = song.Token;
+        return scoped;
+    }
     /// Push the hazers at `level` (0..1) for `seconds`, then keep the room that hazy with a burst every `every`
     /// seconds; "auto" gives it back.
     public static Dictionary<string, object> Haze(double level, double seconds, double every) =>
@@ -423,7 +455,7 @@ public static class Decks
         link.Up ? L("±{0:F0} ms · {1} lost", link.JitterMs, link.Lost) : L("link down");
 
     /// `settled`: no model's plan is coming (no key), so the rules' one is the show, not a quick one before it.
-    public static string Lights(string l, bool settled = false) => l switch { "rules" when settled => L("rules"), "openai" => L("AI plan"), "astra" => L("Astra's plan"), "rules" => L("quick plan"), "tempo" => L("tempo groove"), "timecode" => L("timecode show"), "cinematic" => L("cinematic show"), _ => l };
+    public static string Lights(string l, bool settled = false) => l switch { "rules" when settled => L("rules"), "openai" => L("AI plan"), "astra" => L("Astra's plan"), "rules" => L("quick plan"), "tempo" => L("tempo groove"), "timecode" => L("timecode show"), "saved" => L("saved show"), "cinematic" => L("cinematic show"), _ => l };
 
     /// A preparation step, shown as its icon in its state's colour, with the time or count beside it while it
     /// works; the hover says which step and how it stands.

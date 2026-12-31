@@ -197,6 +197,7 @@ def build_prompt(
     theme: str | None = None,
     fog: bool = False,
     outdoor: bool = False,
+    other_groups: list[dict] | None = None,
 ) -> str:
     phrases = a.phrases
     p = phrases[i]
@@ -223,6 +224,15 @@ def build_prompt(
         from amadeus.rig.groups import RING_NOTE
 
         parts.append(f"The RIG: {len(groups[0]['ids'])} moving heads round a circle truss.\n" + RING_NOTE.strip())
+    if groups and len(groups) == 1 and groups[0].get("members"):
+        from amadeus.rig.groups import describe as describe_groups
+
+        parts.append(
+            "The RIG: physical groups and fixture roles. Coordinates are metres: x across the stage, "
+            "y towards the audience (zero at the stage edge), z up from the floor. "
+            "Roles shape fixture behavior inside each group; they do not replace its physical layout:\n"
+            + describe_groups(groups)
+        )
     if groups and len(groups) > 1:
         from amadeus.rig.groups import describe as describe_groups
 
@@ -231,7 +241,10 @@ def build_prompt(
             f"The RIG: {n} moving heads in {len(groups)} groups (positions as the audience sees them):\n"
             + describe_groups(groups)
             + "\n"
-            "Every head knows its place in its group and where its group is. This is an audience-scanning show: "
+            + ("Fixture roles shape behavior within their physical groups. Coordinates are metres: x across the "
+               "stage, y towards the audience (zero at the stage edge), z up from the floor. "
+               if any(g.get("members") for g in groups) else "")
+            + "Every head knows its place in its group and where its group is. This is an audience-scanning show: "
             "most beams sweep over the crowd. Use the groups like a real lighting designer: not all heads doing the "
             "same thing all the time. Vary the grouping: the whole rig in unison for the biggest moments, each "
             "group as its own unit, one group featured against the others (split: the others do a contrasting "
@@ -242,6 +255,10 @@ def build_prompt(
             "heads, or whole groups) while the others play the accents on the hits; no layering is for unified "
             "moments."
         )
+    if other_groups:
+        from amadeus.rig.groups import describe_other_groups
+
+        parts.append(describe_other_groups(other_groups))
     if screen:
         parts.append(
             "There is an LED WALL behind the DJ. Like a real one, it is often dark and comes in when it adds "
@@ -401,6 +418,21 @@ def questions_for(
     only with lasers. With a genre's style its palettes are the colours offered (the rest of a style is a lean,
     in the prompt). A track with a theme in its title gets the theme's special look as a question."""
     qs = _questions_for(groups, lasers, screen)
+    from amadeus.director.decision import ROLE_MOVEMENTS
+
+    assigned = {
+        role for group in groups or [] for role, settings in group.get("mover_settings", {}).items()
+        if settings["style"] in ("auto", "independent")
+    }
+    role_options = [("inherit", "Use the physical group's movement.")]
+    role_options += [(value, description) for value, description in MOVEMENTS if value in ROLE_MOVEMENTS]
+    for role, name in (("secondary_mover", "secondary_movement"), ("tertiary_mover", "tertiary_movement")):
+        if role in assigned:
+            qs = qs + [_choice(
+                name, role_options,
+                f"Choose a supporting path for {role.replace('_', ' ')} fixtures, or inherit their physical group's "
+                "path. Group solo, coordinated movements, the operator's settings and safety remain authoritative.",
+            )]
     if style:
         qs = [_styled(q, style) for q in qs]
     if theme:

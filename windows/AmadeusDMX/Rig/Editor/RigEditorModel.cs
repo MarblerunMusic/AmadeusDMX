@@ -744,6 +744,25 @@ public sealed class RigEditorModel : Observable, IStageEditing
     public void ResetMoverSettings(string role) =>
         Change(L("Reset Mover Role Settings"), d => d.ResetMoverSettings(role));
 
+    public void SetSpotlightLook(string role, SpotlightLook look) =>
+        Change(L("Change Spotlight Role Look"), d => d.SetSpotlightLook(role, look));
+
+    public void ResetSpotlightLook(string role) =>
+        Change(L("Reset Spotlight Role Look"), d => d.ResetSpotlightLook(role));
+
+    public void SetSpotlightOverrides(string id, SpotlightOverrides value) =>
+        Change(L("Change Spotlight Settings"), d => d.SetSpotlightOverrides(id, value));
+
+    public void ResetSpotlightOverrides(string id) =>
+        Change(L("Reset Spotlight Settings"), d => d.ResetSpotlightOverrides(id));
+
+    public void SetRoomLook(RoomLook look) => Change(L("Change Room Settings"), d => d.SetRoomLook(look));
+    public void ResetRoomLook() => Change(L("Reset Room Settings"), d => d.ResetRoomLook());
+    public void SetRoomOverrides(string id, RoomOverrides value) =>
+        Change(L("Change Room Fixture Settings"), d => d.SetRoomOverrides(id, value));
+    public void ResetRoomOverrides(string id) =>
+        Change(L("Reset Room Fixture Settings"), d => d.ResetRoomOverrides(id));
+
     // MARK: - the group table (GroupTable.cs)
 
     IReadOnlyList<LightGroup> _lightGroups = [];

@@ -637,9 +637,9 @@ public sealed class RigDocument
 
     /// What belongs to the rig rather than the set, and a fixture's fields that say where it is
     /// (amadeus/rig/store.py: RIG_KEYS, PLACEMENT_KEYS).
-    public static readonly string[] RigKeys = ["stage", "trusses", "zones", "screen", "mover_roles"];
+    public static readonly string[] RigKeys = ["stage", "trusses", "zones", "screen", "mover_roles", "spotlight_roles", "room_lighting"];
     public static readonly string[] PlacementKeys = ["x", "y_m", "z_m", "mount", "rot_deg", "aim", "truss", "truss_pos_m", "truss_lift", "truss_side",
-                                                     "mount_roll_deg", "reverse", "width", "group", "bar_aim", "dj_spot", "lighting_role"];
+                                                     "mount_roll_deg", "reverse", "width", "group", "bar_aim", "dj_spot", "lighting_role", "spotlight", "room_lighting"];
     public const string UnplacedKey = "_unplaced";
 
     /// Swift's `(v * k).rounded() / k` (halves away from zero).
@@ -741,7 +741,7 @@ public sealed class RigDocument
         }
         // the placement fields the editor doesn't model (reverse, width, group) trade places too
         var other = PlacementKeys.Except(["x", "y_m", "z_m", "mount", "rot_deg", "aim", "truss", "truss_pos_m", "truss_lift", "truss_side",
-                                          "mount_roll_deg", "lighting_role"]).ToList();
+                                          "mount_roll_deg", "lighting_role", "spotlight"]).ToList();
         var ra = RawFixture(a);
         var rb = RawFixture(b);
         UpdateRaw(a, o => { foreach (var k in other) Put(o, k, rb.GetValueOrDefault(k)); });
@@ -823,6 +823,153 @@ public sealed class RigDocument
         var roles = new Dictionary<string, JSONValue>(all);
         roles.Remove(role);
         Raw["mover_roles"] = JSONValue.Of(roles);
+    }
+
+    static Vec3? Vector(JSONValue? value)
+    {
+        if (value?.Array is not { Count: 3 } a || a[0].Number is not { } x
+            || a[1].Number is not { } y || a[2].Number is not { } z) return null;
+        return new Vec3(x, y, z);
+    }
+
+    static JSONValue VectorJson(Vec3 v) => JSONValue.Of(new[] { JSONValue.Of(v.X), JSONValue.Of(v.Y), JSONValue.Of(v.Z) });
+
+    public bool TrySpotlightLook(string role, out SpotlightLook look)
+    {
+        look = FixtureRoles.SpotlightDefaults(role);
+        if (!Raw.TryGetValue("spotlight_roles", out var all)) return true;
+        if (all.Object is not { } roles) return false;
+        if (!roles.TryGetValue(role, out var value)) return true;
+        if (value.Object is not { } obj) return false;
+        var color = obj.TryGetValue("color", out var c) ? Vector(c) : look.Color;
+        var brightness = obj.TryGetValue("brightness", out var b) ? b.Number : look.Brightness;
+        if (color is not { } rgb || brightness is not { } level) return false;
+        var parsed = new SpotlightLook(rgb, level);
+        if (!FixtureRoles.Valid(parsed)) return false;
+        look = parsed;
+        return true;
+    }
+
+    public void SetSpotlightLook(string role, SpotlightLook look)
+    {
+        _ = FixtureRoles.SpotlightDefaults(role);
+        if (!FixtureRoles.Valid(look)) throw new ArgumentException("Invalid spotlight look.", nameof(look));
+        if (!TrySpotlightLook(role, out _)) throw new InvalidOperationException("Invalid saved spotlight settings.");
+        var roles = Raw.GetValueOrDefault("spotlight_roles")?.Object is { } all ? new Dictionary<string, JSONValue>(all) : [];
+        var obj = roles.GetValueOrDefault(role)?.Object is { } old ? new Dictionary<string, JSONValue>(old) : [];
+        obj["color"] = VectorJson(look.Color);
+        obj["brightness"] = JSONValue.Of(look.Brightness);
+        roles[role] = JSONValue.Of(obj);
+        Raw["spotlight_roles"] = JSONValue.Of(roles);
+    }
+
+    public void ResetSpotlightLook(string role)
+    {
+        _ = FixtureRoles.SpotlightDefaults(role);
+        if (Raw.GetValueOrDefault("spotlight_roles")?.Object is not { } all)
+            throw new InvalidOperationException("The saved spotlight roles are not an object.");
+        var roles = new Dictionary<string, JSONValue>(all);
+        roles.Remove(role);
+        Raw["spotlight_roles"] = JSONValue.Of(roles);
+    }
+
+    public bool TrySpotlightOverrides(string id, out SpotlightOverrides overrides)
+    {
+        overrides = new();
+        var fixture = RawFixture(id);
+        if (!fixture.TryGetValue("spotlight", out var value)) return true;
+        if (value.Object is not { } obj) return false;
+        var color = obj.TryGetValue("color", out var c) ? Vector(c) : null;
+        var brightness = obj.TryGetValue("brightness", out var b) ? b.Number : null;
+        var target = obj.TryGetValue("target", out var t) ? Vector(t) : null;
+        if ((obj.ContainsKey("color") && color is null) || (obj.ContainsKey("brightness") && brightness is null)
+            || (obj.ContainsKey("target") && target is null)) return false;
+        var parsed = new SpotlightOverrides(color, brightness, target);
+        if (!FixtureRoles.Valid(parsed)) return false;
+        overrides = parsed;
+        return true;
+    }
+
+    public void SetSpotlightOverrides(string id, SpotlightOverrides overrides)
+    {
+        if (!Fixtures.Any(f => f.Id == id && !f.Waiting)) throw new ArgumentException("Fixture is not placed.", nameof(id));
+        if (!FixtureRoles.Valid(overrides)) throw new ArgumentException("Invalid spotlight overrides.", nameof(overrides));
+        if (!TrySpotlightOverrides(id, out _)) throw new InvalidOperationException("Invalid saved spotlight overrides.");
+        UpdateRaw(id, fixture =>
+        {
+            var obj = fixture.GetValueOrDefault("spotlight")?.Object is { } old ? new Dictionary<string, JSONValue>(old) : [];
+            Put(obj, "color", overrides.Color is { } color ? VectorJson(color) : null);
+            Put(obj, "brightness", overrides.Brightness is { } brightness ? JSONValue.Of(brightness) : null);
+            Put(obj, "target", overrides.Target is { } target ? VectorJson(target) : null);
+            Put(fixture, "spotlight", obj.Count > 0 ? JSONValue.Of(obj) : null);
+        });
+    }
+
+    public void ResetSpotlightOverrides(string id)
+    {
+        if (!Fixtures.Any(f => f.Id == id && !f.Waiting)) throw new ArgumentException("Fixture is not placed.", nameof(id));
+        UpdateRaw(id, fixture => fixture.Remove("spotlight"));
+    }
+
+    public bool TryRoomLook(out RoomLook look)
+    {
+        look = new(new Vec3(1, 0.9, 0.8), 0.5);
+        if (!Raw.TryGetValue("room_lighting", out var value)) return true;
+        if (value.Object is not { } obj) return false;
+        var color = obj.TryGetValue("color", out var c) ? Vector(c) : look.Color;
+        var brightness = obj.TryGetValue("brightness", out var b) ? b.Number : look.Brightness;
+        if (color is not { } rgb || brightness is not { } level) return false;
+        var parsed = new RoomLook(rgb, level);
+        if (!FixtureRoles.Valid(parsed)) return false;
+        look = parsed;
+        return true;
+    }
+
+    public void SetRoomLook(RoomLook look)
+    {
+        if (!FixtureRoles.Valid(look)) throw new ArgumentException("Invalid Room settings.", nameof(look));
+        if (!TryRoomLook(out _)) throw new InvalidOperationException("Invalid saved Room settings.");
+        var obj = Raw.GetValueOrDefault("room_lighting")?.Object is { } old ? new Dictionary<string, JSONValue>(old) : [];
+        obj["color"] = VectorJson(look.Color);
+        obj["brightness"] = JSONValue.Of(look.Brightness);
+        Raw["room_lighting"] = JSONValue.Of(obj);
+    }
+
+    public void ResetRoomLook() => Raw.Remove("room_lighting");
+
+    public bool TryRoomOverrides(string id, out RoomOverrides overrides)
+    {
+        overrides = new();
+        if (!RawFixture(id).TryGetValue("room_lighting", out var value)) return true;
+        if (value.Object is not { } obj) return false;
+        var color = obj.TryGetValue("color", out var c) ? Vector(c) : null;
+        var brightness = obj.TryGetValue("brightness", out var b) ? b.Number : null;
+        if ((obj.ContainsKey("color") && color is null) || (obj.ContainsKey("brightness") && brightness is null))
+            return false;
+        var parsed = new RoomOverrides(color, brightness);
+        if (!FixtureRoles.Valid(parsed)) return false;
+        overrides = parsed;
+        return true;
+    }
+
+    public void SetRoomOverrides(string id, RoomOverrides overrides)
+    {
+        if (!Fixtures.Any(f => f.Id == id && !f.Waiting)) throw new ArgumentException("Fixture is not placed.", nameof(id));
+        if (!FixtureRoles.Valid(overrides)) throw new ArgumentException("Invalid Room overrides.", nameof(overrides));
+        if (!TryRoomOverrides(id, out _)) throw new InvalidOperationException("Invalid saved Room overrides.");
+        UpdateRaw(id, fixture =>
+        {
+            var obj = fixture.GetValueOrDefault("room_lighting")?.Object is { } old ? new Dictionary<string, JSONValue>(old) : [];
+            Put(obj, "color", overrides.Color is { } color ? VectorJson(color) : null);
+            Put(obj, "brightness", overrides.Brightness is { } brightness ? JSONValue.Of(brightness) : null);
+            Put(fixture, "room_lighting", obj.Count > 0 ? JSONValue.Of(obj) : null);
+        });
+    }
+
+    public void ResetRoomOverrides(string id)
+    {
+        if (!Fixtures.Any(f => f.Id == id && !f.Waiting)) throw new ArgumentException("Fixture is not placed.", nameof(id));
+        UpdateRaw(id, fixture => fixture.Remove("room_lighting"));
     }
 
     /// Where a row of tilting bars points (amadeus/engine/barrow.py): "audience" low over the floor into the room,

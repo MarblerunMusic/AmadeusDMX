@@ -173,6 +173,7 @@ def test_model_cannot_override_the_users_section(monkeypatch, section):
     director = OpenAIDirector.__new__(OpenAIDirector)
     director.groups, director.lasers, director.screen = [], [], False
     director.style, director.theme, director.fog, director.outdoor = style_for("hardstyle"), None, False, False
+    director.other_groups = None
     director.fallback = RuleDirector(style=director.style)
     director.questions, director.base_questions = [], []
     monkeypatch.setattr(director, "_ask", lambda prompt: {"section": {"type": "choice", "choice": "drop"}})
@@ -212,6 +213,7 @@ def test_automatically_detected_song_parts_keep_their_own_sections(monkeypatch, 
     ai = OpenAIDirector.__new__(OpenAIDirector)
     ai.groups, ai.lasers, ai.screen = [], [], False
     ai.style, ai.theme, ai.fog, ai.outdoor = None, None, False, False
+    ai.other_groups = None
     ai.fallback = RuleDirector()
     ai.questions, ai.base_questions = [], []
     monkeypatch.setattr(ai, "_ask", lambda prompt: {"section": {"type": "choice", "choice": "groove"}})
@@ -449,6 +451,9 @@ def test_timecode_cache_includes_manual_labels_even_when_the_plan_looks_the_same
         head_pos=[],
         tc_hz=1,
         tc_gap=0,
+        tc_reading=None,
+        tc_wobbles=[],
+        tc_struck=[],
         lead_ids=(),
     )
     a.phrases[2].manual_section = "prechorus"
@@ -724,6 +729,9 @@ def test_manual_plan_and_timecode_keys_include_split_brightness_and_ramps():
         head_pos=[],
         tc_hz=1,
         tc_gap=0,
+        tc_reading=None,
+        tc_wobbles=[],
+        tc_struck=[],
         lead_ids=(),
     )
     initial = pipeline._sections_key(a), TimecodeMixin.tc_key(engine)

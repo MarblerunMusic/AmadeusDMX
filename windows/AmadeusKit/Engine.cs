@@ -47,6 +47,8 @@ public sealed class EngineProcess : Observable
     string? _readyMarker;
     bool _keptAwake;
     bool _stopRequested;
+    int _startRequest;
+    readonly SemaphoreSlim _restarting = new(1, 1);
     readonly UIThread _ui;
     public Action<string>? OnLine { get; set; }
 
@@ -170,8 +172,37 @@ public sealed class EngineProcess : Observable
     /// Asks the engine to stop (it blacks out the lights itself), then ends it if it doesn't.
     public void Stop()
     {
+        _startRequest++;
         if (_process is not { } p || HasExited(p)) { State = EngineState.Stopped; return; }
         _ = StopGracefully(p);
+    }
+
+    /// Replace a running engine only after it has stopped. A newer request or Stop cancels a queued restart.
+    public async Task<bool> Restart(Workspace ws, IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? environment = null,
+        string? readyWhen = null, bool keepAwake = false)
+    {
+        var request = ++_startRequest;
+        var arguments = args.ToArray();
+        await _restarting.WaitAsync();
+        try
+        {
+            if (request != _startRequest) return false;
+            if (_process is { } old)
+            {
+                await StopGracefully(old);
+                if (!HasExited(old))
+                {
+                    State = EngineState.Failed("The previous engine could not be stopped. Close it before starting another show.");
+                    Append(State.Reason, isError: true);
+                    return false;
+                }
+                Ended(old);
+            }
+            if (request != _startRequest) return false;
+            Start(ws, arguments, environment, readyWhen, keepAwake);
+            return IsRunning;
+        }
+        finally { _restarting.Release(); }
     }
 
     /// Stops and waits until the process has ended (e.g. before quitting the app). Blocks: only for quitting.
@@ -206,7 +237,11 @@ public sealed class EngineProcess : Observable
             await Task.Delay(50).ConfigureAwait(false);
         }
         if (!HasExited(p))
-            try { p.Kill(entireProcessTree: true); }
+            try
+            {
+                p.Kill(entireProcessTree: true);
+                await Task.WhenAny(p.WaitForExitAsync(), Task.Delay(1000)).ConfigureAwait(false);
+            }
             catch (Exception e) when (e is Win32Exception or InvalidOperationException) { }
     }
 

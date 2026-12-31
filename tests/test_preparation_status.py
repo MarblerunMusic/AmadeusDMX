@@ -209,6 +209,25 @@ def test_status_command_uses_isolated_data_and_reports_missing_files(tmp_path):
     assert not (tmp_path / ".cache").exists()
 
 
+def test_status_command_streams_each_row_without_analysis_imports(tmp_path):
+    files = [str(tmp_path / f"{name}.wav") for name in ("first", "second")]
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "amadeus.audio.preparation_status"],
+        input=json.dumps({"paths": files, "stream": True}), text=True, capture_output=True,
+        env={**os.environ, "AMADEUS_DATA": str(tmp_path)}, check=True, timeout=60,
+    )
+    rows = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [row["path"] for row in rows] == files
+    assert all(row["analysis"] == "error" for row in rows)
+    cold = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; import amadeus.audio.preparation_status; import amadeus.show.edit_song; "
+         "assert 'scipy.signal' not in sys.modules"],
+        capture_output=True, text=True, check=True, timeout=60,
+    )
+    assert not cold.stdout
+
+
 def test_status_command_reports_older_and_incomplete_caches(tmp_path, monkeypatch):
     cache = tmp_path / ".cache"
     monkeypatch.setattr(stems, "STEMS_DIR", cache / "stems")

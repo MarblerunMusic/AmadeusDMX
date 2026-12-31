@@ -614,12 +614,7 @@ class CinematicMixin:
             return
         centre = np.mean([p[0] for p in self.head_pos])
         span = max(np.ptp([p[0] for p in self.head_pos]) / 2, 0.5)
-        side = [
-            self.mover_layouts[j]["side"]
-            if self.program != "timecode" and j in self.mover_layouts
-            else float(np.clip((p[0] - centre) / span, -1, 1))
-            for j, p in enumerate(self.head_pos)
-        ]
+        side = [float(np.clip((p[0] - centre) / span, -1, 1)) for p in self.head_pos]
         deck = float(self.stage.get("deck_m", 0.0))
         stage_point = np.array([self.stage["width_m"] / 2, -0.5, deck + 2.6])  # over the DJ's head, not in their face
         pics = []
@@ -651,8 +646,7 @@ class CinematicMixin:
         fill = np.maximum(np.interp(ts, grid, self.cine_fill), 0.35)
         contour = np.interp(ts, grid, self.cine_contour)
         extent, speed, offset, horizontal, vertical = self._program_mover(j)
-        index = self.mover_layouts[j]["idx"] if j in self.mover_layouts else j
-        az = az + horizontal * extent * fill * 14.0 * np.sin(2 * np.pi * (ts * speed + offset) / 7.0 + index * 0.9)
+        az = az + horizontal * extent * fill * 14.0 * np.sin(2 * np.pi * (ts * speed + offset) / 7.0 + j * 0.9)
         el = el + vertical * extent * fill * 16.0 * (contour - 0.5)
         out = self._direction_v(az, el)
         head_pos = self.head_pos[j]

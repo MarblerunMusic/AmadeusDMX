@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import sqlite3
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,7 @@ from amadeus.library import fixtures as fxlib
 from amadeus.rig import automount, manage, store, templates
 from amadeus.rig import trusses as T
 from amadeus.rig.loader import load_rig_dict
+from tests.test_saved_show_playback import prepared  # noqa: F401
 
 SETS = Path(__file__).parent / "sets"
 
@@ -27,6 +29,9 @@ def config(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "sets", store._Kind(tmp_path / "sets", tmp_path / "active-set", "set"))
     monkeypatch.setattr(store, "rigs", store._Kind(tmp_path / "rigs", tmp_path / "active-rig", "rig"))
     monkeypatch.setattr(store._prepare, "done", False, raising=False)
+    from amadeus.show import saved
+
+    monkeypatch.setattr(saved, "DATABASE", tmp_path / "lighting-shows.sqlite3")
     (tmp_path / "sets").mkdir()
     return tmp_path
 
@@ -36,6 +41,114 @@ def old_style(config, name: str) -> dict:
     doc = json.loads((SETS / f"{name}.json").read_text(encoding="utf-8"))
     shutil.copy(SETS / f"{name}.json", config / "sets" / f"{name}.json")
     return doc
+
+
+@pytest.mark.parametrize("kind", ["set", "rig"])
+def test_lighting_identity_follows_repeated_renames_with_all_revisions(config, prepared, kind):  # noqa: F811
+    from amadeus.audio import edits
+    from amadeus.show import saved
+
+    old_style(config, "small")
+    track = edits.identify(prepared[0])
+    selection = store.Selection(set="small", rig="small")
+    original_id = saved.rig_identifier(selection)
+    first = saved.save(track, original_id, "shared", prepared[3], None)
+    latest = saved.save(track, original_id, "shared",
+                        saved.edit_values(first.data, [0], "shared", {"palette": "cool"}), first.revision)
+    directory = store.sets if kind == "set" else store.rigs
+    directory.rename("small", "next")
+    renamed = store.Selection(set="next" if kind == "set" else "small", rig="next" if kind == "rig" else "small")
+    identity = saved.rig_identifier(renamed)
+    assert saved.load(track, identity, "shared") == latest
+    assert saved.history(track, identity, "shared") == [first]
+    directory.rename("next", "final")
+    final = store.Selection(set="final" if kind == "set" else "small", rig="final" if kind == "rig" else "small")
+    assert saved.rig_identifier(final) == identity
+    assert saved.load(track, identity, "shared") == latest
+    assert "final" in saved.rig_label(json.loads(identity))
+
+
+def test_recreating_a_deleted_venue_does_not_reuse_its_old_lighting(config, prepared):  # noqa: F811
+    from amadeus.audio import edits
+    from amadeus.show import saved
+
+    old_style(config, "small")
+    store.rigs.save("other", store.rigs.load("small"))
+    track = edits.identify(prepared[0])
+    stored = saved.save(track, saved.rig_identifier(store.Selection(set="small", rig="small")),
+                        "shared", prepared[3], None)
+    store.rigs.rename("small", "venue")
+    original_id = saved.rig_identifier(store.Selection(set="small", rig="venue"))
+    store.rigs.delete("venue")
+    store.rigs.save("venue", store.rigs.load("other"))
+    new_id = saved.rig_identifier(store.Selection(set="small", rig="venue"))
+    assert new_id != original_id
+    assert saved.load(track, new_id, "shared") is None
+    assert saved.load(track, original_id, "shared") == stored
+    assert "archived" in saved.rig_label(json.loads(original_id))
+
+
+def test_failed_venue_rename_keeps_configuration_and_saved_lighting(config, prepared, monkeypatch):  # noqa: F811
+    from amadeus.audio import edits
+    from amadeus.show import saved
+
+    old_style(config, "small")
+    track = edits.identify(prepared[0])
+    identifier = saved.rig_identifier(store.Selection(set="small", rig="small"))
+    original = saved.save(track, identifier, "shared", prepared[3], None)
+    before = store.rigs.path("small").read_bytes()
+    def denied(*args):
+        raise PermissionError("file in use")
+    monkeypatch.setattr(Path, "rename", denied)
+    with pytest.raises(PermissionError, match="file in use"):
+        store.rigs.rename("small", "next")
+    assert store.rigs.path("small").read_bytes() == before
+    assert not store.rigs.path("next").exists()
+    assert saved.rig_identifier(store.Selection(set="small", rig="small")) == identifier
+    assert saved.load(track, identifier, "shared") == original
+
+
+def test_legacy_database_rename_preserves_quarantined_bytes(config, prepared):  # noqa: F811
+    from amadeus.audio import edits
+    from amadeus.show import saved
+
+    old_style(config, "small")
+    track = edits.identify(prepared[0])
+    identifier = saved.rig_identifier(store.Selection(set="small", rig="small"))
+    original = saved.save(track, identifier, "shared", prepared[3], None)
+    damaged = b"damaged show bytes"
+    with sqlite3.connect(saved.DATABASE) as db:
+        db.execute("DROP TABLE rig_identity")
+        db.execute("PRAGMA user_version = 1")
+        db.execute("CREATE TABLE damaged (song TEXT, location TEXT, rig TEXT, revision TEXT, data BLOB)")
+        db.execute("INSERT INTO damaged SELECT song, location, rig, 'broken', ? FROM shows", (damaged,))
+    store.rigs.rename("small", "venue")
+    identity = saved.rig_identifier(store.Selection(set="small", rig="venue"))
+    assert saved.load(track, identity, "shared") == original
+    with sqlite3.connect(saved.DATABASE) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == saved.DATABASE_VERSION
+        assert db.execute("SELECT rig, revision, data FROM damaged").fetchall() == [(identity, "broken", damaged)]
+
+
+def test_identity_migration_collision_preserves_both_shows_and_configuration(config, prepared, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from amadeus.audio import edits
+    from amadeus.show import saved
+
+    old_style(config, "small")
+    track = edits.identify(prepared[0])
+    identifier = saved.rig_identifier(store.Selection(set="small", rig="small"))
+    existing = json.dumps(["set-rig", "small", "@occupied"], separators=(",", ":"))
+    original = saved.save(track, identifier, "shared", prepared[3], None)
+    destination = saved.save(track, existing, "shared", prepared[3], None)
+    monkeypatch.setattr(saved.uuid, "uuid4", lambda: SimpleNamespace(hex="occupied"))
+    with pytest.raises(saved.ShowConflict, match="conflicts with existing saved lighting"):
+        store.rigs.rename("small", "venue")
+    assert store.rigs.path("small").exists() and not store.rigs.path("venue").exists()
+    assert saved.rig_identifier(store.Selection(set="small", rig="small")) == identifier
+    assert saved.load(track, identifier, "shared") == original
+    assert saved.load(track, existing, "shared") == destination
 
 
 @pytest.mark.parametrize("name", ["showcase", "zones", "laser-zones", "small"])
@@ -89,6 +202,79 @@ def test_mover_role_settings_belong_to_the_rig_and_survive_an_older_client(confi
     cleared["mover_roles"] = {}
     show.save(cleared)
     assert show.load()["mover_roles"] == {}
+
+
+def test_spotlight_settings_survive_saved_rig_and_older_client(config):
+    old_style(config, "showcase")
+    show = store.Selection(rig="showcase", set="showcase")
+    merged = show.load()
+    merged["spotlight_roles"] = {"primary_spot": {"color": [1, 0.8, 0.6], "brightness": 0.4}}
+    fixture = merged["fixtures"][0]
+    fixture["lighting_role"] = "primary_spot"
+    fixture["spotlight"] = {"target": [2, -1, 1], "brightness": 0.3}
+    show.save(merged)
+    loaded = show.load()
+    assert loaded["spotlight_roles"] == merged["spotlight_roles"]
+    assert loaded["fixtures"][0]["spotlight"] == fixture["spotlight"]
+    assert "spotlight" not in store.sets.load("showcase")["fixtures"][0]
+    loaded.pop("spotlight_roles")
+    show.save(loaded)
+    assert show.load()["spotlight_roles"] == merged["spotlight_roles"]
+
+
+def test_saved_mixed_roles_keep_director_context_and_rendered_output(config, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from amadeus.director import RuleDirector, direct
+    from amadeus.director.prompt import build_prompt
+    from amadeus.engine import Engine, motion
+    from amadeus.rig.groups import director_groups, director_other_groups, director_signature
+    from tests.synthetic import synthetic_analysis
+
+    monkeypatch.setattr(motion, "TRAJ_CACHE", tmp_path / "trajectories")
+    old_style(config, "showcase")
+    show = store.Selection(rig="showcase", set="showcase")
+    merged = show.load()
+    roles = {"sharpy1": "primary_mover", "sharpy2": "secondary_mover", "flat1": "secondary_wash"}
+    merged["fixtures"] = [f for f in merged["fixtures"] if f["id"] in roles]
+    for fixture in merged["fixtures"]:
+        fixture["group"] = "front"
+        fixture["lighting_role"] = roles[fixture["id"]]
+    merged["mover_roles"] = {"secondary_mover": {"range": 0.6, "speed": 0.8, "phase": 2, "style": "mirror"}}
+    merged["groups"] = {"front": {"max": 0.3}, "front (other)": {"max": 0.3}}
+    before = load_rig_dict(merged)
+    show.save(merged)
+    after = load_rig_dict(show.load())
+    context = []
+    for rig in (before, after):
+        groups = director_groups(rig)
+        others = director_other_groups(rig, groups)
+        context.append((director_signature(groups, others),
+                        build_prompt(synthetic_analysis(), 0, [], groups, other_groups=others)))
+    assert context[0] == context[1]
+    assert "flat1: secondary_wash" in context[1][1]
+    assert "secondary_mover movement settings: range 0.6x" in context[1][1]
+
+    a = synthetic_analysis()
+    a.duration = 8.0
+    plan = [replace(d, movement="circle", formation="sync", grouping="unison", head_light="steady",
+                    dynamics="steady", par_base="full") for d in direct(a, RuleDirector(), verbose=False)]
+    engines = [Engine(a, list(plan), rig, real_output=True) for rig in (before, after)]
+    lit = set()
+    for t in (2.0, 4.0, 6.0):
+        outputs = []
+        for engine in engines:
+            _, states = engine.render(t)
+            dmx = bytearray(512)
+            for fixture in engine.rig["fixtures"]:
+                fxlib.patch(dmx, fixture, states)
+                state = states[fixture["id"]]
+                assert state.dimmer <= 0.3 + 1e-9
+                if state.dimmer > 0:
+                    lit.add(fixture["id"])
+            outputs.append(dmx)
+        assert outputs[0] == outputs[1]
+    assert lit == set(roles)
 
 
 def test_a_set_on_a_new_rig_waits_until_mounted(config):

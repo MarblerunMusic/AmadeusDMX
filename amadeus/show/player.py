@@ -30,6 +30,7 @@ async def play(
     http_port: int = 8080,
     ws_port: int = 8765,
     wall_only: bool = False,
+    level: int | None = None,
 ):
     """`artnet_ip`: None = visualiser only, "rig" = the set's output, an IP = that network node."""
     from websockets.asyncio.server import serve
@@ -41,13 +42,17 @@ async def play(
 
         rig = wall_rig(rig)
     sender = open_output(rig, None if artnet_ip == "rig" else artnet_ip) if artnet_ip else None
-    engine = WallEngine(a, plan) if wall_only else Engine(a, plan, rig, real_output=drives_real_lights(sender, rig))
+    engine = WallEngine(a, plan) if wall_only else Engine(
+        a, plan, rig, real_output=drives_real_lights(sender, rig), **({"level": level} if level is not None else {})
+    )
     universes = sorted({f["universe"] for f in rig["fixtures"]})
     period = 1.0 / rig["artnet"]["fps"]
     lead = light_lead(rig)
     real = Realism(rig)
     feed = feedlib.Feed(rig, real, period)
     title = feedlib.track_title(a.path)  # one track on its own: its main drop is the moment (no night to save it for)
+    if engine.program == "timecode":
+        title = "[T-CODE] " + title
     engine.surprise = countdown_drop(a, plan)  # the wall uplighters lean in where the wall counts (engine/uplights.py)
     feed.set_hello(
         feedlib.hello(

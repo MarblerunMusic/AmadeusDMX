@@ -637,18 +637,8 @@ class LightshowMixin(CinematicMixin):
         n = len(self.heads)
         centre = np.mean([p[0] for p in self.head_pos])
         span = max(np.ptp([p[0] for p in self.head_pos]) / 2, 0.5)
-        side = [
-            self.mover_layouts[j]["side"]
-            if self.program != "timecode" and j in self.mover_layouts
-            else float(np.clip((p[0] - centre) / span, -1, 1))
-            for j, p in enumerate(self.head_pos)
-        ]
-        alt = [
-            1.0
-            if (self.mover_layouts[j]["idx"] if self.program != "timecode" and j in self.mover_layouts else j) % 2
-            else -1.0
-            for j in range(n)
-        ]
+        side = [float(np.clip((p[0] - centre) / span, -1, 1)) for p in self.head_pos]
+        alt = [1.0 if j % 2 else -1.0 for j in range(n)]
         candidates = list(self.cine_pictures) + [
             [(s_ * 25, -15.0) for s_ in side],  # a V into the crowd
             [(a_ * 22, -28.0) for a_ in alt],  # crossing, odds against evens
@@ -741,9 +731,8 @@ class LightshowMixin(CinematicMixin):
         amp = np.maximum(np.interp(ts, grid, self.ls_sway_amp[: len(grid)]), fill)
         turns = np.interp(ts, grid, self.ls_sway_turns[: len(grid)])
         extent, speed, offset, horizontal, vertical = self._program_mover(j)
-        index = self.mover_layouts[j]["idx"] if j in self.mover_layouts else j
         phase = 2 * np.pi * (turns * speed + offset / max(self.ls_pulse * SWAY_PULSES[0], 1e-6))
-        az = az + horizontal * extent * amp * SWAY_DEG[0] * np.sin(phase + index * 0.9)
+        az = az + horizontal * extent * amp * SWAY_DEG[0] * np.sin(phase + j * 0.9)
         el = el + vertical * extent * fill * SWAY_DEG[1] * (contour - 0.5)
         out = self._direction_v(az, el)
         head_pos = self.head_pos[j]

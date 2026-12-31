@@ -465,12 +465,16 @@ public sealed partial class Hello
     public string Program { get; init; } = "";
     /// The genre whose house style the plan follows: in a live set the set's genre, which can differ.
     public string Style { get; init; } = "";
+    public IReadOnlyList<string> Genres { get; init; } = [];
+    public IReadOnlyList<SongLightingField> LightingFields { get; init; } = [];
+    public string LiveToken { get; init; } = "";
     /// The pictures on the heads' gobo wheels; a frame's `gobo` points into this list.
     public IReadOnlyList<GoboPicture> Gobos { get; init; } = [];
 
     public static Hello From(JsonElement c) => new()
     {
         Track = J.Ref(c, "track", J.String) ?? "",
+        LiveToken = J.Ref(c, "live_token", J.String) ?? "",
         Duration = J.Val(c, "duration", J.Double) ?? 0,
         Bpm = J.Val(c, "bpm", J.Double) ?? 120,
         Director = J.Ref(c, "director", J.String) ?? "rules",
@@ -486,6 +490,9 @@ public sealed partial class Hello
         Trusses = J.Try(() => J.Ref(c, "trusses", J.ArrayOf(Truss.From))) ?? [],
         Genre = J.Try(() => J.Ref(c, "genre", J.String)) ?? "",
         GenreSource = J.Try(() => J.Ref(c, "genre_source", J.String)) ?? "",
+        Genres = J.Ref(c, "genres", J.ArrayOf(J.String)) ?? [],
+        LightingFields = J.Ref(c, "lighting_fields", J.ArrayOf(e =>
+            new SongLightingField(J.Req(e, "name", J.String), J.Req(e, "choices", J.ArrayOf(J.String))))) ?? [],
         Program = J.Try(() => J.Ref(c, "program", J.String)) ?? "",
         Style = J.Try(() => J.Ref(c, "style", J.String)) ?? "",
         Zones = J.Try(() => J.Ref(c, "zones", J.ArrayOf(Zone.From))) ?? [],
@@ -500,11 +507,13 @@ public sealed partial class Hello
     {
         get
         {
-            var t = DeckPrefix().Replace(Track, "", 1);
+            var timecode = Track.StartsWith("[T-CODE] ", StringComparison.Ordinal);
+            var t = DeckPrefix().Replace(timecode ? Track[9..] : Track, "", 1);
             // NSString.deletingPathExtension: only an extension after the last "/", never a leading dot alone
             var slash = t.LastIndexOf('/');
             var dot = t.LastIndexOf('.');
-            return dot > slash + 1 ? t[..dot] : t;
+            var title = dot > slash + 1 ? t[..dot] : t;
+            return timecode ? "[T-CODE] " + title : title;
         }
     }
 
@@ -628,6 +637,54 @@ public readonly record struct GoboState(int Picture, int Next = -1, float Slide 
 /// One laser beam: direction from the laser, colour and brightness.
 public readonly record struct LaserBeam(Vector3 Dir, Vector3 Color, float Bright);
 
+public sealed record RoomLightLook(Vec3 Color, double Brightness)
+{
+    public static RoomLightLook From(JsonElement c) => new(ReadColor(J.Req(c, "color", J.ArrayOf(J.Double))),
+        J.Req(c, "brightness", J.Double));
+    internal static Vec3 ReadColor(double[] values) => values.Length == 3
+        ? new Vec3(values[0], values[1], values[2]) : throw new JsonException("Room color needs three components.");
+}
+
+public sealed record RoomLightFixture(string Id, bool Valid, Vec3? Color, double? Brightness)
+{
+    public static RoomLightFixture From(JsonElement c) => new(J.Req(c, "id", J.String), J.Req(c, "valid", J.Bool),
+        J.Ref(c, "color", J.ArrayOf(J.Double)) is { } color ? RoomLightLook.ReadColor(color) : null,
+        J.Val(c, "brightness", J.Double));
+}
+
+public sealed record RoomLightStatus(RoomLightLook Shared, IReadOnlyList<RoomLightFixture> Fixtures)
+{
+    public static RoomLightStatus From(JsonElement c) => new(J.Req(c, "shared", RoomLightLook.From),
+        J.Req(c, "fixtures", J.ArrayOf(RoomLightFixture.From)));
+    public bool Equals(RoomLightStatus? other) => other is not null && Shared == other.Shared
+        && Fixtures.SequenceEqual(other.Fixtures);
+    public override int GetHashCode() => HashCode.Combine(Shared, Fixtures.Count);
+}
+
+public sealed record LiveSongSettings
+{
+    public int Deck { get; init; }
+    public string Track { get; init; } = "";
+    public bool Saved { get; init; }
+    public bool Temporary { get; init; }
+    public string? Error { get; init; }
+    public string? Token { get; init; }
+    public bool Timecode { get; init; }
+    public string? GenreChoice { get; init; }
+    public bool LightingTemporary { get; init; }
+
+    public static LiveSongSettings From(JsonElement c) => new()
+    {
+        Deck = J.Req(c, "deck", J.Int), Track = J.Req(c, "track", J.String),
+        Saved = J.Req(c, "saved", J.Bool), Temporary = J.Req(c, "temporary", J.Bool),
+        Error = J.Ref(c, "error", J.String),
+        Token = J.Ref(c, "token", J.String),
+        Timecode = J.Val(c, "timecode", J.Bool) ?? false,
+        GenreChoice = J.Ref(c, "genre_choice", J.String),
+        LightingTemporary = J.Val(c, "lighting_temporary", J.Bool) ?? false,
+    };
+}
+
 /// The show arc (live mode): the night's clock, the stage the music is in, and the knobs
 /// (amadeus/show/arc.py). Every value is 0..1; `Manual` names the knobs the operator holds.
 public sealed record ArcStatus
@@ -679,10 +736,13 @@ public sealed record ArcStatus
     /// Uncle Joe: the uplighting never goes dark (null: an engine without it).
     public bool? UncleJoe { get; init; }
     public bool? ShowBlackout { get; init; }
+    public RoomLightStatus? RoomLights { get; init; }
     /// How many wall uplighters the rig has (Uncle Joe is offered when it has any).
     public int? Uplighters { get; init; }
     /// The operator's show preferences, in order (amadeus/show/prefs.py; null: an engine without them).
     public IReadOnlyList<ShowPref>? Prefs { get; init; }
+    public bool? UseSongSettings { get; init; }
+    public LiveSongSettings? SettingsSong { get; init; }
     /// The tracks being planned again after a change, or the playing track's new plan waiting for the next phrase
     /// (null: nothing on its way).
     public Replan? Replan { get; init; }
@@ -722,7 +782,10 @@ public sealed record ArcStatus
             Level = J.Val(c, "level", J.Int), Levels = J.Val(c, "levels", J.Int),
             UncleJoe = J.Val(c, "uncle_joe", J.Bool), Uplighters = J.Val(c, "uplighters", J.Int),
             ShowBlackout = J.Val(c, "show_blackout", J.Bool),
+            RoomLights = J.Ref(c, "room", RoomLightStatus.From),
             Prefs = J.Ref(c, "prefs", J.ArrayOf(ShowPref.From)),
+            UseSongSettings = J.Val(c, "use_song_settings", J.Bool),
+            SettingsSong = J.Ref(c, "settings_song", LiveSongSettings.From),
             Replan = J.Ref(c, "replan", AmadeusKit.Replan.From),
         };
     }
@@ -737,8 +800,9 @@ public sealed record ArcStatus
         && Manual.SequenceEqual(o.Manual) && Groups == o.Groups && Playing == o.Playing
         && MovementLevel == o.MovementLevel && Hold == o.Hold && Hazers == o.Hazers && Equals(Haze, o.Haze)
         && Timecode == o.Timecode && Lightshow == o.Lightshow && Named == o.Named && Level == o.Level && Levels == o.Levels
-        && UncleJoe == o.UncleJoe && ShowBlackout == o.ShowBlackout && Uplighters == o.Uplighters
+        && UncleJoe == o.UncleJoe && ShowBlackout == o.ShowBlackout && Uplighters == o.Uplighters && RoomLights == o.RoomLights
         && (Prefs is null ? o.Prefs is null : o.Prefs is not null && Prefs.SequenceEqual(o.Prefs)) && Replan == o.Replan
+        && UseSongSettings == o.UseSongSettings && SettingsSong == o.SettingsSong
         && (NamedShows is null ? o.NamedShows is null : o.NamedShows is not null && NamedShows.SequenceEqual(o.NamedShows));
 
     public override int GetHashCode() => HashCode.Combine(Stage, Heat, Elapsed, Manual.Count, Values.Count);

@@ -47,13 +47,14 @@ from amadeus.director.decision import (
     GROUP_NAMES,
     LASER_NAMES,
     LAYER_NAMES,
+    ROLE_NAMES,
     SCREEN_NAMES,
     Decision,
 )
 from amadeus.director.prompt import questions_for
 from amadeus.director.rules import RuleDirector
 from amadeus.director.vocabulary import PALETTES
-from amadeus.rig.groups import signature
+from amadeus.rig.groups import director_signature
 
 NAME = "astra"
 SOURCE = "astra-director"  # its decisions' source ("astra" alone: a phrase of the timecode show it wrote)
@@ -280,7 +281,7 @@ colours, that come back when their music does, and one kept for the climax alone
 """
 
 
-def fixed(questions: list[dict], groups=None, outdoor: bool = False, film: bool = False) -> str:
+def fixed(questions: list[dict], groups=None, outdoor: bool = False, film: bool = False, other_groups=None) -> str:
     """What is asked: the same for every song on a rig, so OpenAI's cache has it for the next one."""
     lines = []
     for q in questions:
@@ -288,10 +289,19 @@ def fixed(questions: list[dict], groups=None, outdoor: bool = False, film: bool 
             lines.append(f"{q['name']}: {q['instructions']}")
             lines += [f"  - {c['value']}: {c['description']}" for c in q["choices"]]
     rig = ""
-    if groups and len(groups) > 1 and not film:
+    if groups and ((len(groups) > 1 and not film) or any(g.get("members") for g in groups)):
         from amadeus.rig.groups import describe as describe_groups
 
-        rig += "\nTHE RIG: groups of moving heads, as the audience sees them:\n" + describe_groups(groups) + "\n"
+        rig += "\nTHE RIG: groups of moving heads, as the audience sees them:\n" + describe_groups(groups)
+        if any(g.get("members") for g in groups):
+            rig += ("\nRoles shape fixture behavior within each physical group. Coordinates are metres: x across "
+                    "the stage, "
+                    "y towards the audience (zero at the stage edge), z up from the floor.")
+        rig += "\n"
+    if other_groups:
+        from amadeus.rig.groups import describe_other_groups
+
+        rig += "\nTHE RIG: " + describe_other_groups(other_groups) + "\n"
     if outdoor and not film:
         rig += "\nIt is an outdoor show: beams into the night sky are a big part of the look.\n"
     parts = [HEAD, BLOCKS, IN_FILM] if film else [HEAD, LOOKS, BLOCKS, IN_LOOKS]
@@ -326,10 +336,11 @@ class AstraDirector:
     name = NAME
 
     def __init__(self, groups=None, lasers=None, screen=False, style=None, theme=None, fog=False, outdoor=False,
-                 film=False):  # fmt: skip
+                 film=False, other_groups=None):  # fmt: skip
         """`film`: a cinematic track. Its program plays every hit itself (engine/cinematic.py); the model gives it the
         phrases, and in each the section, the colours and the intensity."""
         self.groups, self.style, self.outdoor, self.film = groups, style, outdoor, film
+        self.other_groups = other_groups
         self.questions = questions_for(groups, lasers, screen, style, None, fog)  # what its plan may play…
         self.every = [  # …and what is asked, the same for all: every palette (a song gets its own in `of_the_song`)
             {**q, "choices": [{"value": k, "description": p[0]} for k, p in PALETTES.items()]}
@@ -351,7 +362,8 @@ class AstraDirector:
         style = []
         if self.style and not self.film:
             style = [self.style.genre, self.style.text, options_of(self.questions)["palette"]]
-        rig = signature(self.groups or []) if not self.film else ""
+        has_roles = self.other_groups or any(g.get("members") for g in self.groups or [])
+        rig = director_signature(self.groups or [], self.other_groups or []) if not self.film or has_roles else ""
         words = [VERSION, astra.MODEL, EFFORT, what, contract(self.every, self.film), style, rig]
         key = f"{astra.sound_key(path)}|{json.dumps(words, sort_keys=True)}"
         return CACHE / f"director-{hashlib.sha1(key.encode()).hexdigest()}.json"
@@ -370,7 +382,7 @@ class AstraDirector:
         try:
             answer = astra.ask_whole(
                 path,
-                fixed(self.every, self.groups, self.outdoor, self.film),
+                fixed(self.every, self.groups, self.outdoor, self.film, self.other_groups),
                 of_the_song(options_of(self.questions), astra.sound_key(path), self.style, self.film),
                 contract(self.every, self.film),
                 EFFORT,
@@ -440,7 +452,7 @@ class AstraDirector:
         values = {k: v for k, v in look.items() if k in options}
         values |= {c["layer"]: c["value"] for c in said["changes"]}
         values |= {k: said[k] for k in (*PER_BLOCK, *FILM) if k in said}
-        every = ("section", "palette", *LAYER_NAMES, *GROUP_NAMES, *LASER_NAMES, *SCREEN_NAMES, *FOG_NAMES)
+        every = ("section", "palette", *LAYER_NAMES, *GROUP_NAMES, *ROLE_NAMES, *LASER_NAMES, *SCREEN_NAMES, *FOG_NAMES)
         for name in ("section", "palette") if self.film else every:
             if values.get(name) in options.get(name, ()):  # (a change's value is free text in the contract)
                 setattr(d, name, values[name])

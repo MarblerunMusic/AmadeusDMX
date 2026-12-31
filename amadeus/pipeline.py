@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import os
 import threading
 import time
@@ -32,7 +34,7 @@ from amadeus.director.themes import theme_of
 from amadeus.director.timecode import NAME as TIMECODE
 from amadeus.director.timecode import VERSION as TIMECODE_VERSION
 from amadeus.director.timecode import TimecodeDirector
-from amadeus.rig.groups import has_smoke, head_groups, laser_list, signature
+from amadeus.rig.groups import director_groups, director_other_groups, director_signature, has_smoke, laser_list
 
 CACHE = paths.CACHE
 
@@ -130,6 +132,36 @@ def _parts(a, d, partly):
     return lambda said, until: partly(until, lambda analysis=None: make(said, analysis))
 
 
+def _configure_analysis(wav: Path, director: str, a, style_genre=None):
+    """Apply the lighting grid and style without reading or generating a plan."""
+    from amadeus.audio import vdj_grid
+
+    a = vdj_grid.detected(a)
+    if vdj_grid.lighting_enabled():
+        imported = vdj_grid.find(Path(wav), a.duration)
+        if imported.grid is not None:
+            try:
+                a = vdj_grid.for_lighting(a, imported.grid)
+                print("  Lighting beatgrid: VirtualDJ", flush=True)
+            except ValueError as exc:
+                print(f"  VirtualDJ beatgrid unavailable: {exc}; using Amadeus analysis", flush=True)
+        elif imported.status != "missing":
+            print(f"  VirtualDJ beatgrid unavailable ({imported.status}); using Amadeus analysis", flush=True)
+    if director in (LIGHTSHOW, TIMECODE):
+        if a.hits is None:
+            from amadeus.audio import hits
+
+            a.hits = hits.aligned(hits.load_or_detect(a.path), a.onsets)
+    elif a.genre == CINEMATIC and director != ASTRA:
+        director = CINEMATIC
+    film = director == ASTRA and a.genre == CINEMATIC
+    programmed = film or director in (CINEMATIC, LIGHTSHOW, TIMECODE)
+    genre = style_genre(a) if callable(style_genre) else (style_genre or a.genre)
+    style = style_for(genre, getattr(a, "genre_facts", None)) if not programmed else None
+    a.style = style.genre if style else ""
+    return a, director, film, programmed, style
+
+
 def get_plan(
     wav: Path,
     director: str,
@@ -143,6 +175,7 @@ def get_plan(
     analysis=None,
     partly=None,
     listen: bool = False,
+    genre_override: str | None = None,
 ):
     """Analysis + plan for a track. With a rig of several head groups, the director also decides how the
     groups work together (and the plan is cached per group layout).
@@ -161,41 +194,40 @@ def get_plan(
     all there yet, the plan is made from the saved answer when it is."""
     director = normalize_director(director)
     a = _uncut(analysis) if analysis is not None else analyze(wav, CACHE, tempo=tempo)
-    from amadeus.audio import vdj_grid
+    if hasattr(a, "_live_genre_base"):
+        a = copy.copy(a)
+        a.genre, a.genre_source, a.genre_facts = a._live_genre_base
+        del a._live_genre_base
+        del a._live_genre_choice
+    if genre_override is not None:
+        from amadeus.audio import genre
 
-    a = vdj_grid.detected(a)
-    if vdj_grid.lighting_enabled():
-        imported = vdj_grid.find(Path(wav), a.duration)
-        if imported.grid is not None:
-            try:
-                a = vdj_grid.for_lighting(a, imported.grid)
-                print("  Lighting beatgrid: VirtualDJ", flush=True)
-            except ValueError as exc:
-                print(f"  VirtualDJ beatgrid unavailable: {exc}; using Amadeus analysis", flush=True)
-        elif imported.status != "missing":
-            print(f"  VirtualDJ beatgrid unavailable ({imported.status}); using Amadeus analysis", flush=True)
-    if director in (LIGHTSHOW, TIMECODE):  # switched on by hand: a show piece, for any track
-        if a.hits is None:
-            from amadeus.audio import hits
-
-            a.hits = hits.aligned(hits.load_or_detect(a.path), a.onsets)
-    elif a.genre == CINEMATIC and director != ASTRA:  # a program of its own: the hits are the show
-        director = CINEMATIC
-    film = director == ASTRA and a.genre == CINEMATIC  # (the same program, Astra's phrases and colours)
-    programmed = film or director in (CINEMATIC, LIGHTSHOW, TIMECODE)
-    genre = style_genre(a) if callable(style_genre) else (style_genre or a.genre)
-    style = style_for(genre, getattr(a, "genre_facts", None)) if not programmed else None
-    a.style = style.genre if style else ""
+        if genre_override not in genre.GENRES:
+            raise ValueError("Choose a supported song genre.")
+        a = copy.copy(a)
+        a._live_genre_base = (a.genre, a.genre_source, getattr(a, "genre_facts", {}))
+        a._live_genre_choice = genre_override
+        a.genre, a.genre_source, a.genre_facts = genre_override, "you", {}
+    a, director, film, programmed, style = _configure_analysis(wav, director, a, style_genre)
     theme = theme_of(wav) if not programmed else None
-    groups = head_groups(rig) if rig else []
-    lasers = laser_list(rig) if rig else []
+    from amadeus.show.room import without_room
+
+    played_rig = without_room(rig) if rig else None
+    groups = director_groups(played_rig) if played_rig else []
+    other_groups = director_other_groups(played_rig, groups) if played_rig else []
+    from amadeus.director import role_looks
+
+    role_fields = role_looks.describe(played_rig) if played_rig else {}
+    lasers = laser_list(played_rig) if played_rig else []
     screen = bool(rig and rig.get("screen"))
-    fog = has_smoke(rig) if rig else False
+    fog = has_smoke(played_rig) if played_rig else False
     outdoor = bool(rig and rig.get("stage", {}).get("outdoor"))
     layout = "-".join(
         x
         for x in (
-            signature(groups),
+            director_signature(groups, other_groups),
+            "roles" + hashlib.sha1(json.dumps(role_fields, sort_keys=True).encode()).hexdigest()[:12]
+            if role_fields else None,
             f"l{len(lasers)}" if lasers else None,
             "scr" if screen else None,
             "fog" if fog else None,
@@ -217,7 +249,7 @@ def get_plan(
                 recut(a, [d.start for d in plan])
             return a, plan
     if director == ASTRA:  # (an experiment: one answer for the whole song, by ear)
-        d = AstraDirector(groups, lasers, screen, style, theme, fog, outdoor, film)
+        d = AstraDirector(groups, lasers, screen, style, theme, fog, outdoor, film, other_groups)
         if saved_only and not d.cache_file(Path(a.path)).exists():
             return a, None
         if listen:
@@ -244,6 +276,8 @@ def get_plan(
             theme=theme,
             fog=fog,
             outdoor=outdoor,
+            other_groups=other_groups,
+            role_fields=role_fields,
         )
     elif director == ASTRA:
         d.partly = _parts(a, d, partly) if partly is not None else None
@@ -261,9 +295,12 @@ def get_plan(
             theme=theme,
             fog=fog,
             outdoor=outdoor,
+            other_groups=other_groups,
+            role_fields=role_fields,
         )
     else:
         d = RuleDirector(groups, lasers, screen, style, theme, fog, outdoor)
+        d.role_fields = role_fields
     if isinstance(d, OllamaDirector):
         with LOCAL_MODEL:
             plan = direct(a, d, cancel=cancel, progress=progress)

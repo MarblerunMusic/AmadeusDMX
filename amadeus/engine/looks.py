@@ -339,35 +339,15 @@ class LooksMixin:
         return "solo" if d.grouping == "solo" and len(self.head_pairs) >= 2 else "unison"
 
     def _featured(self, d: Decision, j: int) -> bool:
-        from amadeus.engine import mover_roles
-
-        role = self.head_fx[j][0].get("lighting_role")
-        if isinstance(role, str) and role in mover_roles.ROLES:
-            return role == mover_roles.leader(self.mover_roles, self.mover_settings, d.phrase)
         if not self.multi:  # one group: the solo goes round the pairs, a phrase each
             return self.heads[j]["id"] in self.head_pairs[d.phrase % len(self.head_pairs)]
         hg = self.hgroup[j]
         return d.featured in (hg["cls"], hg["name"])
 
-    def _mover_decision(self, d: Decision, j: int) -> Decision:
-        from amadeus.engine import mover_roles
-
-        role = self.head_fx[j][0].get("lighting_role")
-        if isinstance(role, str) and role in mover_roles.ROLES:
-            return self._mover_looks.get(id(d), d)
-        return d
-
-    def _fixture_grouping(self, d: Decision, j: int) -> str:
-        d = self._mover_decision(d, j)
-        if j in self.mover_layouts and len(self.mover_roles) > 1:
-            return "unison" if d.movement == "bed" else d.grouping
-        return self._grouping(d)
-
     def _role(self, d: Decision, j: int) -> dict:
         """What head j does in this decision: its movement/formation and the scope its formation is
         measured in (the whole rig, or its own group)."""
-        d = self._mover_decision(d, j)
-        grouping = self._fixture_grouping(d, j)
+        grouping = self._grouping(d)
         mv, f = d.movement, d.formation
         if grouping == "split" and not self._featured(d, j):
             mv, f = d.movement2, d.formation2
@@ -382,18 +362,29 @@ class LooksMixin:
             independent = assigned != "primary_mover" and mover_roles.style(config, d.phrase) == "independent"
             if assigned == "primary_mover" and lead == "secondary_mover":
                 independent = True
-            if independent:
+            if independent and not (grouping == "solo" and not self._featured(d, j)):
                 mv, f = (
                     (d.movement2, d.formation2)
-                    if d.movement2 not in ("", "still", d.movement)
-                    else (("sweep" if d.movement == "circle" else "circle"), d.formation)
+                    if d.movement2 not in ("", "still", mv)
+                    else (("sweep" if mv == "circle" else "circle"), f)
                 )
-            else:
-                mv, f = d.movement, d.formation
-            layout = dict(self.mover_layouts[j])
-            if grouping == "individual":
-                layout["phase"], layout["seed"] = ((j * 0.618034) % 1.0) * 8.0, j + 1
-            return {"movement": mv, "formation": f, **layout}
+            from amadeus.director.decision import ROLE_MOVEMENTS
+
+            choice = getattr(d, {"secondary_mover": "secondary_movement",
+                                 "tertiary_mover": "tertiary_movement"}.get(assigned, ""), "inherit")
+            coordinated = d.movement in ("bed", "pour", "interleave", "twister", "tilt_wave")
+            if (
+                config.style in ("auto", "independent") and choice in ROLE_MOVEMENTS and choice != "inherit"
+                and not coordinated and not (grouping == "solo" and not self._featured(d, j))
+            ):
+                mv = choice
+        overrides = (self.plan[d.phrase] if d.role_scope else d).role_looks.get(assigned, {}) \
+            if isinstance(assigned, str) else {}
+        if not (grouping == "solo" and not self._featured(d, j)):
+            if "movement" in overrides:
+                mv = d.movement
+            if "formation" in overrides:
+                f = d.formation
         hg = self.hgroup[j]
         k, m = hg["k"], hg["m"]
         own = (k / max(m - 1, 1)) * 2 - 1 if m > 1 else 0.0
@@ -466,7 +457,10 @@ class LooksMixin:
         anchor = max([i - i % hold, *(k for k in self.drop_idx if i - i % hold < k <= i)])
         if not 0 <= anchor < len(self.plan):
             return self._favourite_palette(i, d.palette)
-        return self._favourite_palette(anchor, self.plan[anchor].palette)
+        from amadeus.director.role_looks import effective
+
+        held = effective(self.plan[anchor], d.role_scope) if d.role_scope else self.plan[anchor]
+        return self._favourite_palette(anchor, held.palette)
 
     def _favourite_palette(self, i: int, palette: str) -> str:
         """Phrase i's palette, leaning to the favourite colours marked on the rig's colour wheels: a phrase whose
@@ -825,11 +819,11 @@ class LooksMixin:
         else:
             v = stab_env(self.stab_t, self.stab_s, t)
         col = (1.0, 1.0, 1.0) if d.section == "drop" and d.intensity >= 3 else accent
-        dark = self._dark_heads(d)  # heads the look keeps dark stay dark on the stabs too
+        dark = self._dark_heads(d, set(out))  # heads the look keeps dark stay dark on the stabs too
         if d.movement == "bed":  # the bed's beams stay on: a head flashing on the stabs would tear a hole in it
             dark = dark | {e["id"] for e in self.heads}
         for eid in players or lights:
-            if eid in dark:
+            if eid in dark or eid not in out:
                 continue
             s = out[eid]
             if solo or eid in self.seq_played:  # (a sequence's light: the stabs over its turns, not instead)
@@ -838,22 +832,24 @@ class LooksMixin:
             else:
                 s.dimmer, (s.r, s.g, s.b), s.white = v, col, 0.0
 
-    def _dark_heads(self, d: Decision) -> set[str]:
+    def _dark_heads(self, d: Decision, only: set[str] | None = None) -> set[str]:
         """The heads this look keeps dark: all of them while the pars carry the look alone, the others in a solo."""
         if d.movement == "bed":  # (its beams are always on)
             return set()
         if d.head_light == "off" and self.pars:
-            return {e["id"] for e in self.heads}
+            return {e["id"] for e in self.heads if only is None or e["id"] in only}
         # an interleave's heads play their own ping-pong: the dark half stays dark (a row of bars: its line)
         own = {
             e["id"]
             for j, e in enumerate(self.heads)
-            if j not in self.row_cell and self._role(d, j)["movement"] == "interleave"
+            if (only is None or e["id"] in only)
+            and j not in self.row_cell and self._role(d, j)["movement"] == "interleave"
         }
         return own | {
             e["id"]
             for j, e in enumerate(self.heads)
-            if self._fixture_grouping(d, j) == "solo" and not self._featured(d, j)
+            if (only is None or e["id"] in only)
+            and self._grouping(d) == "solo" and not self._featured(d, j)
         }
 
     def _break_at(self, t: float):
@@ -1076,14 +1072,16 @@ class LooksMixin:
             cache[key] = {eid: r for r, eid in enumerate(sorted(xs, key=lambda e: xs[e]))}
         return cache[key]
 
-    def _wash_background_colours(self, t: float):
+    def _wash_background_colours(self, t: float, role: str = ""):
         """Average recent phrase colours over a rolling window, including across short phrases."""
         left, right = t - WASH_COLOUR_WINDOW, t
         k = max(0, bisect.bisect_right(self.starts, left) - 1)
         total = np.zeros((2, 3))
         while left < right:
             end = min(right, self.starts[k + 1]) if k + 1 < len(self.starts) else right
-            cols = self._colours(self.plan[k])
+            from amadeus.director.role_looks import effective
+
+            cols = self._colours(effective(self.plan[k], role) if role else self.plan[k])
             total += np.asarray((cols[0], cols[2 % len(cols)])) * max(0.0, end - left)
             left = end
             if k + 1 < len(self.starts):
@@ -1122,6 +1120,22 @@ class LooksMixin:
                 st.white *= self.rig["safety"]["master"]
 
     def _scene(self, d: Decision, t: float) -> dict[str, State]:
+        from amadeus.director.role_looks import effective
+
+        overrides = []
+        for role, values in d.role_looks.items():
+            ids = self.look_role_ids.get(role)
+            if not ids or all(name == "enabled" or value == getattr(d, name) for name, value in values.items()):
+                continue
+            overrides.append((role, ids))
+        only = self.look_ids - set().union(*(ids for _, ids in overrides)) if overrides else None
+        states = self._scene_shared(d, t, only=only)
+        for role, ids in overrides:
+            chosen = self._scene_shared(effective(d, role), t, only=ids)
+            states.update({eid: chosen[eid] for eid in ids})
+        return states
+
+    def _scene_shared(self, d: Decision, t: float, *, only: set[str] | None = None) -> dict[str, State]:
         """Render one look from its layers: par base, par accent, trigger, head light/colour, dynamics."""
         cols = self._colours(d)
         base, accent = cols[0], cols[2 % len(cols)]
@@ -1156,6 +1170,8 @@ class LooksMixin:
         pairs = next(iter(self.par_pair.values()))[1] if self.par_pair else 1
         sparkle = (hits * 7 + 3) % max(pairs, 1)
         for f in self.pars:
+            if only is not None and f["id"] not in only:
+                continue
             secondary = self.wash_roles.get(f["id"]) == "secondary_wash"
             par_base, par_accent = (accent, base) if secondary else (base, accent)
             par_cols = cols[2:] + cols[:2] if secondary else cols
@@ -1247,15 +1263,16 @@ class LooksMixin:
             env, hit = self._note(head_trig, t)
         rank, nh = self._x_rank(self.heads), len(self.heads)
         for j, f in enumerate(self.heads):
+            if only is not None and f["id"] not in only:
+                continue
             secondary = self.wash_roles.get(f["id"]) == "secondary_wash"
             head_base, head_accent = (accent, base) if secondary else (base, accent)
             head_cols = cols[2:] + cols[:2] if secondary else cols
-            fixture_d = self._mover_decision(d, j)
-            fixture_grouping = self._fixture_grouping(fixture_d, j)
+            fixture_grouping = self._grouping(d)
             head_pattern = pattern if fixture_grouping == "unison" else "all"
             role = self._role(d, j)
             hc = d.head_color
-            if fixture_grouping == "split" and f["id"] not in self.wash_roles and not self._featured(fixture_d, j):
+            if fixture_grouping == "split" and f["id"] not in self.wash_roles and not self._featured(d, j):
                 hc = {"base": "accent", "white": "accent", "accent": "base"}.get(hc, hc)
             cv = self.colour_variety
             step = bar // 4 if cv is not None and cv < 0.5 else bar  # little colour variety: a slower cycle
@@ -1332,14 +1349,14 @@ class LooksMixin:
                 trig = d.trigger if head_trig == "same" else head_trig
                 line = self._row_light(d, t, j, hl, trig, hit, head_pattern, rank[f["id"]])
                 dim, lined = (dim, False) if line is None else (line, True)
-            layer = self._layer(fixture_d, j) if own_light != "interleave" else None  # (its halves are its layers)
+            layer = self._layer(d, j) if own_light != "interleave" else None  # (its halves are its layers)
             if layer == "base":  # a soft carpet of light in the base colour, under the accents
                 glow = getattr(d, "base_glow", "low")
                 dim = {"low": 0.18, "medium": 0.35}.get(glow, 0.1 + 0.35 * float(self.breath[self._frame(t)]))
                 col = head_base
             elif layer == "accent" and hc == "base" and f["id"] not in self.wash_roles:
                 col = head_accent
-            if fixture_grouping == "solo" and not self._featured(fixture_d, j):
+            if fixture_grouping == "solo" and not self._featured(d, j):
                 dim = 0.0  # the others wait dark: one beam in the room
             elif fixture_grouping == "chase":  # one group lit per beat, in turn
                 dim *= 1.0 if beat % max(len(self.groups), 1) == self.hgroup[j]["g"] else 0.12
@@ -1378,7 +1395,7 @@ class LooksMixin:
             needles = self._bed_needles(d, j) if bed else None
             if needles:
                 st.fx = "gobo"
-            featured = self._featured(fixture_d, j) if fixture_grouping in ("split", "solo") else None
+            featured = self._featured(d, j) if fixture_grouping in ("split", "solo") else None
             st.zoom = self._head_zoom(d, f["id"], role, layer, featured, progress)
             group = self._gobo_turn(j, d.gobo_style)
             st.gobo = group[(d.phrase + bar // 4) % len(group)] - 1  # next gobo of the style every four bars
@@ -1406,17 +1423,21 @@ class LooksMixin:
             out[f["id"]] = st
 
         self._sequence_states(d, t, out, cols)  # neighbours taking turns (engine/sequence.py); under the accents
-        self._laser_states(d, t, out, env, acc_env, beat, phase, cols, base, accent, bar)
-        self._blinder_states(d, t, out, acc_env)
-        self._strobe_states(d, t, out, acc_env, base, accent)
+        if only is None or not d.role_scope:
+            self._laser_states(d, t, out, env, acc_env, beat, phase, cols, base, accent, bar)
+            self._blinder_states(d, t, out, acc_env)
+            self._strobe_states(d, t, out, acc_env, base, accent)
         if getattr(d, "special", "off") == "stars":
             self._stars(d, t, out)
         self._accents(d, t, out, accent)
         self._uplight_states(d, t, out)  # (engine/uplights.py: their level is the phrase's, set just below)
+        self.spotlights.prepare(self, d, t, out)
         if self.wash_gradient:
-            background, contrast = self._wash_background_colours(t)
+            background, contrast = self._wash_background_colours(t, d.role_scope)
             for fid, position in self.wash_gradient.items():
-                st = out[fid]
+                st = out.get(fid)
+                if st is None:
+                    continue
                 st.r, st.g, st.b = _lerp(background, contrast, position * 0.5)
                 st.dimmer *= TERTIARY_WASH_LEVEL
                 st.white *= TERTIARY_WASH_LEVEL

@@ -28,7 +28,6 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-from scipy import signal
 from scipy.ndimage import maximum_filter1d, median_filter
 
 from amadeus import paths, system
@@ -59,6 +58,8 @@ class Hits:
 
 def _bands(path: Path):
     """Per frame, the log energy (dB) of each band, and the frame rate (as the analysis: 24 kHz, hop 512)."""
+    from scipy import signal
+
     info = sf.info(str(path))
     factor = 2 if info.samplerate >= 44100 else 1
     sr = info.samplerate // factor

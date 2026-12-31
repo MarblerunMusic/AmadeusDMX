@@ -51,6 +51,7 @@ public sealed class NightCard(AppModel model, bool docked = false)
     ArcStatus? Arc => model.Feed.Arc;
 
     void Send(Dictionary<string, object> message) => model.Feed.Send(message);
+    void SendSettings(Dictionary<string, object> message) => Send(ArcMessage.ForSong(message, Arc?.SettingsSong));
 
     public FrameworkElement Build()
     {
@@ -119,7 +120,7 @@ public sealed class NightCard(AppModel model, bool docked = false)
     {
         if (Arc is not { } arc || _card is null) return;
         if (_wasStandingBy is { } before && before != arc.StandingBy) _nightOpen = null;   // started or ended: the setup follows the night again
-        var shape = $"{Open}|{_knobsOpen}|{_hazeOpen}|{NightOpen(arc)}|{arc.On}|{arc.ShowBlackout is not null}|{arc.Hazers > 0}|{arc.Uplighters > 0 && arc.UncleJoe is not null}|{_songsOpen}|{(model.Feed.TimecodeSongs is { } ts ? string.Join(",", ts) : "none")}|{arc.Level is not null}|{arc.Levels}|{string.Join(",", (arc.Prefs ?? []).Select(p => $"{p.Name}={string.Join("/", p.Steps)}"))}|{string.Join(",", (arc.NamedShows ?? []).Select(n => $"{n.Key}={n.Title}={n.Genre}"))}|{string.Join(",", arc.Stages.Select(s => string.Join("=", s)))}|{string.Join(",", arc.Events.Select(e => string.Join("=", e)))}";
+        var shape = $"{Open}|{_knobsOpen}|{_hazeOpen}|{NightOpen(arc)}|{arc.On}|{arc.ShowBlackout is not null}|{arc.RoomLights is not null}|{arc.UseSongSettings is not null}|{arc.Hazers > 0}|{arc.Uplighters > 0 && arc.UncleJoe is not null}|{_songsOpen}|{(model.Feed.TimecodeSongs is { } ts ? string.Join(",", ts) : "none")}|{arc.Level is not null}|{arc.Levels}|{string.Join(",", (arc.Prefs ?? []).Select(p => $"{p.Name}={string.Join("/", p.Steps)}"))}|{string.Join(",", (arc.NamedShows ?? []).Select(n => $"{n.Key}={n.Title}={n.Genre}"))}|{string.Join(",", arc.Stages.Select(s => string.Join("=", s)))}|{string.Join(",", arc.Events.Select(e => string.Join("=", e)))}";
         if (shape != _shape)
         {
             _shape = shape;
@@ -179,6 +180,7 @@ public sealed class NightCard(AppModel model, bool docked = false)
         _body.Children.Add(ReplanLine());
         _body.Visible(_body.Children.Count > 0);
         if (!Open) return;
+        if (arc.RoomLights is not null) _body.Children.Add(new RoomPanel(model).Build());
         // live: what is touched during the night
         if (arc.Hazers > 0)
         {
@@ -194,11 +196,11 @@ public sealed class NightCard(AppModel model, bool docked = false)
         // taste, changed now and then: open, a section each
         if (arc.Prefs is { Count: > 0 } prefs)
         {
+            if (arc.UseSongSettings is not null) _body.Children.Add(SongSettingsRow());
             _body.Children.Add(PrefsRows(prefs));
             _body.Children.Add(UI.Divider());
         }
         _body.Children.Add(SectionTitle(L("Show")));
-        if (arc.Lightshow is not null) _body.Children.Add(LightshowRow(arc));
         if (model.Feed.TimecodeSongs is { } songs)
             _body.Children.Add(Fold(L("Timecode Songs"), "metronome", _ => Night.TimecodeSongsSummary(songs), _ => false,
                 _songsOpen, () => { _songsOpen = !_songsOpen; Defaults.Standard.Set("nightCardSongsOpen", _songsOpen); },
@@ -330,13 +332,6 @@ public sealed class NightCard(AppModel model, bool docked = false)
     // MARK: the songs that play as a timecode show, each switched on at its deck: which have their show for this set
     // on this rig, and off again here (also for a song on no deck)
 
-    UIElement LightshowRow(ArcStatus arc)
-    {
-        var toggle = UI.Toggle(L("Timecode Show"), arc.Lightshow == true, v => Send(ArcMessage.Lightshow(v)));
-        _updates.Add(a => toggle.SetOn(a.Lightshow == true));
-        return toggle.Tooltip(L("Every track written as a timecode show and saved, until you switch it off"));
-    }
-
     UIElement TimecodeSongs(IReadOnlyList<TimecodeSong> songs)
     {
         if (songs.Count == 0)
@@ -361,11 +356,15 @@ public sealed class NightCard(AppModel model, bool docked = false)
         var icon = UI.Icon("flame").Frame(width: 18);
         var status = UI.Text("", Font.Caption);
         var levels = Enumerable.Range(1, Math.Max(arc.Levels ?? 5, 1)).ToList();
-        var picker = UI.Segmented(levels, arc.Level ?? 2, l => l.ToString(), l => Send(ArcMessage.Level(l)));
+        var picker = UI.Segmented(levels, arc.Level ?? 2, l => l.ToString(), l => SendSettings(ArcMessage.Level(l)));
         _updates.Add(a =>
         {
             var level = a.Level ?? 2;
-            foreach (var b in picker.Children.OfType<ToggleButton>()) b.IsChecked = b.Tag is int t && t == level;
+            foreach (var b in picker.Children.OfType<ToggleButton>())
+            {
+                b.IsEnabled = !Night.SongSettingsRest(a);
+                b.IsChecked = b.Tag is int t && t == level;
+            }
             status.Text = a.Ambience && a.Timecode != true ? L("Rests while Ambience is on") : Night.LevelStatus(level);
             var tint = level > 2 ? Tint.Brush(Tint.Orange) : Theme.Brush("TextFillColorSecondaryBrush");
             status.Foreground(tint);
@@ -402,25 +401,51 @@ public sealed class NightCard(AppModel model, bool docked = false)
     // MARK: the operator's show preferences (amadeus/show/prefs.py): their taste for the whole night, a row of
     // buttons each, Auto the show's own way. The arc still turns the night within them. Not in a timecode show.
 
+    UIElement SongSettingsRow()
+    {
+        var check = new CheckBox { Content = L("Use each song's saved settings"), IsChecked = Arc?.UseSongSettings == true };
+        var updating = false;
+        check.Checked += (_, _) => { if (!updating) Send(ArcMessage.UseSongSettings(true)); };
+        check.Unchecked += (_, _) => { if (!updating) Send(ArcMessage.UseSongSettings(false)); };
+        var restore = UI.Link(L("Restore song settings"), () => SendSettings(ArcMessage.RestoreSongSettings()));
+        var status = UI.Text("", Font.Caption).Secondary().Wrap().Leading();
+        _updates.Add(a =>
+        {
+            updating = true;
+            check.IsChecked = a.UseSongSettings == true;
+            updating = false;
+            restore.Visible(a.UseSongSettings == true && !Night.SongSettingsRest(a)
+                && a.SettingsSong is { Saved: true } song && (song.Temporary || song.Error is not null));
+            status.Text = Night.SongSettingsStatus(a);
+            status.Foreground(a.SettingsSong?.Error is not null ? Tint.Brush(Tint.Orange)
+                : Theme.Brush("TextFillColorSecondaryBrush"));
+        });
+        return UI.VStack(4, check, restore.Leading(), status).Tooltip(Night.SongSettingsHelp);
+    }
+
     UIElement PrefsRows(IReadOnlyList<ShowPref> prefs)
     {
         // the section's heading; Back to Auto stands at its right while a preference is changed
-        var back = UI.Link(L("Back to Auto"), () => Send(ArcMessage.Prefs((Arc?.Prefs ?? prefs).ToDictionary(p => p.Name, p => p.Default))));
+        var back = UI.Link(L("Back to Auto"), () => SendSettings(ArcMessage.Prefs((Arc?.Prefs ?? prefs).ToDictionary(p => p.Name, p => p.Default))));
         var header = UI.HStack(6, SectionTitle(L("Preferences")), UI.Spacer(), back);
         var stack = UI.VStack(12, header);
-        _updates.Add(a => back.Visible((a.Prefs ?? []).Any(p => !p.IsDefault)));
+        _updates.Add(a => { back.Visible((a.Prefs ?? []).Any(p => !p.IsDefault)); back.IsEnabled = !Night.SongSettingsRest(a); });
         foreach (var pref in prefs)
         {
             var name = pref.Name;
             var icon = UI.Icon(name switch { "movement" => "wind", "sequencing" => "square.grid.3x3", "ambience" => "moon.haze", _ => "slider.horizontal.3" }).Frame(width: 18);
             var status = UI.Text("", Font.Caption).Secondary();
             var picker = UI.Segmented(pref.Steps, pref.Value, Night.PrefStep,
-                v => Send(ArcMessage.Prefs(new Dictionary<string, string> { [name] = v })));
+                v => SendSettings(ArcMessage.Prefs(new Dictionary<string, string> { [name] = v })));
             _updates.Add(a =>
             {
                 if (a.Prefs?.FirstOrDefault(p => p.Name == name) is not { } now) return;
-                foreach (var b in picker.Children.OfType<ToggleButton>()) b.IsChecked = b.Tag is string t && t == now.Value;
-                status.Text = Night.PrefStatus(now, a.Timecode == true, a.Ambience);
+                foreach (var b in picker.Children.OfType<ToggleButton>())
+                {
+                    b.IsEnabled = !Night.SongSettingsRest(a);
+                    b.IsChecked = b.Tag is string t && t == now.Value;
+                }
+                status.Text = Night.PrefStatus(now, Night.SongSettingsRest(a), a.Ambience);
                 icon.Foreground(now.IsDefault ? Theme.Brush("TextFillColorSecondaryBrush") : Theme.Brush("AccentFillColorDefaultBrush"));
             });
             var title = UI.Text(Night.PrefTitle(name), Font.Callout).Bold().Frame(width: 86);

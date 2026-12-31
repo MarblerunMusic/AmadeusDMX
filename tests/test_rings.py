@@ -93,6 +93,15 @@ def test_fan_is_a_crown_of_beams_out_of_the_circle(show):
     assert len({round(a) for a in az.values()}) == len(az)  # every head its own direction
 
 
+def test_neutral_mover_role_keeps_ring_fan_geometry(show, monkeypatch):
+    _, plan, k, e = show
+    d = replace(plan[k], movement="sweep", formation="fan", aim="sky", grouping="unison", move_clock="beat")
+    ts = np.array([d.start + 1.0, d.start + 2.0])
+    before = e._head_dir_v(d, ts, 0)
+    monkeypatch.setitem(e.head_fx[0][0], "lighting_role", "primary_mover")
+    assert np.allclose(e._head_dir_v(d, ts, 0), before)
+
+
 def test_focus_is_a_cone_and_cross_a_twister(show):
     _, plan, k, e = show
     ts = np.array([plan[k].start + 1.0])

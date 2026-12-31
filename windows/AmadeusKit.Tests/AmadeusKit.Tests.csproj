@@ -22,6 +22,7 @@
     <!-- the Show and Engine pages' words, numbers and messages (pure C#) -->
     <Compile Include="..\AmadeusDMX\Show\ShowLogic.cs" Link="App\ShowLogic.cs" />
     <Compile Include="..\AmadeusDMX\Shared\Formatting.cs" Link="App\Formatting.cs" />
+    <Compile Include="..\AmadeusDMX\Songs\SongLightingLayout.cs" Link="App\SongLightingLayout.cs" />
     <!-- the rig editor's model, undo and self test, from the app (no WinUI: tested here), with the stage's input -->
     <Compile Include="..\AmadeusDMX\Rig\Editor\StageEditing.cs" Link="App\Rig\StageEditing.cs" />
     <Compile Include="..\AmadeusDMX\Rig\Editor\UndoManager.cs" Link="App\Rig\UndoManager.cs" />

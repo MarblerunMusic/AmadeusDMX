@@ -27,6 +27,7 @@ of their own named after the model; a hand-made group of only that model is the 
 from __future__ import annotations
 
 import hashlib
+import json
 
 import numpy as np
 
@@ -314,15 +315,137 @@ def classes(groups: list[dict]) -> list[str]:
     return seen
 
 
+ORGANIZATIONAL_ROLES = frozenset(("default", "effect", "laser", "strobe", "blinder"))
+
+
+def _has_roles(rig: dict) -> bool:
+    return any(
+        isinstance(role := f.get("lighting_role"), str) and role and role not in ORGANIZATIONAL_ROLES
+        and not f.get("_unplaced")
+        for f in rig["fixtures"]
+    )
+
+
+def _member(rig: dict, fixture: dict, elements: list[dict]) -> dict:
+    role = fixture.get("lighting_role")
+    positions = [geometry.position(rig, element, fixture) for element in elements]
+    return {
+        "id": fixture["id"],
+        "role": role if isinstance(role, str) and role and role not in ORGANIZATIONAL_ROLES else "default",
+        "position": [round(float(x), 2) for x in np.mean(positions, axis=0)],
+        **({"dj_spot": True} if fixture.get("dj_spot") else {}),
+        **({"part_of": fixture["part_of"]} if fixture.get("part_of") else {}),
+    }
+
+
+def director_groups(rig: dict) -> list[dict]:
+    """Physical head groups, with fixture roles and positions when a role is assigned."""
+    groups = head_groups(rig)
+    if not _has_roles(rig):
+        return groups
+    from amadeus.engine import mover_roles
+
+    fixtures = {f["id"]: f for f in rig["fixtures"]}
+    width = geometry.stage(rig)["width_m"]
+    elements = {e["id"]: e for f in rig["fixtures"] for e in fxlib.expand(f, width)}
+    settings = mover_roles.settings(rig)
+    for group in groups:
+        members: dict[str, list] = {}
+        for eid in group["ids"]:
+            element = elements[eid]
+            members.setdefault(element["fixture"], []).append(element)
+        group["members"] = [_member(rig, fixtures[fid], els) for fid, els in members.items()]
+        roles = {member["role"] for member in group["members"]}
+        group["mover_settings"] = {
+            role: {
+                "range": settings[role].range,
+                "speed": settings[role].speed,
+                "phase": settings[role].phase,
+                "style": settings[role].style,
+            }
+            for role in mover_roles.ROLES if role in roles
+        }
+    return groups
+
+
+def director_other_groups(rig: dict, heads: list[dict]) -> list[dict]:
+    """Other physical light groups for the director, without changing its moving-head group choices."""
+    if not _has_roles(rig):
+        return []
+    from amadeus.rig.group_settings import light_groups
+
+    fixtures = {f["id"]: f for f in rig["fixtures"]}
+    width = geometry.stage(rig)["width_m"]
+    out: dict[str, list[dict]] = {}
+    for group in light_groups(rig, heads):
+        if group["heads"]:
+            continue
+        for fid in group["ids"]:
+            fixture = fixtures[fid]
+            name = fixture.get("group") or group["name"]
+            member = _member(rig, fixture, fxlib.expand(fixture, width))
+            member["kind"] = fxlib.get(fixture["fixture"])["kind"]
+            out.setdefault(name, []).append(member)
+    return [{"name": name, "members": members} for name, members in out.items()]
+
+
 def signature(groups: list[dict]) -> str | None:
-    """Short id of the group layout for plan caches; None for a rig that is one group (plans as before), "ring"
-    for a lone ring (the prompt tells of it)."""
+    """Short cache id of the director's group context, including fixture details when roles are assigned."""
+    if any("members" in g for g in groups):
+        context = describe(groups)
+        if any(
+            role in ("secondary_mover", "tertiary_mover") and setting["style"] in ("auto", "independent")
+            for group in groups for role, setting in group.get("mover_settings", {}).items()
+        ):
+            context += "\nsupport-movement-v1"
+        return "r" + hashlib.sha256(context.encode()).hexdigest()[:16]
     if len(groups) == 1 and groups[0]["kind"] == "ring":
         return "ring"
     if len(groups) <= 1:
         return None
     text = ";".join(f"{g['cls']}:{len(g['ids'])}" for g in groups)
     return "g" + hashlib.sha1(text.encode()).hexdigest()[:6]
+
+
+def director_signature(groups: list[dict], others: list[dict]) -> str | None:
+    base = signature(groups)
+    if not others:
+        return base
+    data = json.dumps([base, others, describe_other_groups(others)], sort_keys=True).encode()
+    return "r" + hashlib.sha256(data).hexdigest()[:16]
+
+
+ROLE_DESCRIPTIONS = {
+    "default": "uses the existing automatic show",
+    "primary_mover": "prominent motion within its physical group",
+    "secondary_mover": "supporting motion, sometimes independent or leading, as configured",
+    "tertiary_mover": "generally smaller, slower supporting motion, as configured",
+    "primary_wash": "the main wash colour",
+    "secondary_wash": "a contrasting wash colour",
+    "tertiary_wash": "a subtler, slowly changing background wash",
+    "primary_spot": "a configured colour; moving heads aim individually, fixed lights keep their rig aim",
+    "secondary_spot": "a stage spotlight with more colour variation",
+    "tertiary_spot": "a subtler stage spotlight that can use a wider beam in ordinary shows",
+    "effect": "organizes an effect fixture; its existing show behavior still applies",
+    "laser": "organizes a laser; its existing show and laser safety still apply",
+    "strobe": "organizes a strobe; its existing show behavior still applies",
+    "blinder": "organizes a blinder; its existing show behavior still applies",
+    "room": "not yet manually controlled: it still follows the automatic show and blackout",
+}
+
+
+def _role_descriptions(groups: list[dict]) -> str:
+    roles = {m["role"] for group in groups for m in group.get("members", [])}
+    lines = [f"  - {role}: {description}" for role, description in ROLE_DESCRIPTIONS.items() if role in roles]
+    return "\nRole behavior (independent of physical grouping):\n" + "\n".join(lines) if lines else ""
+
+
+def _describe_member(member: dict) -> str:
+    x, y, z = member["position"]
+    dj = ", DJ spot" if member.get("dj_spot") else ""
+    kind = f", {member['kind']}" if member.get("kind") else ""
+    part = f", part of {member['part_of']}" if member.get("part_of") else ""
+    return f"  - {member['id']}: {member['role']}{kind}{dj}{part}, position (x, y, z) = ({x}, {y}, {z}) m"
 
 
 def describe(groups: list[dict]) -> str:
@@ -334,9 +457,33 @@ def describe(groups: list[dict]) -> str:
         shapes = {"column": "stacked bottom to top", "ring": "round a circle truss"}
         shape = shapes.get(g["kind"], "in a row left to right")
         lines.append(f"- {g['name']} [{g['cls']}]: {len(g['ids'])} heads {shape}, {where}")
+        for member in g.get("members", []):
+            lines.append(_describe_member(member))
+        for role, setting in g.get("mover_settings", {}).items():
+            lines.append(
+                f"  - {role} movement settings: range {setting['range']}x, speed {setting['speed']}x, "
+                f"phase {setting['phase']} beats, style {setting['style']}"
+            )
+    if any(g.get("mover_settings") for g in groups):
+        lines.append(
+            "The engine applies these movement settings within the physical groups, subject to safety limits; "
+            "choose shared looks with them in mind. Primary movers do not use the supporting movement style."
+        )
     if any(g["kind"] == "ring" for g in groups):
         lines.append(RING_NOTE)
-    return "\n".join(lines)
+    return "\n".join(lines) + _role_descriptions(groups)
+
+
+def describe_other_groups(groups: list[dict]) -> str:
+    members = "\n".join(
+        line for group in groups for line in [f"- {group['name']}:", *map(_describe_member, group["members"])]
+    )
+    return (
+        "Other lights in the physical rig (a named group can also contain moving heads above). "
+        "Roles are assignments, not separate physical groups; DJ spots remain dedicated to the DJ. "
+        "Coordinates are metres: x across the stage, y towards the audience (zero at the stage edge), "
+        "z up from the floor:\n" + members + _role_descriptions(groups)
+    )
 
 
 RING_NOTE = (

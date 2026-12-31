@@ -23,3 +23,7 @@ reading.only = "amadeus"  # (nor the app's setting to let GPT-6.3 Astra write th
 from amadeus.director import rules  # noqa: E402
 
 rules.TRACK_OFFSETS = False  # every track starts at the top of the look lists (test_rule_offsets.py turns it on)
+
+from amadeus.show import arc  # noqa: E402
+
+arc.ON_BY_DEFAULT = True  # (the arc's tests drive it; test_show_arc.py covers it being off until switched on)

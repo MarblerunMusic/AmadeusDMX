@@ -548,6 +548,38 @@ def shape_plan(plan: list, shape: tuple) -> list:
     the warm-up's ambient look, the operator's intensity level, the operator's preferences: show/prefs.py key).
     The level pushes the director's plan first, the preferences follow; the knobs calm it after (a calm movement
     knob still calms a pushed plan)."""
+    from dataclasses import replace
+
+    from amadeus.director import role_looks
+
+    shaped = _shape_shared(plan, shape)
+    assigned = {role for d in plan for role in d.role_looks}
+    if not assigned:
+        return shaped
+    result = [replace(d, role_looks={}) for d in shaped]
+    for role in assigned:
+        effective = [role_looks.effective(d, role) for d in plan]
+        role_plan = _shape_shared(effective, shape)
+        for actual, original, target, chosen in zip(plan, shaped, result, role_plan, strict=True):
+            values = dict(original.role_looks.get(role, {}))
+            own = actual.role_looks.get(role, {})
+            # Off belongs to this section, not to the look the arc holds from another.
+            if "enabled" in values or "enabled" in own:
+                values["enabled"] = own.get("enabled", True)
+            if own.get("head_light") == "off":
+                values["head_light"] = "off"
+            if values:
+                look = {
+                    name: value if name == "enabled" else getattr(chosen, name)
+                    for name, value in values.items()
+                }
+                if values.get("head_light") == "off":
+                    look["head_light"] = role_looks.value(actual, role, "head_light")
+                target.role_looks[role] = look
+    return result
+
+
+def _shape_shared(plan: list, shape: tuple) -> list:
     level = shape[4] if len(shape) > 4 else PLAIN_LEVEL
     pushed = push_plan(plan, level)
     if len(shape) > 5:  # the operator's preferences: after the level (they hold at every level), before the knobs
@@ -569,13 +601,16 @@ def fold_tempo(bpm: float, base: float) -> float:
     return r
 
 
+ON_BY_DEFAULT = False  # the show arc is something the operator switches on
+
+
 class ShowArc:
     """The night's clock, its detected stage and the knobs. `observe` once per frame with what plays (cheap),
     `apply` to the mixed states, `control` with the operator's messages, `snapshot` for the feed."""
 
     def __init__(self, rig: dict, path: Path | None = None, now: float | None = None):
         self.path = path or paths.CONFIG / FILE
-        self.enabled = True
+        self.enabled = ON_BY_DEFAULT
         self.event = DEFAULT_EVENT
         self.length = DEFAULT_LENGTH_S
         self.started: float | None = None  # wall clock (time.time) when the operator started the night (None: not yet)
@@ -594,6 +629,7 @@ class ShowArc:
         self.uncle_joe = False  # the uplighting never goes dark (engine/uplights.py; joe() here, whatever plays)
         self.show_blackout = False
         self.prefs = dict(show_prefs.DEFAULT)  # the operator's taste for the whole night (show/prefs.py)
+        self.use_song_settings = True
         self.joe_colour: dict[str, tuple[float, float, float]] = {}  # each uplighter's last colour
         self.fast = self.slow = None  # heat, followed quickly and slowly
         self.bpm_fast = self.bpm_slow = None
@@ -617,6 +653,11 @@ class ShowArc:
     # ------------------------------------------------------------ the rig: groups, specials, smoke
 
     def _init_rig(self, rig: dict):
+        from amadeus.show.room import without_room
+
+        all_els = rig["elements"]
+        all_fixtures = {f["id"]: f for f in rig["fixtures"]}
+        rig = without_room(rig)
         els = rig["elements"]
         by_fixture = {f["id"]: f for f in rig["fixtures"]}
         self.blackout_lights = {
@@ -628,8 +669,8 @@ class ShowArc:
             )
         }
         self.blackout_party_lasers = {
-            e["id"] for e in els
-            if e["kind"] not in ("smoke", "inert") and not by_fixture[e["fixture"]].get("dj_spot")
+            e["id"] for e in all_els
+            if e["kind"] not in ("smoke", "inert") and not all_fixtures[e["fixture"]].get("dj_spot")
         }
         groups: list[list[str]] = []
         washes: dict[str, list[str]] = {}
@@ -1335,6 +1376,8 @@ class ShowArc:
             if self.prefs != was:
                 changed = ", ".join(f"{k} {v}" for k, v in self.prefs.items() if was.get(k) != v)
                 print(f"  ☾ show arc: preferences: {changed}", flush=True)
+        if isinstance(msg.get("use_song_settings"), bool):
+            self.use_song_settings = msg["use_song_settings"]
         if "level" in msg:
             try:
                 level = int(msg["level"])
@@ -1385,6 +1428,7 @@ class ShowArc:
             "show_blackout": self.show_blackout,
             "uplighters": len(self.uplighters),
             "prefs": show_prefs.snapshot(self.prefs),
+            "use_song_settings": self.use_song_settings,
         }
 
     def blackout(self, states: dict[str, State]) -> None:
@@ -1404,7 +1448,7 @@ class ShowArc:
     def save(self, now: float):
         self._last_save, self._dirty = now, False
         data = {
-            "enabled": self.enabled,
+            "on": self.enabled,
             "event": self.event,
             "length_s": self.length,
             "started": self.started,
@@ -1422,6 +1466,7 @@ class ShowArc:
             "level": self.level,
             "uncle_joe": self.uncle_joe,
             "prefs": self.prefs,
+            "use_song_settings": self.use_song_settings,
             "revealed": sorted(getattr(self, "revealed", ())),
             "countdowns": self.countdowns,
             "heat": [self.fast, self.slow],
@@ -1440,7 +1485,7 @@ class ShowArc:
             d = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        self.enabled = bool(d.get("enabled", True))
+        self.enabled = bool(d.get("on", ON_BY_DEFAULT))  # (a new key: earlier versions saved it on by default)
         self.event = d.get("event") if d.get("event") in EVENTS else DEFAULT_EVENT
         self.length = _ramp(float(d.get("length_s", DEFAULT_LENGTH_S)), MIN_LENGTH_S, MAX_LENGTH_S)
         self.manual = {k: float(v) for k, v in (d.get("manual") or {}).items() if k in KNOBS}
@@ -1448,10 +1493,12 @@ class ShowArc:
         self.level = d.get("level") if d.get("level") in LEVELS else DEFAULT_LEVEL  # (the operator's: it stays)
         self.uncle_joe = bool(d.get("uncle_joe", False))  # (a safety setting: it stays, night after night)
         self.prefs = show_prefs.clean(d.get("prefs"))  # (the operator's taste: it stays, night after night)
+        self.use_song_settings = d.get("use_song_settings", True) is not False
         recent = now - float(d.get("seen") or 0) <= NEW_NIGHT_AFTER_S
         if recent:
             self.seen = float(d["seen"])
-            self.lightshow = bool(d.get("lightshow", False))
+            # Older apps persisted the global timecode switch. New sessions use each song's switch only.
+            self.lightshow = False
             self.named = d.get("named") if d.get("named") in NAMED else ""  # (the DJ's set: this night only)
         if d.get("started") is None or not recent:
             if d.get("standby") in STAGE_KEYS:  # (the stage the operator stands by in)
