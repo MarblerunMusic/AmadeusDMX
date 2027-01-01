@@ -322,6 +322,7 @@ public static class ArcMessage
     public static Dictionary<string, object> UncleJoe(bool on) => Make("uncle_joe", on);
     public static Dictionary<string, object> Lightshow(bool on) => Make("lightshow", on);
     public static Dictionary<string, object> ShowBlackout(bool on) => Make("show_blackout", on);
+    public static Dictionary<string, object> SpecialMoments(bool on) => Make("special_moments", on);
     public static Dictionary<string, object> Room(string? fixture, string field, object? value)
     {
         var change = new Dictionary<string, object?> { [field] = value };

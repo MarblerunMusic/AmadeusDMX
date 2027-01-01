@@ -329,6 +329,7 @@ class Engine(
             self.special_moments = validate(special_moments, analysis.duration, moment_sections)
         else:
             self.special_moments = ()
+        self.special_moments_enabled = True
         if self.program == AMBIENCE:
             self._init_ambience(rig)
         elif self.program:
@@ -383,13 +384,13 @@ class Engine(
         return i, states
 
     def _hard_transition_at(self, time: float) -> bool:
-        return any(
+        return self.special_moments_enabled and any(
             moment.kind == "hard_transition" and abs(moment.time - time) <= 1e-3
             for moment in self.special_moments
         )
 
     def _apply_special_moments(self, t: float, states: dict[str, State]) -> None:
-        if not self.special_moments or self.program:
+        if not self.special_moments_enabled or not self.special_moments or self.program:
             return
         hit = 0.0
         dimmer_scale = 1.0

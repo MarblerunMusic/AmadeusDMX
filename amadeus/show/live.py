@@ -240,6 +240,11 @@ def deck_track(deck) -> str:
     return f"{deck.artist} – {deck.title}".strip(" –")
 
 
+def _render_show(engine, t: float, special_moments: bool):
+    engine.special_moments_enabled = special_moments
+    return engine.render(t)
+
+
 def replan_status(shows: TrackShows, waiting: dict, deck: int | None, t: float) -> dict:
     """For the night card: tracks being planned again ("planning"), or the playing track's new plan waiting for the
     next phrase ("waiting", `in` seconds of the track; None: in the last phrase)."""
@@ -604,7 +609,7 @@ async def run(
                                 engine.colour_variety, engine.drop_strength = arc.colour_variety(), arc.drop_strength()
                                 engine.uncle_joe = arc.uncle_joe
                                 print(f"  ♪ deck {deck.deck}: its new plan took over as the phrase began ({t:.1f}s)")
-                    i, states = engine.render(t)
+                    i, states = _render_show(engine, t, arc.special_moments_enabled)
                     since, old, groove, *aim_only = handover.get(deck.deck, (0.0, None, False))
                     fade = handover_s(old, show)
                     if old is not None and now - since < fade:  # still fading out of the show before
@@ -612,7 +617,7 @@ async def run(
                         k = x * x * (3 - 2 * x)  # eased: no step as the fade starts or ends
                         end = old[0].duration - 0.05
                         was_t = standins.position(old, pos + lead, bar_beat) if groove else min(t, end)
-                        _, was = old[2].render(was_t)
+                        _, was = _render_show(old[2], was_t, arc.special_moments_enabled)
                         if (
                             aim_only and aim_only[0] and fade == HANDOVER_S
                         ):  # a new plan at the phrase: its light at once, the heads glide

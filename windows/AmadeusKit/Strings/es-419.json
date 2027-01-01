@@ -26,6 +26,7 @@
   "The fade start, fade end and release must be in order within the song.": "El inicio, el fin y la liberación del desvanecimiento deben estar en orden dentro de la canción.",
   "Moments may overlap. Their fades combine, and special moments never raise a prepared look above its safety limits.": "Los momentos pueden superponerse. Sus desvanecimientos se combinan y nunca aumentan la iluminación preparada por encima de sus límites de seguridad.",
   "Special moments": "Momentos especiales",
+  "Applies saved special moments to all songs during performance. Turning this off keeps them saved; timecode shows are unchanged.": "Aplica los momentos especiales guardados a todas las canciones durante la presentación. Al desactivarlos siguen guardados; los shows timecode no cambian.",
   "{0} at {1}": "{0} en {1}",
   "{0}. Drag to move; beat-aligned moments snap to the displayed beatgrid, and section transitions snap to section boundaries. Right-click to edit or delete.": "{0}. Arrastra para moverlo; los momentos alineados con el ritmo se ajustan a la cuadrícula mostrada y las transiciones entre secciones se ajustan a sus límites. Haz clic con el botón derecho para editarlo o eliminarlo.",
   "{0}. {1}. Drag to move; right-click to edit or delete.": "{0}. {1}. Arrastra para moverlo; haz clic con el botón derecho para editarlo o eliminarlo.",

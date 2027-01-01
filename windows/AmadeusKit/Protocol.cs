@@ -746,6 +746,7 @@ public sealed record ArcStatus
     /// Uncle Joe: the uplighting never goes dark (null: an engine without it).
     public bool? UncleJoe { get; init; }
     public bool? ShowBlackout { get; init; }
+    public bool? SpecialMoments { get; init; }
     public RoomLightStatus? RoomLights { get; init; }
     /// How many wall uplighters the rig has (Uncle Joe is offered when it has any).
     public int? Uplighters { get; init; }
@@ -792,6 +793,7 @@ public sealed record ArcStatus
             Level = J.Val(c, "level", J.Int), Levels = J.Val(c, "levels", J.Int),
             UncleJoe = J.Val(c, "uncle_joe", J.Bool), Uplighters = J.Val(c, "uplighters", J.Int),
             ShowBlackout = J.Val(c, "show_blackout", J.Bool),
+            SpecialMoments = J.Val(c, "special_moments", J.Bool),
             RoomLights = J.Ref(c, "room", RoomLightStatus.From),
             Prefs = J.Ref(c, "prefs", J.ArrayOf(ShowPref.From)),
             UseSongSettings = J.Val(c, "use_song_settings", J.Bool),
@@ -810,7 +812,8 @@ public sealed record ArcStatus
         && Manual.SequenceEqual(o.Manual) && Groups == o.Groups && Playing == o.Playing
         && MovementLevel == o.MovementLevel && Hold == o.Hold && Hazers == o.Hazers && Equals(Haze, o.Haze)
         && Timecode == o.Timecode && Lightshow == o.Lightshow && Named == o.Named && Level == o.Level && Levels == o.Levels
-        && UncleJoe == o.UncleJoe && ShowBlackout == o.ShowBlackout && Uplighters == o.Uplighters && RoomLights == o.RoomLights
+        && UncleJoe == o.UncleJoe && ShowBlackout == o.ShowBlackout && SpecialMoments == o.SpecialMoments
+        && Uplighters == o.Uplighters && RoomLights == o.RoomLights
         && (Prefs is null ? o.Prefs is null : o.Prefs is not null && Prefs.SequenceEqual(o.Prefs)) && Replan == o.Replan
         && UseSongSettings == o.UseSongSettings && SettingsSong == o.SettingsSong
         && (NamedShows is null ? o.NamedShows is null : o.NamedShows is not null && NamedShows.SequenceEqual(o.NamedShows));

@@ -119,6 +119,8 @@ prepared lighting, and check items only after implementation and verification.
   Timecode/written programs remain unchanged. Shared, moved and independently tagged/copied songs retain
   explicit isolation/recovery behavior. Saved moments load into both DJ playback and audio-file playback;
   quiet prepared playback can refresh them without discarding live lighting choices or rewriting saved shows.
+  The performance-wide Special moments switch applies to every deck and remembers its setting between sessions;
+  disabling it leaves saved moments intact and does not alter timecode shows.
 
 ### 8. Live whole-song AI feedback
 

@@ -183,6 +183,47 @@ def test_rendered_hit_preserves_output_limits_and_does_not_rewrite_the_plan(rend
                for section, item in zip(sections, plan))
 
 
+def test_performance_switch_applies_immediately_to_each_song_and_hard_transitions(rendered_show):
+    from amadeus.show.live import _render_show
+
+    analysis, rig, plan, sections = rendered_show
+    hit = _moment("hit", 3.0, 0.8)
+    hard = {**_moment("hard_transition", plan[1].start, 0),
+            "id": "64f83bfe-3677-47b2-bb14-97f1c4c17aa8"}
+    baseline = Engine(analysis, plan, rig)
+    first = Engine(analysis, plan, rig, special_moments=[hit, hard], special_moment_sections=sections)
+    second = Engine(analysis, plan, rig, special_moments=[hit, hard], special_moment_sections=sections)
+    expected = baseline.render(3.1)[1]
+    saved = first.special_moments
+    for engine in (first, second):
+        assert _render_show(engine, 3.1, False)[1] == expected
+        assert not engine._hard_transition_at(plan[1].start)
+        assert _render_show(engine, 3.1, True)[1] != expected
+        assert engine._hard_transition_at(plan[1].start)
+        assert _render_show(engine, 3.1, False)[1] == expected
+        assert engine.special_moments == saved
+
+
+@pytest.mark.parametrize("kind", ["prechorus_drop", "final_hit_fade"])
+def test_performance_switch_bypasses_fades_without_deleting_them(rendered_show, kind):
+    analysis, rig, plan, sections = rendered_show
+    if kind == "prechorus_drop":
+        moment = {**_moment(kind, 2.0, 1.0), "release": 4.0}
+        at = 3.5
+    else:
+        moment = _moment(kind, analysis.duration - 1.0, 1.0)
+        at = analysis.duration - 0.5
+    engine = Engine(analysis, plan, rig, special_moments=[moment], special_moment_sections=sections)
+    original = State(dimmer=0.8, white=0.4, r=0.2, g=0.3, b=0.4)
+    state = {"light": State(**vars(original))}
+    engine.special_moments_enabled = False
+    engine._apply_special_moments(at, state)
+    assert state["light"] == original
+    engine.special_moments_enabled = True
+    engine._apply_special_moments(at, state)
+    assert state["light"].dimmer < original.dimmer
+
+
 def test_final_fade_never_raises_light_and_reaches_black(rendered_show):
     analysis, rig, plan, _ = rendered_show
     start = analysis.duration - 1.0
@@ -244,6 +285,8 @@ def test_hard_transition_is_seek_deterministic_and_disables_only_its_crossfade(r
     after = hard.render(boundary + 0.1)[1]
     assert before != after
     assert hard.render(boundary + 0.1)[1] == after
+    hard.special_moments_enabled = False
+    assert hard.render(boundary + 0.1)[1] == before
     assert hard.plan == plan
     assert sections[1]["start"] == boundary
 

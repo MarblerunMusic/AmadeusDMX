@@ -63,6 +63,19 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void SpecialMomentsSwitchDecodesAndReportsChanges()
+    {
+        const string head = """{"on": true, "length": 14400, "stage": "peak", "stages": [], "event": "club", "events": [], "locked": false, "heat": 0.5, "trend": 0, "values": {}, "manual": [], "groups": 2, "playing": 2""";
+        static ArcStatus Arc(string json) => ArcStatus.From(System.Text.Json.JsonDocument.Parse(json).RootElement);
+        Assert.Null(Arc(head + "}").SpecialMoments);
+        var off = Arc(head + """, "special_moments": false}""");
+        var on = Arc(head + """, "special_moments": true}""");
+        Assert.False(off.SpecialMoments);
+        Assert.True(on.SpecialMoments);
+        Assert.NotEqual(off, on);
+    }
+
+    [Fact]
     public void RoomLightsDecodeAndReportChanges()
     {
         const string head = """{"on": true, "length": 14400, "stage": "peak", "stages": [], "event": "club", "events": [], "locked": false, "heat": 0.5, "trend": 0, "values": {}, "manual": [], "groups": 2, "playing": 2""";

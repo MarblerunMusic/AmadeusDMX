@@ -222,6 +222,15 @@ public class ShowLogicTests
     }
 
     [Fact]
+    public void SpecialMomentsSwitchIsPerformanceWide()
+    {
+        Assert.Equal("""{"type":"arc","special_moments":false}""",
+            ArcMessage.Json(ArcMessage.SpecialMoments(false)));
+        Assert.Equal("""{"type":"arc","special_moments":true}""",
+            ArcMessage.Json(ArcMessage.SpecialMoments(true)));
+    }
+
+    [Fact]
     public void TheTimecodeShowThatPlaysAsTheEngineSendsIt()
     {
         Assert.Null(Arc(ArcJson).Timecode);

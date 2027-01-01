@@ -628,6 +628,7 @@ class ShowArc:
         self.level = DEFAULT_LEVEL  # the operator's intensity level (LEVELS): how hard the show plays
         self.uncle_joe = False  # the uplighting never goes dark (engine/uplights.py; joe() here, whatever plays)
         self.show_blackout = False
+        self.special_moments_enabled = True
         self.prefs = dict(show_prefs.DEFAULT)  # the operator's taste for the whole night (show/prefs.py)
         self.use_song_settings = True
         self.joe_colour: dict[str, tuple[float, float, float]] = {}  # each uplighter's last colour
@@ -1322,8 +1323,10 @@ class ShowArc:
         | "auto" (back to the show), named: a named show's key
         | "" (the DJ's fixed style for the set, or none), level: the operator's intensity level (LEVELS),
         uncle_joe: bool (the uplighting never goes dark), prefs: {name: step} (the operator's preferences,
-        show/prefs.py)."""
+        show/prefs.py), special_moments: bool (enable saved moments for every song)."""
         now = time.time() if now is None else now
+        if "special_moments" in msg and not isinstance(msg["special_moments"], bool):
+            raise ValueError("special_moments must be true or false")
         haze = msg.get("haze")
         if isinstance(haze, dict):
             level = min(max(float(haze.get("level", 0.5)), 0.05), 1.0)
@@ -1370,6 +1373,8 @@ class ShowArc:
             print(f"  ☾ show arc: Uncle Joe {'on: the uplighting stays lit' if self.uncle_joe else 'off'}", flush=True)
         if isinstance(msg.get("show_blackout"), bool):
             self.show_blackout = msg["show_blackout"]
+        if "special_moments" in msg:
+            self.special_moments_enabled = msg["special_moments"]
         if isinstance(msg.get("prefs"), dict):
             was = self.prefs
             self.prefs = show_prefs.clean({**self.prefs, **msg["prefs"]})
@@ -1426,6 +1431,7 @@ class ShowArc:
             "levels": len(LEVELS),
             "uncle_joe": self.uncle_joe,
             "show_blackout": self.show_blackout,
+            "special_moments": self.special_moments_enabled,
             "uplighters": len(self.uplighters),
             "prefs": show_prefs.snapshot(self.prefs),
             "use_song_settings": self.use_song_settings,
@@ -1467,6 +1473,7 @@ class ShowArc:
             "uncle_joe": self.uncle_joe,
             "prefs": self.prefs,
             "use_song_settings": self.use_song_settings,
+            "special_moments": self.special_moments_enabled,
             "revealed": sorted(getattr(self, "revealed", ())),
             "countdowns": self.countdowns,
             "heat": [self.fast, self.slow],
@@ -1494,6 +1501,7 @@ class ShowArc:
         self.uncle_joe = bool(d.get("uncle_joe", False))  # (a safety setting: it stays, night after night)
         self.prefs = show_prefs.clean(d.get("prefs"))  # (the operator's taste: it stays, night after night)
         self.use_song_settings = d.get("use_song_settings", True) is not False
+        self.special_moments_enabled = d.get("special_moments", True) is not False
         recent = now - float(d.get("seen") or 0) <= NEW_NIGHT_AFTER_S
         if recent:
             self.seen = float(d["seen"])
