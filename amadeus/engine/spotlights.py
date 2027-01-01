@@ -132,7 +132,9 @@ class Spotlights:
             if "beam_fx" not in custom:
                 state.fx, state.layer = "open", ""
 
-    def limit(self, states, safety: float, decision=None) -> None:
+    def limit(
+        self, states, safety: float, decision=None, *, preserve_color: set[str] | frozenset[str] = frozenset(),
+    ) -> None:
         """Never relight a dark cue or exceed the role's level after show effects."""
         for eid in self.invalid:
             if eid in states:
@@ -144,7 +146,8 @@ class Spotlights:
             state.dimmer = min(state.dimmer, brightness * safety)
             state.white = 0.0
             custom = decision.role_looks.get(role, {}) if decision is not None else {}
-            if role == "primary_spot" and not custom.get("palette") and not custom.get("head_color"):
+            if (eid not in preserve_color and role == "primary_spot"
+                    and not custom.get("palette") and not custom.get("head_color")):
                 state.r, state.g, state.b = color
             state.strobe_hz = 0.0
             if "beam_fx" not in custom:

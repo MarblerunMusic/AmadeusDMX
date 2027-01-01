@@ -280,6 +280,17 @@ public sealed class SetupAPI
 
     // MARK: endpoints
 
+    public Task<PersistentOutputStatus> PersistentOutput(CancellationToken ct = default) =>
+        Get("api/output", PersistentOutputStatus.From, ct: ct);
+
+    public Task<PersistentOutputStatus> ConfigureOutput(bool enabled, string rig, string set, string client, int pid,
+        CancellationToken ct = default, bool shutdown = false) =>
+        Post("api/output", new { enabled, client, pid, shutdown }, PersistentOutputStatus.From,
+            new Dictionary<string, string> { ["rig"] = rig, ["set"] = set }, timeout: 4, ct: ct);
+
+    public Task<PersistentOutputStatus> RoomOutput(string token, object change, CancellationToken ct = default) =>
+        Post("api/output/room", new { token, change }, PersistentOutputStatus.From, timeout: 4, ct: ct);
+
     public Task<CatalogEntry[]> Catalog(string query, int limit = 25, CancellationToken ct = default) =>
         Get("api/catalog", J.ArrayOf(CatalogEntry.From), new Dictionary<string, string> { ["q"] = query, ["limit"] = limit.ToString() }, ct);
 

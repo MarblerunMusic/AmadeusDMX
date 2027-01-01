@@ -22,6 +22,7 @@ from pathlib import Path
 from amadeus import aikey, paths
 from amadeus.audio import astra
 from amadeus.dmx.outputs import drives_real_lights, open_output
+from amadeus.dmx.persistent import BrokerClient
 from amadeus.engine import State
 from amadeus.engine.ambience import NAME as AMBIENCE
 from amadeus.engine.djspot import DjSpots
@@ -55,6 +56,18 @@ SWITCH_AHEAD_S = 0.5
 SWITCH_SEEK_S = 1.0
 AMBIENCE_HANDOVER_S = 6.0  # in or out of the ambience program: the light melts over too
 DJ_LOOKUP_TRIES = 5  # × 3 s: how long to look for a DJ laptop by name before giving up
+
+
+def _new_audible_music(previous: dict[int, tuple[str, str, str]], current: dict[int, tuple[str, str, str]]) -> bool:
+    for deck, identity in current.items():
+        if deck not in previous:
+            return True
+        for before, after in zip(previous[deck], identity):
+            if before and after:
+                if before != after:
+                    return True
+                break
+    return False
 
 
 def port_in_use_message() -> str:
@@ -227,6 +240,11 @@ def deck_track(deck) -> str:
     return f"{deck.artist} – {deck.title}".strip(" –")
 
 
+def _render_show(engine, t: float, special_moments: bool):
+    engine.special_moments_enabled = special_moments
+    return engine.render(t)
+
+
 def replan_status(shows: TrackShows, waiting: dict, deck: int | None, t: float) -> dict:
     """For the night card: tracks being planned again ("planning"), or the playing track's new plan waiting for the
     next phrase ("waiting", `in` seconds of the track; None: in the last phrase)."""
@@ -275,7 +293,7 @@ def settings_control(m: dict, arc: ShowArc, shows: TrackShows, decks: dict, curr
     return True
 
 
-def follow_settings(arc: ShowArc, shows: TrackShows, deck) -> dict | None:
+def follow_settings(arc: ShowArc, shows: TrackShows, deck, listener=None) -> dict | None:
     """Display the active song's settings; remember them as the fallback for the next unprepared song."""
     if deck is None or not deck.file:
         return None
@@ -283,6 +301,16 @@ def follow_settings(arc: ShowArc, shows: TrackShows, deck) -> dict | None:
     if arc.level != target["intensity"] or arc.prefs != prefs.clean(target):
         arc.control({"level": target["intensity"], "prefs": prefs.clean(target)})
     base = shows.bases.get(deck.file)
+    generation = getattr(deck, "load_generation", "")
+    feedback_supported = bool(listener is not None and generation and shows.feedback_supported(deck.file))
+    blocked = False
+    if feedback_supported:
+        from amadeus.show.sources.base import FEEDBACK_DUPLICATE
+
+        guard = listener.feedback_guard(deck.deck, generation, deck.file)
+        reason = guard.reason()
+        blocked = reason == FEEDBACK_DUPLICATE
+        feedback_supported = reason is None
     return {
         "deck": deck.deck, "track": deck_track(deck), "saved": base is not None,
         "temporary": base is not None and target != base.record["settings"],
@@ -291,12 +319,17 @@ def follow_settings(arc: ShowArc, shows: TrackShows, deck) -> dict | None:
         "lighting_temporary": any(shows.live_controls.get(deck.file, {}).values()),
         "token": shows.settings_token(deck.file),
         "timecode": shows._timecode(deck.file),
+        "feedback_supported": feedback_supported,
+        "feedback_pending": bool(getattr(shows, "feedback_pending", {}).get(deck.file)),
+        "feedback_temporary": bool(getattr(shows, "feedback_controls", {}).get(deck.file)),
+        "feedback_generation": generation or None,
+        "feedback_blocked": blocked,
     }
 
 
-def director_control(message: dict, shows: TrackShows, decks: dict) -> bool:
+def director_control(message: dict, shows: TrackShows, decks: dict, listener=None) -> bool:
     """All corrections belong to a particular displayed deck/load, never a title alone."""
-    deck = decks.get(message.get("deck"))
+    deck = (listener.decks if listener is not None else decks).get(message.get("deck"))
     if (type(message.get("deck")) is not int or deck is None or not deck.file
             or deck_track(deck) != message.get("track")
             or not isinstance(message.get("token"), str)
@@ -312,6 +345,16 @@ def director_control(message: dict, shows: TrackShows, decks: dict) -> bool:
         elif command == {"phrase", "start", "end", "field", "value"}:
             shows.change_lighting(deck.file, message["phrase"], message["start"], message["end"],
                                   message["field"], message["value"])
+        elif command == {"feedback", "load_generation"} or (
+            command == {"restore_feedback", "load_generation"} and message["restore_feedback"] is True
+        ):
+            if listener is None or not isinstance(message["load_generation"], str):
+                raise ValueError("Select the current deck before sending feedback.")
+            guard = listener.feedback_guard(deck.deck, message["load_generation"], deck.file)
+            if "feedback" in message:
+                shows.change_feedback(deck.file, message["feedback"], message["token"], guard)
+            else:
+                shows.restore_feedback(deck.file, guard)
         else:
             raise ValueError("Choose a live lighting or genre correction.")
     except ValueError as exc:
@@ -390,13 +433,18 @@ async def run(
     shows.set_shape(arc.plan_shape(), {"intensity": arc.level, **arc.prefs})
     settings_deck = None
     room = RoomLights(rig)
+    if not wall_only:
+        room.start(fade_on_music=False)
+        if isinstance(sender, BrokerClient):
+            room.restore(sender.room_state)
+        feed.set_hello(feedlib.hello(None, [], rig, real, title="", director=director))
     dj_spots = DjSpots(rig)  # the lights on the DJ (engine/djspot.py)
     pad_taps = PadTaps(shows)  # the expressive pads: taps that train the song's show (show/padlive.py)
     looks = LookLog(listener=shows.repertoire.played)  # every phrase played, written down; the repertoire counts
 
     def on_message(m: dict):
         if m.get("type") == "director":
-            director_control(m, shows, listener.decks)
+            director_control(m, shows, listener.decks, listener)
         elif m.get("type") == "arc":
             was_running = arc.started is not None
             if not settings_control(m, arc, shows, listener.decks, settings_deck):
@@ -407,6 +455,8 @@ async def run(
                 room.end(time.monotonic())
             if "room" in m:
                 room.control(m["room"], time.monotonic())
+            if isinstance(sender, BrokerClient):
+                sender.remember_room(room.snapshot())
         elif not wall_only and m.get("type") in ("pad", "feel"):
             pad_taps.message(m)
         elif m.get("type") == "timecode":  # a song as a timecode show or not: the one on a deck, or one off the list
@@ -438,6 +488,7 @@ async def run(
         print(f"{sender.describe()}, universes {universes}")
     hs = {"t0": time.monotonic(), "frames": 0, "worst": 0.0, "packets": 0}
     next_tick, was_alive, last_up = time.monotonic(), False, -1e9
+    audible_tracks: dict[int, tuple[str, str, str]] = {}
     async with serve(feed.handler, "127.0.0.1", ws_port):
         try:
             while True:
@@ -466,8 +517,11 @@ async def run(
 
                 # the tracks heard now are prepared, and their copies fetched, before the ones only loaded
                 heard = [d for d in listener.decks.values() if d.play and d.vol > 0.01] if alive else []
-                if any(d.file or d.bpm > 1 or d.title or d.stream for d in heard):
-                    room.music(now)
+                audible = {d.deck: (d.file, d.track_id, d.title) for d in heard
+                           if d.file or d.bpm > 1 or d.title or d.stream}
+                if _new_audible_music(audible_tracks, audible):
+                    room.music(now, force=True)
+                audible_tracks = audible
                 heard.sort(key=lambda d: -d.vol)
                 on_deck = [d.file for d in listener.decks.values() if d.file] if alive else []
                 shows.follow((d.file for d in heard if d.file), on_deck)
@@ -555,7 +609,7 @@ async def run(
                                 engine.colour_variety, engine.drop_strength = arc.colour_variety(), arc.drop_strength()
                                 engine.uncle_joe = arc.uncle_joe
                                 print(f"  ♪ deck {deck.deck}: its new plan took over as the phrase began ({t:.1f}s)")
-                    i, states = engine.render(t)
+                    i, states = _render_show(engine, t, arc.special_moments_enabled)
                     since, old, groove, *aim_only = handover.get(deck.deck, (0.0, None, False))
                     fade = handover_s(old, show)
                     if old is not None and now - since < fade:  # still fading out of the show before
@@ -563,7 +617,7 @@ async def run(
                         k = x * x * (3 - 2 * x)  # eased: no step as the fade starts or ends
                         end = old[0].duration - 0.05
                         was_t = standins.position(old, pos + lead, bar_beat) if groove else min(t, end)
-                        _, was = old[2].render(was_t)
+                        _, was = _render_show(old[2], was_t, arc.special_moments_enabled)
                         if (
                             aim_only and aim_only[0] and fade == HANDOVER_S
                         ):  # a new plan at the phrase: its light at once, the heads glide
@@ -606,7 +660,8 @@ async def run(
                     )
                     read = engine.tc_read
                     live_token = shows.settings_token(deck.file)
-                    key = (deck.deck, deck.file, used, id(plan), read is not None, live_token)
+                    moments = getattr(engine, "special_moments", ())
+                    key = (deck.deck, deck.file, used, id(plan), read is not None, live_token, moments)
                     if key != showing:
                         showing = key
                         title = feedlib.track_title(deck.file, deck.deck)
@@ -620,7 +675,7 @@ async def run(
                         engine.surprise = cd  # the night's surprise: the wall uplighters lean in (engine/uplights.py)
                         feed.set_hello(
                             feedlib.hello(a, plan, rig, real, title=title, director=used, countdown=cd, read=read,
-                                          live_token=live_token)
+                                          live_token=live_token, special_moments=moments)
                         )
                         listening.playing(a, None if used == STANDIN else plan)
                         name = Path(deck.file).name or f"{deck.artist} – {deck.title}".strip(" –")
@@ -634,7 +689,7 @@ async def run(
                     settings_deck = next(
                         (d for d in sorted(listener.decks.values(), key=lambda d: d.deck) if d.file), None
                     )
-                settings_song = follow_settings(arc, shows, settings_deck)
+                settings_song = follow_settings(arc, shows, settings_deck, listener)
                 wall = time.time()
                 shows.repertoire.set_night(arc.started)  # Start Night: the repertoire's memory starts again
                 shows.set_shape(arc.plan_shape(), {"intensity": arc.level, **arc.prefs})
@@ -657,13 +712,18 @@ async def run(
                     arc.haze(states, engine, t, period)  # the operator's haze push, with or without music
                     arc.joe(states)  # Uncle Joe: the uplighting stays lit, whatever plays (or nothing)
                     if engine is not None:
-                        engine.spotlights.limit(states, engine.rig["safety"]["master"], engine.decision_at(t)[1])
+                        engine.spotlights.limit(
+                            states, engine.rig["safety"]["master"], engine.decision_at(t)[1],
+                            preserve_color=engine._moment_flashed_ids,
+                        )
                         engine._caps(states)  # (again: nothing the night adds may lift a group past its ceiling)
                     arc.blackout(states)
                     room.light(states, now)
                     dj_spots.light(states, wall)  # the DJ lit, whatever played or the night added (engine/djspot.py)
 
                 if sender:
+                    if isinstance(sender, BrokerClient):
+                        sender.remember_room(room.snapshot())
                     unis: dict[int, bytearray] = {}
                     for f in rig["fixtures"]:
                         fxlib.patch(unis.setdefault(f["universe"], bytearray(512)), f, states)
@@ -699,6 +759,8 @@ async def run(
             looks.close()
             arc.save(time.time())
             if sender:
+                if isinstance(sender, BrokerClient):
+                    sender.remember_room(room.snapshot())
                 sender.blackout(universes)
                 sender.close()
             httpd.shutdown()

@@ -8,6 +8,8 @@ namespace AmadeusDMX;
 public sealed class TimelineCard(AppModel model, Hello hello)
 {
     int? _hover;
+    TimelineMoment? _hoverMoment;
+    bool? _momentsEnabled;
     readonly Canvas _canvas = new() { Height = 54, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };  // a background: it takes the pointer
     readonly Rectangle _playhead = new() { Width = 2, Height = 54, IsHitTestVisible = false };
     readonly TranslateTransform _playheadAt = new();
@@ -20,11 +22,15 @@ public sealed class TimelineCard(AppModel model, Hello hello)
         _canvas.SizeChanged += (_, _) => { Draw(); MovePlayhead(); };
         _canvas.PointerMoved += (_, e) =>
         {
-            var t = Timeline.Time(e.GetCurrentPoint(_canvas).Position.X, _canvas.ActualWidth, hello.Duration);
+            var point = e.GetCurrentPoint(_canvas).Position;
+            var moment = point.Y <= 14 ? Timeline.Moments(hello, _canvas.ActualWidth)
+                .Where(m => Math.Abs(m.X - point.X) <= 6).OrderBy(m => Math.Abs(m.X - point.X))
+                .Select(m => m.Moment).FirstOrDefault() : null;
+            var t = Timeline.Time(point.X, _canvas.ActualWidth, hello.Duration);
             var i = hello.PhraseIndex(t);
-            if (i != _hover) { _hover = i; Header(); }
+            if (i != _hover || moment != _hoverMoment) { _hover = i; _hoverMoment = moment; Header(); }
         };
-        _canvas.PointerExited += (_, _) => { _hover = null; Header(); };
+        _canvas.PointerExited += (_, _) => { _hover = null; _hoverMoment = null; Header(); };
         _canvas.Tapped += (_, e) =>
         {
             if (model.PlayingFile is null) return;
@@ -32,6 +38,11 @@ public sealed class TimelineCard(AppModel model, Hello hello)
         };
         // the phrase playing is drawn brighter; only the playhead moves with the time (the drawing stays put)
         _canvas.Bind(model.Feed, nameof(LiveFeed.Phrase), _ => Draw());
+        _canvas.Bind(model.Feed, nameof(LiveFeed.Arc), _ =>
+        {
+            var enabled = model.Feed.Arc?.SpecialMoments != false;
+            if (_momentsEnabled != enabled) { _momentsEnabled = enabled; Draw(); }
+        });
         _playhead.Bind(model.Feed, nameof(LiveFeed.Time), _ => MovePlayhead());
         _header.Bind(model, nameof(AppModel.PlayingFile), _ => Header());
         var card = UI.VStack(6, _header, _canvas);
@@ -41,7 +52,9 @@ public sealed class TimelineCard(AppModel model, Hello hello)
     void Header()
     {
         _header.Children.Clear();
-        if (_hover is { } i && i >= 0 && i < hello.Phrases.Count)
+        if (_hoverMoment is { } moment)
+            _header.Children.Add(UI.Text(L("{0} · {1}", Formatting.TimeString(moment.Time), MomentName(moment.Kind)), Font.Caption).Secondary());
+        else if (_hover is { } i && i >= 0 && i < hello.Phrases.Count)
             _header.Children.Add(UI.Text(Timeline.Describe(hello.Phrases[i]), Font.Caption).Secondary().Lines(1));
         else
         {
@@ -52,6 +65,24 @@ public sealed class TimelineCard(AppModel model, Hello hello)
     }
 
     void MovePlayhead() => _playheadAt.X = Timeline.PlayheadX(model.Feed.Time, hello.Duration, _canvas.ActualWidth);
+
+    static string MomentName(string kind) => kind switch
+    {
+        "hit" => L("Hit"),
+        "prechorus_drop" => L("Pre-chorus drop"),
+        "final_hit_fade" => L("Final hit and fade"),
+        "hard_transition" => L("Hard transition"),
+        _ => L("Special moment"),
+    };
+
+    static Windows.UI.Color MomentColor(string kind) => kind switch
+    {
+        "hit" => Tint.Orange,
+        "prechorus_drop" => Tint.Blue,
+        "final_hit_fade" => Tint.Red,
+        "hard_transition" => Tint.Purple,
+        _ => Tint.Gray,
+    };
 
     void Draw()
     {
@@ -102,6 +133,21 @@ public sealed class TimelineCard(AppModel model, Hello hello)
             var r = new Rectangle { Width = 1.5, Height = h - bar, Fill = Tint.Brush(Tint.Yellow, 0.8), IsHitTestVisible = false };
             Canvas.SetLeft(r, Timeline.X(d.Start, hello.Duration, w) - 0.75);
             _canvas.Children.Add(r);
+        }
+        foreach (var (moment, x) in Timeline.Moments(hello, w))
+        {
+            var color = MomentColor(moment.Kind);
+            var opacity = _momentsEnabled == false ? 0.3 : 1.0;
+            var line = new Rectangle { Width = 2, Height = h - bar, Fill = Tint.Brush(color, opacity * 0.7), IsHitTestVisible = false };
+            Canvas.SetLeft(line, Math.Clamp(x - 1, 0, Math.Max(0, w - 2)));
+            _canvas.Children.Add(line);
+            var marker = new Polygon
+            {
+                Points = new PointCollection { new(4, 0), new(8, 4), new(4, 8), new(0, 4) },
+                Fill = Tint.Brush(color, opacity), IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(marker, Math.Clamp(x - 4, 0, Math.Max(0, w - 8)));
+            _canvas.Children.Add(marker);
         }
         _canvas.Children.Add(_playhead);
     }

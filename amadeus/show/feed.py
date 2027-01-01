@@ -96,7 +96,7 @@ def energy_curve(a: Analysis, n: int = 400) -> list[float]:
 
 
 def hello(
-    a: Analysis,
+    a: Analysis | None,
     plan: list[Decision],
     rig: dict,
     real,
@@ -106,21 +106,23 @@ def hello(
     countdown: int | None = None,
     read: dict | None = None,
     live_token: str = "",
+    special_moments=(),
 ) -> str:
     """The rig and the track: sent once to every client, and again when the track changes. `countdown`: the
     phrase of the drop the LED wall counts into (3-2-1 DROP!), a rare moment (show/arc.py); None: none. `read`: the
-    reading a timecode show was written from (timecode/reading.py): its own phrases go along, for the operator."""
+    reading a timecode show was written from (timecode/reading.py): its own phrases go along, for the operator.
+    With no analysis, announces the active rig before the first track, without fabricating song data."""
     from amadeus.audio import genre
     from amadeus.show.edit_song import live_fields
 
-    regular = not program_of(a, plan)
+    regular = a is not None and not program_of(a, plan)
     return json.dumps(
         {
             "type": "hello",
             "track": title,
             "live_token": live_token,
-            "duration": a.duration,
-            "bpm": round(a.bpm, 1),
+            "duration": a.duration if a is not None else 0.0,
+            "bpm": round(a.bpm, 1) if a is not None else 0.0,
             "director": director,
             "fixtures": [element_info(rig, e, real) for e in rig["elements"]],
             "stage": geometry.stage(rig),
@@ -130,7 +132,7 @@ def hello(
                      for d in plan],
             "written": reading.shown(read) if read else [],  # the phrases Astra cut itself, shown in place of ours
             "max_flash_hz": flashlimit.limit(rig["safety"]) or strobe.DIMMER_MAX_HZ,
-            "energy": energy_curve(a),
+            "energy": energy_curve(a) if a is not None else [],
             "screen": bool(rig.get("screen")),
             "screen_px": list(px) if (px := screen_pixels(rig)) else None,  # the wall's pixels: its shape
             "countdown": countdown,
@@ -139,8 +141,9 @@ def hello(
             "genre_source": getattr(a, "genre_source", ""),
             "genres": list(genre.GENRES),
             "lighting_fields": live_fields(rig, plan) if regular else [],
+            "special_moments": [{"kind": moment.kind, "time": moment.time} for moment in special_moments],
             "style": getattr(a, "style", ""),  # the genre whose house style the plan follows
-            "program": program_of(a, plan),
+            "program": program_of(a, plan) if a is not None else "",
             # the pictures on the heads' gobo wheels (base64 PNG, JPEG for glass): frames point into this list
             "gobos": real.gobo_pictures() if real is not None else [],
         }

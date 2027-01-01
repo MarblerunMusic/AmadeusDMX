@@ -14,7 +14,7 @@ import numpy as np
 import soundfile as sf
 
 from amadeus import paths, system
-from amadeus.audio import analysis, edits, halftime, vdj_grid
+from amadeus.audio import analysis, beatgrid_source, edits, halftime, special_moments
 from amadeus.director.rules import phrase_section
 
 MAX_PEAKS = 16384
@@ -131,9 +131,11 @@ def preview(path: str | Path, cache_dir: Path = paths.CACHE) -> dict:
     before = original.stat()
     source = analysis.readable_audio(original, cache_dir)
     duration, peaks = waveform(source)
-    imported = vdj_grid.find(original, duration)
+    imported = beatgrid_source.find(original, duration)
     sections, automatic, beats, bars = [], [], [], []
     state, error, snapshot = "missing", None, None
+    moments, moment_revision, moment_error = [], "", None
+    track = None
     npz, metadata = analysis.cache_paths(source, cache_dir)
     if npz.is_file() and metadata.is_file():
         try:
@@ -168,6 +170,13 @@ def preview(path: str | Path, cache_dir: Path = paths.CACHE) -> dict:
         except (OSError, ValueError, KeyError, TypeError, EOFError, zipfile.BadZipFile) as exc:
             state, error = "error", str(exc)
             sections, automatic, beats, bars = [], [], [], []
+    if state == "ready" and track is not None:
+        try:
+            scope = "copy" if track.parent or saved is not None and saved.scope == "copy" else "shared"
+            loaded, moment_revision = special_moments.load(track, duration, sections, scope=scope)
+            moments = special_moments.as_data(loaded)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            moment_error = str(exc)
     if imported.grid is not None:
         grid_beats, grid_bars = imported.grid.times(duration)
         beats, bars = grid_beats.tolist(), grid_bars.tolist()
@@ -176,7 +185,8 @@ def preview(path: str | Path, cache_dir: Path = paths.CACHE) -> dict:
         raise OSError("The audio file changed while opening it.")
     return {"source": str(source.resolve()), "duration": duration, "peaks": peaks,
             "sections": sections, "automatic": automatic, "beats": beats, "bars": bars,
-            "form": state, "error": error, "snapshot": snapshot, "grid_status": imported.status}
+            "form": state, "error": error, "snapshot": snapshot, "grid_status": imported.status,
+            "moments": moments, "moment_revision": moment_revision, "moment_error": moment_error}
 
 
 def main() -> None:

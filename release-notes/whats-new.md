@@ -13,6 +13,26 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** choose djay Pro as your beatgrid source to use Amadeus-detected beats for the editor and lighting.
+- **Windows:** browse local djay Pro tracks and playlists in **Songs**, and prepare or generate lighting for available files.
+- **Windows:** choose Mixxx as your DJ beatgrid source for the song editor and lighting. Beat positions come from Mixxx; bar positions are estimated.
+- **Windows:** browse your local Mixxx library, playlists and crates in **Songs**, and prepare or generate lighting for their available songs.
+- **Windows:** the final hit in **Special moments** quickly returns from white to the show's colours as it fades out. The performance timeline now marks each moment, dimming the markers when moments are off.
+- **Windows:** select, copy, paste and delete **Special moments**, including multiple moments. New hits start their lead-up two beats before the hit, and hits show a draggable fade-end marker.
+- **Windows:** **Special moments** now flash white into drop and final fades. Hits have an adjustable dimming lead-up with separately draggable start and hit markers.
+- **Windows:** turn **Special moments** on or off for every song during performance; your choice stays on or off until you change it.
+- **Windows:** fixed dragging **Special moments** markers on the song timeline.
+- **Windows:** **DMX** stays active for your selected Set and Rig outside performance, including fixture testing and **Room lights**. Starting or stopping a show hands over the same output; testing and editing another venue cannot take over a running performance.
+- **Windows:** **Special moments** adds a waveform lane for hits, pre-chorus drops, final hits with fades, and hard section transitions. Move, edit, undo and save moments without changing your sections or saved base lighting; they apply to regular playback on the next song load.
+- **Windows:** **Director** accepts whole-song **AI feedback** for supported OpenAI/Ollama regular shows. Revised lighting is prepared while music keeps playing, applies temporarily, and can be restored without overwriting your saved show.
+- **Windows:** song preparation, lighting generation and editor analysis/fills now show a modal song list with progress, completed checks, failures and *Done*. *Cancel* preserves completed work; active lighting generation finishes before stopping.
+- **Windows:** **Section lighting** now has shorter, grouped editing controls and a collapsible *Saved show and recovery* area. The whole panel scrolls so controls and fixture roles remain reachable on smaller screens.
+- **Windows:** confirmation dialogs put *Cancel* on the left and highlight the main action on the right. Destructive confirmations still start with cancellation focused.
+- **Windows:** **Room lights** and the active rig are available before the first song in performance.
+- **Windows:** right-click the **Special moments** lane to add a moment where you clicked. Drag the drop's fade start, fade end and release independently, anywhere in the song.
+- **Windows:** adjust the **Room lights** fade time and control Room while the show is stopped. Room fades when music starts; manual changes during the fade stop it.
+- **Windows:** long songs no longer exceed the question limit when sending **AI feedback**. Successful song-opening and lighting-inspection progress windows now close automatically.
+- **Windows:** **Generate lighting** now offers **Regular show**, **Timecode show**, or **Both regular and timecode shows** for songs and selections. Timecode-only preparation leaves your regular lighting untouched; failed timecode steps are reported separately.
 - **Windows:** **Director** lighting changes and *Restore lighting* now take effect as soon as ready, instead of waiting until the section you edited has ended. Night preference changes keep their existing transitions.
 - **Windows:** saved lighting now follows renamed sets and rigs, including earlier versions. Deleting and recreating a venue no longer reuses its old shows.
 - **Windows:** copying another venue's lighting now previews unsupported choices and adapts beam effects and groups for the destination. Originals stay intact, existing shows are never replaced, and changed destinations require a new review.
@@ -156,6 +176,27 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - Between songs the app says your DJ software is connected, instead of showing how to set it up again.
 
 ### Español
+
+- **Windows:** elige djay Pro como origen de la cuadrícula para usar los pulsos detectados por Amadeus en el editor y la iluminación.
+- **Windows:** explora las canciones locales y las listas de reproducción de djay Pro en **Canciones**, y prepara o genera iluminación para los archivos disponibles.
+- **Windows:** elige Mixxx como origen de la cuadrícula de pulsos del DJ para el editor y la iluminación. Los pulsos vienen de Mixxx; los compases son aproximados.
+- **Windows:** explora tu biblioteca local, listas de reproducción y cajas de Mixxx en **Canciones**, y prepara o genera iluminación para sus canciones disponibles.
+- **Windows:** el golpe final de **Momentos especiales** ahora vuelve rápidamente del blanco a los colores del show mientras se desvanece. La línea de tiempo de la presentación muestra los momentos y atenúa sus marcadores cuando están desactivados.
+- **Windows:** selecciona, copia, pega y elimina **Momentos especiales**, incluso varios a la vez. Los golpes nuevos empiezan su preparación dos tiempos antes, y los golpes muestran un marcador para ajustar el fin del desvanecimiento.
+- **Windows:** **Momentos especiales** ahora comienza las bajadas y los desvanecimientos finales con un destello blanco. Los golpes tienen una preparación de atenuación ajustable con marcadores independientes para el inicio y el golpe.
+- **Windows:** activa o desactiva los **Momentos especiales** para todas las canciones durante la presentación; tu elección se conserva hasta que la cambies.
+- **Windows:** se corrigió el arrastre de marcadores de **Momentos especiales** en la línea de tiempo de la canción.
+- **Windows:** **DMX** sigue activo para tu Set y Rig seleccionados fuera de la presentación, incluidas las pruebas de fixtures y las **Luces de Sala**. Iniciar o detener un show transfiere el mismo control de salida; las pruebas y la edición de otro lugar no pueden tomar el control de una presentación en curso.
+- **Windows:** **Momentos especiales** agrega una fila a la forma de onda para golpes, bajadas antes del coro, golpes finales con desvanecimiento y transiciones bruscas entre secciones. Mueve, edita, deshaz y guarda momentos sin cambiar tus secciones ni la iluminación base guardada; se aplican a la reproducción regular la próxima vez que cargues la canción.
+- **Windows:** **Director** acepta **Comentarios para la IA** sobre toda la canción en shows regulares compatibles con OpenAI u Ollama. La iluminación modificada se prepara mientras sigue la música, se aplica temporalmente y puede restaurarse sin sobrescribir tu show guardado.
+- **Windows:** la preparación de canciones, la generación de iluminación y el análisis y llenado del editor ahora muestran una lista modal con progreso, marcas de completado, fallos y *Listo*. *Cancelar* conserva el trabajo terminado; la generación de una canción en curso termina antes de detenerse.
+- **Windows:** **Iluminación de secciones** ahora tiene controles más cortos y agrupados y un área desplegable de *Show guardado y recuperación*. Todo el panel se desplaza para que puedas llegar a los controles y roles en pantallas pequeñas.
+- **Windows:** las ventanas de confirmación colocan *Cancelar* a la izquierda y resaltan la acción principal a la derecha. Las confirmaciones destructivas siguen empezando con el foco en cancelar.
+- **Windows:** las **Luces de Sala** y el rig activo están disponibles antes de la primera canción en modo actuación.
+- **Windows:** haz clic derecho en la fila de **Momentos especiales** para agregar un momento donde elegiste. Arrastra por separado el inicio, el fin y la liberación del desvanecimiento en cualquier parte de la canción.
+- **Windows:** ajusta el tiempo de desvanecimiento de las **Luces de Sala** y contrólalas mientras el show está detenido. Sala se desvanece cuando empieza la música; los cambios manuales detienen el desvanecimiento.
+- **Windows:** las canciones largas ya no exceden el límite de preguntas al enviar **Comentarios para la IA**. Las ventanas de progreso al abrir canciones e inspeccionar iluminación se cierran automáticamente cuando terminan correctamente.
+- **Windows:** **Generar iluminación** ahora ofrece **Show regular**, **Show timecode** o **Shows regular y timecode** para canciones y selecciones. Preparar solo el timecode conserva tu iluminación regular; los pasos de timecode que fallan se informan por separado.
 
 - **Windows:** los cambios de iluminación en **Director** y *Restaurar iluminación* ahora se aplican en cuanto están listos, sin esperar a que termine la sección que editaste. Los cambios de preferencias de la noche conservan sus transiciones.
 - **Windows:** la iluminación guardada ahora sigue a los sets y rigs cuando los renombras, incluidas sus versiones anteriores. Eliminar y volver a crear un lugar ya no reutiliza sus shows anteriores.

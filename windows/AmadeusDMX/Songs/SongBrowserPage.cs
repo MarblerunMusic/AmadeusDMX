@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json;
 using AmadeusKit.DJ;
+using Microsoft.Data.Sqlite;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 
@@ -28,6 +29,41 @@ public sealed class SongBrowserPage
     sealed class DJRoot
     {
         public override string ToString() => "VirtualDJ";
+    }
+
+    sealed class DjayRoot(string? database)
+    {
+        public string? Database { get; } = database;
+        public int Version { get; set; }
+        public bool Loaded { get; set; }
+        public override string ToString() => "djay Pro";
+    }
+
+    sealed class DjayNode(string database, DjayPlaylist? playlist = null)
+    {
+        public string Database { get; } = database;
+        public DjayPlaylist? Playlist { get; } = playlist;
+        public VirtualDJContents Read() => Playlist is null ? DjaySongLibrary.Read(Database) : DjaySongLibrary.Read(Playlist);
+        public override string ToString() => Playlist?.Name ?? L("Local tracks");
+    }
+
+    sealed class MixxxRoot(string? database)
+    {
+        public string? Database { get; } = database;
+        public int Version { get; set; }
+        public bool Loaded { get; set; }
+        public override string ToString() => "Mixxx";
+    }
+
+    sealed class MixxxGroup(string label)
+    {
+        public override string ToString() => label;
+    }
+
+    sealed class MixxxNode(MixxxList value, string label)
+    {
+        public MixxxList Value { get; } = value;
+        public override string ToString() => label;
     }
 
     readonly AppModel _model;
@@ -73,6 +109,10 @@ public sealed class SongBrowserPage
             if (e.Node.Content is Folder { Loaded: false }) _ = LoadFolders(e.Node);
             else if (e.Node.Content is DJList { Loaded: false, Value.Kind: VirtualDJListKind.Directory })
                 _ = LoadDJFolders(e.Node);
+            else if (e.Node.Content is MixxxRoot { Loaded: false, Database: not null })
+                _ = LoadMixxx(e.Node);
+            else if (e.Node.Content is DjayRoot { Loaded: false, Database: not null })
+                _ = LoadDjay(e.Node);
         };
         _tree.SelectionChanged += (_, _) =>
         {
@@ -85,10 +125,28 @@ public sealed class SongBrowserPage
                     ClearSongs(L("Expand a VirtualDJ folder to choose a song list."));
                     node.IsExpanded = true;
                 }
-                else _ = LoadDJSongs(list.Value, list.ToString());
+                else _ = LoadDJSongs(() => VirtualDJLibrary.Read(list.Value), list.ToString());
             }
             else if (_tree.SelectedNode?.Content is DJRoot)
                 ClearSongs(L("Expand VirtualDJ to choose a song list."));
+            else if (_tree.SelectedNode?.Content is DjayNode djay)
+                _ = LoadDJSongs(djay.Read, djay.ToString(), djay: true);
+            else if (_tree.SelectedNode is { Content: DjayRoot djayRoot } djayNode)
+            {
+                if (djayRoot.Database is null) ClearSongs(L("No djay Pro library found."));
+                else
+                {
+                    ClearSongs(L("Expand djay Pro to choose a song list."));
+                    djayNode.IsExpanded = true;
+                }
+            }
+            else if (_tree.SelectedNode?.Content is MixxxNode mixxx)
+                _ = LoadDJSongs(() => MixxxSongLibrary.Read(mixxx.Value), mixxx.ToString(), mixxx: true);
+            else if (_tree.SelectedNode is { Content: MixxxRoot or MixxxGroup } mixxxNode)
+            {
+                ClearSongs(L("Expand Mixxx to choose a song list."));
+                mixxxNode.IsExpanded = true;
+            }
             else
                 ClearSongs(L("Select a folder to see its songs."));
             if (_tree.SelectedNode is not null)
@@ -339,8 +397,30 @@ public sealed class SongBrowserPage
         var content = tree.NodeFromContainer(item)?.Content;
         if (content is DJList dj && dj.Value.Kind != VirtualDJListKind.Directory)
         {
-            var prepareList = UI.Item(L("Prepare songs in this VirtualDJ list"), () => _ = StartDJList(dj.Value));
-            var lightingList = UI.Item(L("Generate lighting for this VirtualDJ list…"), () => _ = StartDJLighting(dj.Value));
+            var prepareList = UI.Item(L("Prepare songs in this VirtualDJ list"), () => _ = StartDJList(() => VirtualDJLibrary.Read(dj.Value)));
+            var lightingList = UI.Item(L("Generate lighting for this VirtualDJ list…"), () => _ = StartDJLighting(() => VirtualDJLibrary.Read(dj.Value)));
+            prepareList.IsEnabled = lightingList.IsEnabled = CanPrepare;
+            var listMenu = UI.Menu(prepareList, lightingList);
+            if (e.TryGetPosition(item, out var where)) listMenu.ShowAt(item, where);
+            else listMenu.ShowAt(item);
+            e.Handled = true;
+            return;
+        }
+        if (content is MixxxNode mixxx)
+        {
+            var prepareList = UI.Item(L("Prepare songs in this Mixxx list"), () => _ = StartDJList(() => MixxxSongLibrary.Read(mixxx.Value), mixxx: true));
+            var lightingList = UI.Item(L("Generate lighting for this Mixxx list…"), () => _ = StartDJLighting(() => MixxxSongLibrary.Read(mixxx.Value), mixxx: true));
+            prepareList.IsEnabled = lightingList.IsEnabled = CanPrepare;
+            var listMenu = UI.Menu(prepareList, lightingList);
+            if (e.TryGetPosition(item, out var where)) listMenu.ShowAt(item, where);
+            else listMenu.ShowAt(item);
+            e.Handled = true;
+            return;
+        }
+        if (content is DjayNode djay)
+        {
+            var prepareList = UI.Item(L("Prepare songs in this djay Pro list"), () => _ = StartDJList(djay.Read, djay: true));
+            var lightingList = UI.Item(L("Generate lighting for this djay Pro list…"), () => _ = StartDJLighting(djay.Read, djay: true));
             prepareList.IsEnabled = lightingList.IsEnabled = CanPrepare;
             var listMenu = UI.Menu(prepareList, lightingList);
             if (e.TryGetPosition(item, out var where)) listMenu.ShowAt(item, where);
@@ -452,12 +532,12 @@ public sealed class SongBrowserPage
         }
     }
 
-    async Task StartDJLighting(VirtualDJList list)
+    async Task StartDJLighting(Func<VirtualDJContents> read, bool mixxx = false, bool djay = false)
     {
         if (!CanPrepare || _model.Workspace is not { } workspace) return;
         try
         {
-            var contents = await Task.Run(() => VirtualDJLibrary.Read(list));
+            var contents = await Task.Run(read);
             if (!_isLoaded || !CanPrepare || workspace != _model.Workspace) return;
             if (contents.IsFilter)
             {
@@ -467,7 +547,8 @@ public sealed class SongBrowserPage
             var files = contents.Tracks.Where(track => track.State == VirtualDJTrackState.Ready)
                 .Select(track => track.Path).OfType<string>().ToArray();
             var skipped = contents.Tracks.Count - files.Length;
-            if (files.Length == 0) _treeStatus.Text = L("No available songs in this VirtualDJ list.");
+            if (files.Length == 0) _treeStatus.Text = djay ? L("No available local songs in this djay Pro list.")
+                : mixxx ? L("No available songs in this Mixxx list.") : L("No available songs in this VirtualDJ list.");
             else
             {
                 _treeStatus.Text = skipped == 0 ? "" : L("{0} unavailable or unsupported tracks were not queued.", skipped);
@@ -475,9 +556,10 @@ public sealed class SongBrowserPage
             }
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.SecurityException
-                                  or System.Xml.XmlException or System.Text.DecoderFallbackException)
+                                  or System.Xml.XmlException or System.Text.DecoderFallbackException or SqliteException)
         {
-            _treeStatus.Text = L("Could not read this VirtualDJ list: {0}", e.Message);
+            _treeStatus.Text = djay ? L("Could not read the djay Pro library: {0}", e.Message)
+                : mixxx ? L("Could not read this Mixxx list: {0}", e.Message) : L("Could not read this VirtualDJ list: {0}", e.Message);
         }
     }
 
@@ -512,7 +594,20 @@ public sealed class SongBrowserPage
         }
         try
         {
-            var inspection = await SongLightingBatch.Inspect(workspace, paths, selection, Progress, cancellation.Token);
+            var inspecting = new SongPreparationDialog(root, L("Checking song lighting"), paths, cancellation.Cancel,
+                autoCloseSuccess: true);
+            var checkedFailures = new List<SongLightingFailure>();
+            var inspection = await inspecting.Run(view => SongLightingBatch.Inspect(workspace, paths, selection,
+                (index, total, path) => { Progress(index, total, path); view.Start(path, L("Checking song lighting")); },
+                cancellation.Token, (path, error) =>
+                {
+                    view.Set(path, error is null ? SongAnalysisState.Complete : SongAnalysisState.Failed, error ?? "");
+                    if (error is not null)
+                    {
+                        checkedFailures.Add(new(path, error));
+                        _lightingFailures = checkedFailures.ToArray();
+                    }
+                }));
             _lightingFailures = inspection.Failures;
             if (inspection.Candidates.Count == 0)
             {
@@ -536,13 +631,27 @@ public sealed class SongBrowserPage
             if (workspace != _model.Workspace || selection != _model.SongLightingTarget.Selection
                 || _model.EngineRunning || _model.Feed.State == FeedState.Connected)
                 throw new InvalidOperationException(L("The show, set, rig or workspace changed. Try again."));
-            var result = await SongLightingBatch.Generate(workspace, inspection, selection,
-                settings with { Environment = _model.EngineEnvironment }, Progress, cancellation.Token, path =>
+            var preparing = new SongPreparationDialog(root, L("Generating lighting…"),
+                inspection.Candidates.Select(candidate => candidate.Path), cancellation.Cancel, betweenSongs: true);
+            var generated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var result = await preparing.Run(async view =>
+            {
+                var result = await SongLightingBatch.Generate(workspace, inspection, selection,
+                settings with { Environment = _model.EngineEnvironment },
+                (index, total, path) => { Progress(index, total, path); view.Start(path, L("Generating lighting…")); },
+                cancellation.Token, path =>
                 {
+                    generated.Add(path);
+                    view.Set(path, SongAnalysisState.Complete, "");
                     if (_isLoaded && workspace == _model.Workspace && selection == _model.SongLightingTarget.Selection
                         && _rows.TryGetValue(path, out var rows))
-                        foreach (var row in rows) row.ShowGenerated(settings.Timecode);
-                });
+                        foreach (var row in rows) row.ShowGenerated(settings.Regular, settings.Timecode);
+                }, (path, error) => view.Set(path, SongAnalysisState.Failed, error));
+                foreach (var candidate in inspection.Candidates)
+                    if (!generated.Contains(candidate.Path) && !result.Failures.Any(failure => failure.Path == candidate.Path))
+                        view.Set(candidate.Path, SongAnalysisState.Cancelled, "");
+                return result;
+            });
             _lightingFailures = result.Failures;
             _preparationNotice = result.Stopped
                 ? L("Lighting preparation stopped: {0} saved, {1} skipped or failed. Check preparation errors before retrying.", result.Completed, result.Failures.Count)
@@ -612,12 +721,12 @@ public sealed class SongBrowserPage
         }
     }
 
-    async Task StartDJList(VirtualDJList list)
+    async Task StartDJList(Func<VirtualDJContents> read, bool mixxx = false, bool djay = false)
     {
         if (!CanPrepare || _model.Workspace is not { } workspace) return;
         try
         {
-            var contents = await Task.Run(() => VirtualDJLibrary.Read(list));
+            var contents = await Task.Run(read);
             if (!CanPrepare || workspace != _model.Workspace)
             {
                 _treeStatus.Text = L("Song preparation could not start because the show or workspace changed.");
@@ -631,7 +740,8 @@ public sealed class SongBrowserPage
             var files = contents.Tracks.Where(track => track.State == VirtualDJTrackState.Ready)
                 .Select(track => track.Path).OfType<string>().ToList();
             var skipped = contents.Tracks.Count - files.Count;
-            if (files.Count == 0) _treeStatus.Text = L("No available songs in this VirtualDJ list.");
+            if (files.Count == 0) _treeStatus.Text = djay ? L("No available local songs in this djay Pro list.")
+                : mixxx ? L("No available songs in this Mixxx list.") : L("No available songs in this VirtualDJ list.");
             else
             {
                 _treeStatus.Text = skipped == 0 ? "" : L("{0} unavailable or unsupported tracks were not queued.", skipped);
@@ -639,9 +749,10 @@ public sealed class SongBrowserPage
             }
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.SecurityException
-                                  or System.Xml.XmlException or System.Text.DecoderFallbackException)
+                                  or System.Xml.XmlException or System.Text.DecoderFallbackException or SqliteException)
         {
-            _treeStatus.Text = L("Could not read this VirtualDJ list: {0}", e.Message);
+            _treeStatus.Text = djay ? L("Could not read the djay Pro library: {0}", e.Message)
+                : mixxx ? L("Could not read this Mixxx list: {0}", e.Message) : L("Could not read this VirtualDJ list: {0}", e.Message);
         }
     }
 
@@ -695,8 +806,12 @@ public sealed class SongBrowserPage
                 _preparationNotice = L("Song preparation could not start because the show or workspace changed.");
                 return;
             }
-            if (retryInstruments is null) _model.SongAnalysis.Start(workspace, files, kinds);
-            else _model.SongAnalysis.RetryUnfinished();
+            await SongPreparationDialog.RunQueue(root, _model.SongAnalysis,
+                retryInstruments is null ? files : _model.SongAnalysis.Items.Select(item => item.Path).ToArray(), () =>
+            {
+                if (retryInstruments is null) _model.SongAnalysis.Start(workspace, files, kinds);
+                else _model.SongAnalysis.RetryUnfinished();
+            });
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested)
         {
@@ -730,7 +845,8 @@ public sealed class SongBrowserPage
             _queueStatus.Text = L("Song preparation could not start because the show or workspace changed.");
             return;
         }
-        _model.SongAnalysis.DownloadModel(workspace);
+        await SongPreparationDialog.RunQueue(root, _model.SongAnalysis, [""],
+            () => _model.SongAnalysis.DownloadModel(workspace));
     }
 
     void StopAnalysis()
@@ -752,7 +868,8 @@ public sealed class SongBrowserPage
         var unfinished = queue.Items.Where(item => item.State is SongAnalysisState.Failed or SongAnalysisState.Cancelled).ToList();
         if (unfinished.All(item => item.Kind == SongPreparationKind.ModelDownload))
         {
-            queue.RetryUnfinished();
+            if (_prepareButton?.XamlRoot is { } root)
+                await SongPreparationDialog.RunQueue(root, queue, [""], queue.RetryUnfinished);
             return;
         }
         var instruments = unfinished.Where(item => item.Kind == SongPreparationKind.Instruments)
@@ -818,7 +935,7 @@ public sealed class SongBrowserPage
         _retryButton.IsEnabled = CanPrepare && queue.Workspace == _model.Workspace && queue.CanRetry;
         if (_lightingCancellation is not null)
         {
-            _queueProgress.Visibility = Visibility.Visible;
+            _queueProgress.Visibility = Visibility.Collapsed;
             _queueProgress.Maximum = Math.Max(1, _lightingTotal);
             _queueProgress.Value = Math.Min(_lightingDone, _lightingTotal);
             _queueStatus.Text = _lightingMessage ?? L("Preparing song lighting…");
@@ -827,7 +944,7 @@ public sealed class SongBrowserPage
         var current = queue.Items.FirstOrDefault(item => item.State == SongAnalysisState.Running);
         var done = queue.Items.Count(item => item.State == SongAnalysisState.Complete);
         var failures = queue.Items.Where(item => item.State == SongAnalysisState.Failed).ToList();
-        _queueProgress.Visibility = queue.IsRunning && queue.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _queueProgress.Visibility = Visibility.Collapsed;
         _queueProgress.Maximum = Math.Max(1, queue.Items.Count);
         _queueProgress.Value = done + failures.Count;
         var downloadingModel = queue.Items.Count == 1 && queue.Items[0].Kind == SongPreparationKind.ModelDownload;
@@ -871,7 +988,7 @@ public sealed class SongBrowserPage
                 : " " + L("Last error in {0}: {1}", System.IO.Path.GetFileName(failed.Path), DisplayError(failed.Error));
     }
 
-    static string DisplayError(string? error) => error switch
+    internal static string DisplayError(string? error) => error switch
     {
         "The instrument separation model is not available locally. Use Download instrument model while online." =>
             L("The instrument separation model is not available locally. Use Download instrument model while online."),
@@ -961,6 +1078,14 @@ public sealed class SongBrowserPage
             foreach (var list in lists) dj.Children.Add(DJNode(list, source: true));
             if (lists.Count == 0) dj.Children.Add(new TreeViewNode { Content = L("No VirtualDJ library found.") });
             _tree.RootNodes.Add(dj);
+            var database = MixxxSongLibrary.FindDatabase();
+            var mixxx = new TreeViewNode { Content = new MixxxRoot(database) };
+            mixxx.Children.Add(new TreeViewNode { Content = database is null ? L("No Mixxx library found.") : L("Loading folders…") });
+            _tree.RootNodes.Add(mixxx);
+            var djayDatabase = DjaySongLibrary.FindDatabase();
+            var djay = new TreeViewNode { Content = new DjayRoot(djayDatabase) };
+            if (djayDatabase is not null) djay.Children.Add(new TreeViewNode { Content = L("Loading folders…") });
+            _tree.RootNodes.Add(djay);
             var music = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
             if (music.Length > 0) _tree.RootNodes.Add(Node(new SongFolder(L("Music"), music)));
             foreach (var drive in drives) _tree.RootNodes.Add(Node(drive));
@@ -1022,6 +1147,62 @@ public sealed class SongBrowserPage
         }
     }
 
+    async Task LoadMixxx(TreeViewNode node)
+    {
+        if (node.Content is not MixxxRoot { Database: { } database } root) return;
+        var version = ++root.Version;
+        var roots = _rootsVersion;
+        _treeStatus.Text = L("Loading folders…");
+        try
+        {
+            var lists = await Task.Run(() => MixxxSongLibrary.Lists(database));
+            if (version != root.Version || roots != _rootsVersion) return;
+            node.Children.Clear();
+            foreach (var list in lists.Where(list => list.Kind == MixxxListKind.Library))
+                node.Children.Add(new TreeViewNode { Content = new MixxxNode(list, L("Library")) });
+            foreach (var (kind, label) in new[] { (MixxxListKind.Playlist, L("Playlists")), (MixxxListKind.Crate, L("Crates")) })
+            {
+                var group = new TreeViewNode { Content = new MixxxGroup(label) };
+                foreach (var list in lists.Where(list => list.Kind == kind))
+                    group.Children.Add(new TreeViewNode { Content = new MixxxNode(list, list.Name) });
+                node.Children.Add(group);
+            }
+            root.Loaded = true;
+            _treeStatus.Text = "";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException or SqliteException)
+        {
+            if (version != root.Version || roots != _rootsVersion) return;
+            node.Children[0].Content = L("Could not load folders. Collapse and expand to retry.");
+            _treeStatus.Text = L("Could not read the Mixxx library: {0}", e.Message);
+        }
+    }
+
+    async Task LoadDjay(TreeViewNode node)
+    {
+        if (node.Content is not DjayRoot { Database: { } database } root) return;
+        var version = ++root.Version;
+        var roots = _rootsVersion;
+        _treeStatus.Text = L("Loading folders…");
+        try
+        {
+            var playlists = await Task.Run(() => DjaySongLibrary.Playlists(database));
+            if (version != root.Version || roots != _rootsVersion) return;
+            node.Children.Clear();
+            node.Children.Add(new TreeViewNode { Content = new DjayNode(database) });
+            foreach (var list in playlists) node.Children.Add(new TreeViewNode { Content = new DjayNode(database, list) });
+            root.Loaded = true;
+            _treeStatus.Text = "";
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+                                  or System.Security.SecurityException or SqliteException)
+        {
+            if (version != root.Version || roots != _rootsVersion) return;
+            node.Children[0].Content = L("Could not load folders. Collapse and expand to retry.");
+            _treeStatus.Text = L("Could not read the djay Pro library: {0}", e.Message);
+        }
+    }
+
     async Task LoadSongs(string path)
     {
         _statusCancellation?.Cancel();
@@ -1054,7 +1235,7 @@ public sealed class SongBrowserPage
 
     }
 
-    async Task LoadDJSongs(VirtualDJList list, string label)
+    async Task LoadDJSongs(Func<VirtualDJContents> read, string label, bool mixxx = false, bool djay = false)
     {
         _statusCancellation?.Cancel();
         StopGenreReads();
@@ -1071,7 +1252,7 @@ public sealed class SongBrowserPage
         var activity = _model.BeginSongActivity(L("Loading songs…"));
         try
         {
-            var contents = await Task.Run(() => VirtualDJLibrary.Read(list));
+            var contents = await Task.Run(read);
             if (version != _selectionVersion) return;
             if (contents.IsFilter)
             {
@@ -1083,9 +1264,11 @@ public sealed class SongBrowserPage
             if (_rows.Count > 0) await RefreshStatuses();
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.SecurityException
-                                  or System.Xml.XmlException or System.Text.DecoderFallbackException)
+                                  or System.Xml.XmlException or System.Text.DecoderFallbackException or SqliteException)
         {
-            if (version == _selectionVersion) _status.Text = L("Could not read this VirtualDJ list: {0}", e.Message);
+            if (version == _selectionVersion) _status.Text = djay ? L("Could not read the djay Pro library: {0}", e.Message)
+                : mixxx ? L("Could not read this Mixxx list: {0}", e.Message)
+                : L("Could not read this VirtualDJ list: {0}", e.Message);
         }
         finally { _model.EndSongActivity(activity); }
     }
@@ -1410,10 +1593,10 @@ public sealed class SongBrowserPage
             _title = track.Name.Length == 0 ? L("Unknown track") : track.Name;
             _unavailable = track.State switch
             {
-                VirtualDJTrackState.Missing => L("File not found. Reconnect its drive or locate it in VirtualDJ."),
+                VirtualDJTrackState.Missing => L("File not found. Reconnect its drive or locate it in your DJ software."),
                 VirtualDJTrackState.Disconnected => L("Drive {0} isn't connected. Connect it, then refresh.", track.Error ?? ""),
                 VirtualDJTrackState.Unavailable => L("The file cannot be accessed: {0}", track.Error ?? ""),
-                VirtualDJTrackState.Unsupported when track.Reference.Contains("://", StringComparison.Ordinal) =>
+                VirtualDJTrackState.Unsupported when track.Error == "streaming" || track.Reference.Contains("://", StringComparison.Ordinal) =>
                     L("Streaming tracks cannot be prepared without a local audio file."),
                 VirtualDJTrackState.Unsupported => L("This file type cannot be prepared."),
                 VirtualDJTrackState.Unresolved => L("The track's path cannot be resolved safely."),
@@ -1465,10 +1648,10 @@ public sealed class SongBrowserPage
                 _status = status with { Show = null, Timecode = null };
             Update();
         }
-        public void ShowGenerated(bool timecode)
+        public void ShowGenerated(bool regular, bool timecode)
         {
             _status = (_status ?? new SongPreparationStatus(_file, "cached", "missing", null))
-                with { Show = "saved", Timecode = timecode ? "saved" : _status?.Timecode };
+                with { Show = regular ? "saved" : _status?.Show, Timecode = timecode ? "saved" : _status?.Timecode };
             Update();
         }
         public void SetJobs(IReadOnlyDictionary<SongPreparationKind, SongAnalysisItem>? jobs, bool running)
@@ -1573,7 +1756,22 @@ public sealed class SongBrowserPage
         if (_tree.SelectedNode is { Content: DJList list } djNode)
         {
             if (list.Value.Kind == VirtualDJListKind.Directory) await LoadDJFolders(djNode);
-            else await LoadDJSongs(list.Value, list.ToString());
+            else await LoadDJSongs(() => VirtualDJLibrary.Read(list.Value), list.ToString());
+            return;
+        }
+        if (_tree.SelectedNode is { Content: MixxxNode mixxx })
+        {
+            await LoadDJSongs(() => MixxxSongLibrary.Read(mixxx.Value), mixxx.ToString(), mixxx: true);
+            return;
+        }
+        if (_tree.SelectedNode is { Content: DjayNode djay })
+        {
+            await LoadDJSongs(djay.Read, djay.ToString(), djay: true);
+            return;
+        }
+        if (_tree.SelectedNode is { Content: DjayRoot { Database: not null } } djayRoot)
+        {
+            await LoadDjay(djayRoot);
             return;
         }
         if (_tree.SelectedNode is not { Content: Folder folder } node) { await LoadRoots(); return; }

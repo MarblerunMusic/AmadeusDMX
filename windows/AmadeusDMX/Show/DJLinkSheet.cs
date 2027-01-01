@@ -42,7 +42,7 @@ public sealed class DJLinkSheet(AppModel model)
         Changed();
         try
         {
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary && _chosen is { } dj && PairingCode.CanConnect(dj, _code))
+            if (await Dialogs.Show(dialog) == ContentDialogResult.Primary && _chosen is { } dj && PairingCode.CanConnect(dj, _code))
             {
                 _known.Remember(dj, _code);
                 model.TakeEdited();

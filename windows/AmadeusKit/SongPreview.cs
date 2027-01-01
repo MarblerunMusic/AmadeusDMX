@@ -24,6 +24,15 @@ public sealed record SongDisplayLabel(
     [property: JsonPropertyName("end")] double End,
     [property: JsonPropertyName("text")] string Text);
 
+public sealed record SongSpecialMoment(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("kind")] string Kind,
+    [property: JsonPropertyName("time")] double Time,
+    [property: JsonPropertyName("duration")] double Duration,
+    [property: JsonPropertyName("release")] double? Release = null,
+    [property: JsonPropertyName("lead_start")] double? LeadStart = null,
+    [property: JsonPropertyName("lead_level")] double? LeadLevel = null);
+
 public sealed record SongSavedEdits(
     [property: JsonPropertyName("duration")] double Duration,
     [property: JsonPropertyName("sections")] SongEditInterval[] Sections,
@@ -50,7 +59,10 @@ public sealed record SongPreviewData(
     [property: JsonPropertyName("form")] string Form,
     [property: JsonPropertyName("error")] string? Error,
     [property: JsonPropertyName("snapshot")] SongEditSnapshot? Snapshot,
-    [property: JsonPropertyName("grid_status")] string GridStatus = "missing");
+    [property: JsonPropertyName("grid_status")] string GridStatus = "missing",
+    [property: JsonPropertyName("moments")] SongSpecialMoment[]? Moments = null,
+    [property: JsonPropertyName("moment_revision")] string MomentRevision = "",
+    [property: JsonPropertyName("moment_error")] string? MomentError = null);
 
 public enum SongSectionOperation { Split, Move, Merge }
 
@@ -63,7 +75,14 @@ public sealed record SongScopeResult(
     [property: JsonPropertyName("ok")] bool Ok,
     [property: JsonPropertyName("sections")] SongPreviewSection[] Sections,
     [property: JsonPropertyName("saved")] SongLoadedEdits? Saved,
-    [property: JsonPropertyName("content")] string? Content = null);
+    [property: JsonPropertyName("content")] string? Content = null,
+    [property: JsonPropertyName("moments")] SongSpecialMoment[]? Moments = null,
+    [property: JsonPropertyName("moment_revision")] string MomentRevision = "");
+
+public sealed record SongMomentResult(
+    [property: JsonPropertyName("ok")] bool Ok,
+    [property: JsonPropertyName("moments")] SongSpecialMoment[] Moments,
+    [property: JsonPropertyName("moment_revision")] string MomentRevision);
 
 public sealed record SongRecoveryCandidate(
     [property: JsonPropertyName("location")] string Location,
@@ -144,6 +163,25 @@ public static class SongPreview
         return result;
     }
 
+    public static async Task<SongMomentResult> ReplaceMoments(Workspace workspace, string path,
+        SongEditSnapshot snapshot, string revision, SongSpecialMoment[] moments, CancellationToken cancellation)
+    {
+        var request = JsonSerializer.Serialize(new { snapshot, revision, moments });
+        var json = await Run(workspace, path, "amadeus.audio.song_moments", request, cancellation);
+        var result = JsonSerializer.Deserialize<SongMomentResult>(json)
+            ?? throw new JsonException("Empty special-moment response.");
+        if (!result.Ok || string.IsNullOrWhiteSpace(result.MomentRevision) || result.Moments is null
+            || result.Moments.Length > SpecialMomentEditor.MaximumMoments
+            || result.Moments.Any(moment => moment is null || !Guid.TryParse(moment.Id, out _)
+                || !SpecialMomentEditor.Kinds.Contains(moment.Kind) || !double.IsFinite(moment.Time)
+                || !double.IsFinite(moment.Duration) || moment.Time < 0 || moment.Duration < 0
+                || !ValidMomentLead(moment)
+                || moment.Kind == "prechorus_drop" && (moment.Release is not double release || !double.IsFinite(release)
+                    || moment.Time + moment.Duration > release + 0.001 || release > snapshot.Duration)))
+            throw new JsonException("Invalid special-moment response.");
+        return result;
+    }
+
     public static async Task<SongScopeResult> ChangeScope(Workspace workspace, string path, SongEditSnapshot snapshot,
         SongPreviewSection[] expectedRows, string scope, CancellationToken cancellation)
     {
@@ -187,7 +225,15 @@ public static class SongPreview
             || result.Sections.Any(s => s is null || !double.IsFinite(s.Start) || !double.IsFinite(s.End)
                 || s.Start >= s.End || s.Name is null || s.Label is { Length: > 200 })
             || !ValidSnapshot(snapshot with { Content = result.Content ?? snapshot.Content, Saved = result.Saved })
-            || (result.Saved?.Scope ?? "shared") != scope)
+            || (result.Saved?.Scope ?? "shared") != scope
+            || result.Moments is null
+            || result.Moments.Length > SpecialMomentEditor.MaximumMoments
+            || result.Moments.Any(moment => moment is null || !Guid.TryParse(moment.Id, out _)
+                || !SpecialMomentEditor.Kinds.Contains(moment.Kind) || !double.IsFinite(moment.Time)
+                || !double.IsFinite(moment.Duration) || moment.Time < 0 || moment.Duration < 0
+                || !ValidMomentLead(moment)
+                || moment.Kind == "prechorus_drop" && (moment.Release is not double release || !double.IsFinite(release)
+                    || moment.Time + moment.Duration > release + 0.001 || release > snapshot.Duration)))
             throw new JsonException("Invalid section scope response.");
         return result;
     }
@@ -279,13 +325,29 @@ public static class SongPreview
             || data.Bars.Any(b => b < 0 || b >= data.Beats.Length)
             || data.Bars.Zip(data.Bars.Skip(1), (a, b) => a >= b).Any(invalid => invalid)
             || data.Form is not ("missing" or "ready" or "error")
-            || data.GridStatus is not ("virtualdj" or "virtualdj_fluid" or "missing" or "unsupported" or "stale" or "invalid" or "ambiguous" or "error")
+            || data.GridStatus is not ("virtualdj" or "virtualdj_fluid" or "missing" or "unsupported" or "stale" or "invalid" or "ambiguous" or "error"
+                or "mixxx" or "mixxx_missing" or "mixxx_unsupported" or "mixxx_stale" or "mixxx_invalid" or "mixxx_ambiguous" or "mixxx_error" or "djay")
             || data.Form == "ready" && !ValidSnapshot(data.Snapshot)
+            || data.Moments is { Length: > SpecialMomentEditor.MaximumMoments }
+            || data.Moments is not null && data.Moments.Any(moment => moment is null
+                || !Guid.TryParse(moment.Id, out _) || !SpecialMomentEditor.Kinds.Contains(moment.Kind)
+                || !double.IsFinite(moment.Time) || !double.IsFinite(moment.Duration)
+                || moment.Time < 0 || moment.Duration < 0
+                || !ValidMomentLead(moment)
+                || moment.Kind == "prechorus_drop" && (moment.Release is not double release || !double.IsFinite(release)
+                    || moment.Time + moment.Duration > release + 0.001 || release > data.Duration))
+            || data.MomentRevision is null
             || data.Sections.Concat(data.Automatic).Any(s => s is null || !double.IsFinite(s.Start) || !double.IsFinite(s.End)
                 || s.Start >= s.End || s.Name is null || s.Label is { Length: > 200 }))
             throw new JsonException("Invalid song preview data.");
         return data;
     }
+
+    static bool ValidMomentLead(SongSpecialMoment moment) =>
+        moment.Kind == "hit"
+            ? (moment.LeadStart is not double start || double.IsFinite(start) && start >= 0 && start <= moment.Time)
+                && (moment.LeadLevel is not double level || double.IsFinite(level) && level >= 0 && level <= 1)
+            : moment.LeadStart is null && moment.LeadLevel is null;
 
     static bool ValidSnapshot(SongEditSnapshot? snapshot)
     {

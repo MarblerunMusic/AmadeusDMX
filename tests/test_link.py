@@ -119,6 +119,7 @@ def receiver(packets, fetcher):
     rl = link.RemoteListener.__new__(link.RemoteListener)  # no network: only what becomes of the packets
     rl.key, rl.seq, rl.offset, rl.lost, rl.packets, rl.last = b"k" * 32, -1, None, 0, 0, 0.0
     rl.delays, rl.moved, rl.local, rl.transfers, rl.decks = deque(), {}, {}, {}, {}
+    rl.loads = link.DeckLoads()
     rl.dark, rl.failed, rl.fetcher, rl.ableton, rl.connected = set(), set(), fetcher, None, True
     rl.udp = FakeUdp(packets)
     threading.Thread(target=rl._receive, daemon=True).start()
@@ -170,6 +171,23 @@ def test_a_streamed_deck_is_there_while_its_copy_is_fetched():
         and two.play
         and (two.title, two.stream, two.copy, two.bpm) == ("Two", "spotify", "running", 125.0)
     )
+
+
+def test_remote_load_generation_changes_on_reload_and_mirrors_block_feedback():
+    from amadeus.show.sources.base import FEEDBACK_DUPLICATE
+
+    rl = receiver([], Copies(""))
+    now = time.monotonic()
+    rl._packet(packet(1, streams(1, "One", 60.0)), now)
+    original = rl.decks[1].load_generation
+    old_guard = rl.feedback_guard(1, original, rl.decks[1].file)
+    rl._packet(packet(2, streams(1, "One", 61.0)), now + 0.01)
+    assert rl.decks[1].load_generation == original and old_guard()
+    rl._packet(packet(3, streams(1, "One", 61.0), streams(2, "One", 61.0)), now + 0.02)
+    assert len(rl.decks) == 1 and old_guard.reason() == FEEDBACK_DUPLICATE
+    rl._packet(packet(4), now + 0.03)
+    rl._packet(packet(5, streams(1, "One", 62.0)), now + 0.04)
+    assert rl.decks[1].load_generation != original and not old_guard()
 
 
 def test_a_locked_file_or_a_bad_packet_never_ends_the_link(capsys):

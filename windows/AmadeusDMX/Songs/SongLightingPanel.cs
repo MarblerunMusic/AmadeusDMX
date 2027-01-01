@@ -50,22 +50,25 @@ sealed class SongLightingPanel
             Render();
         });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var title = UI.HStack(8, UI.Text(L("Section lighting"), Font.Headline).Grow(), _undo, _redo, _save);
-        var detail = UI.VStack(3, _selection, _message, _missing,
-            UI.HStack(8, _selectFields, _fillRules, _fillDirector, _fillSettings, _reset),
-            UI.HStack(8, _showSettings, _recover, _discard, _reload),
-            UI.HStack(8, _copy));
+        var detail = UI.VStack(8, _selection, _message, _missing,
+            _selectFields,
+            UI.HStack(8, _fillRules, _fillDirector),
+            UI.HStack(8, _fillSettings, _reset),
+            new Expander
+            {
+                Header = L("Saved show and recovery"),
+                Content = UI.VStack(8, _showSettings, _recover, _discard, _reload, _copy),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            });
         var scroll = new ScrollViewer
         {
-            Content = _fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = UI.VStack(12, detail, _fields), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
-        Grid.SetRow(detail, 1);
-        Grid.SetRow(scroll, 2);
+        Grid.SetRow(scroll, 1);
         _root.Children.Add(title);
-        _root.Children.Add(detail);
         _root.Children.Add(scroll);
         _root.SizeChanged += (_, _) =>
         {

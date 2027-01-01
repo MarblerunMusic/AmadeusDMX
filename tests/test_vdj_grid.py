@@ -34,6 +34,7 @@ def library(tmp_path, monkeypatch):
     source = tmp_path / "song.wav"
     sf.write(source, np.zeros(80_000), 8000)
     db = tmp_path / "database.xml"
+    monkeypatch.setattr(paths, "CONFIG", tmp_path)
     monkeypatch.setattr(vdj_grid, "database_paths", lambda _: [db])
     return source, db
 

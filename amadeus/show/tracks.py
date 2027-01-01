@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 from amadeus import aikey, paths
-from amadeus.audio import edits, genre, vdj_grid
+from amadeus.audio import beatgrid_source, edits, genre, vdj_grid
 from amadeus.director.astra import NAME as ASTRA
 from amadeus.director.cinematic import NAME as CINEMATIC
 from amadeus.director.style import SetGenre
@@ -33,8 +33,10 @@ SAVED = "saved"  # plays the show prepared in the Songs tab (show/playback.py): 
 def _saved_stamp() -> tuple:
     """Changes whenever a section edit, genre choice, lighting show or the beatgrid setting is saved (cheap: no file
     is read)."""
+    from amadeus.audio import special_moments
+
     files = (edits.DIR / "shared", edits.DIR / "copies", genre.OVERRIDES, paths.CONFIG / "beatgrid.json",
-             saved_shows.DATABASE)  # fmt: skip
+             saved_shows.DATABASE, special_moments.DATABASE)  # fmt: skip
     return tuple(p.stat().st_mtime_ns if p.exists() else None for p in files)
 
 
@@ -48,10 +50,10 @@ def _saved_choices(file: str) -> tuple | None:
 
 
 def _grid_changed(file: str, a) -> bool:
-    """Is VirtualDJ's beatgrid for this song no longer the one its show was built with?"""
+    """Is the selected DJ beatgrid no longer the one its show was built with?"""
     grid = None
     if vdj_grid.lighting_enabled():
-        grid = vdj_grid.find(Path(file), a.duration).grid
+        grid = beatgrid_source.find(Path(file), a.duration).grid
     used = getattr(a, "lighting_grid_signature", "")
     return used != (vdj_grid.signature(*grid.times(a.duration)) if grid else "")
 
@@ -77,8 +79,12 @@ class TrackShows:
         self.live_settings: dict[str, dict] = {}  # overrides for this load only, never written to a show
         self.settings_errors: dict[str, str] = {}
         self.requested_shapes: dict[str, tuple] = {}
+        self.moment_choices: dict[str, tuple] = {}
         self.settings_tokens: dict[str, str] = {}
         self.live_controls: dict[str, dict[int, dict]] = {}
+        self.feedback_controls: dict[str, dict[int, dict]] = {}
+        self.feedback_versions: dict[str, str] = {}
+        self.feedback_pending: dict[str, str] = {}
         self.live_genres: dict[str, str] = {}
         self.genre_versions: dict[str, int] = {}
         self.real_output = real_output
@@ -320,6 +326,130 @@ class TrackShows:
         self.live_controls[file] = {}
         self._reshape(file, retry=True)
 
+    def _feedback_director(self, file: str) -> str | None:
+        show = self.shows.get(file)
+        if (show is None or file not in self.directed or self._timecode(file) or _programmed(show[0])
+                or any(d.ambience for d in show[1])):
+            return None
+        director = self.director if show[3] == SAVED else show[3]
+        if not (director == "openai" or director.startswith("ollama")):
+            return None
+        if show[3] != SAVED and director != self.wanted(file):
+            return None
+        return director
+
+    def feedback_supported(self, file: str) -> bool:
+        return self._feedback_director(file) is not None
+
+    def _feedback_choices(self, file: str, plan: list, changes: dict[int, dict]) -> dict[int, dict]:
+        """Saved section edits and live controls remain the operator's choices."""
+        show = self.shows.get(file)
+        if show is None or show[3] != SAVED:
+            return changes
+        base = self.bases[file]
+        protected: dict[int, set[str]] = {}
+        for edit in base.record["edits"]:
+            section = base.sections[edit["section"]]
+            fields = {field if edit["role"] == "shared" else f'{edit["role"]}__{field}'
+                      for field in edit["values"]}
+            for index, decision in enumerate(plan):
+                if section["start"] <= decision.start < section["end"]:
+                    protected.setdefault(index, set()).update(fields)
+        return {index: kept for index, fields in changes.items()
+                if (kept := {name: value for name, value in fields.items()
+                             if name not in protected.get(index, set())})}
+
+    def change_feedback(self, file: str, text: str, token: str, current):
+        """Ask about the displayed load, using a listener's atomic deck-load guard."""
+        from amadeus.show.sources.base import DeckLoadGuard
+
+        if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+            raise ValueError("Enter feedback of at most 4000 characters.")
+        if not isinstance(current, DeckLoadGuard) or current.file != file:
+            raise ValueError("Select the current deck before sending feedback.")
+        with current, self.lock:
+            current.require()
+            if self.settings_tokens.get(file) != token:
+                raise ValueError("This song load has changed. Select it again before sending feedback.")
+            director = self._feedback_director(file)
+            if director is None:
+                raise ValueError("Feedback requires an AI-directed regular show.")
+            version = uuid.uuid4().hex
+            self.feedback_versions[file] = version
+            self.feedback_pending[file] = version
+            self.settings_errors.pop(file, None)
+            show = self.shows[file]
+            plan = self.directed[file]
+        self.pool.submit(self._feedback, file, text.strip(), token, version, current, show, plan, director)
+
+    def restore_feedback(self, file: str, current):
+        from amadeus.show.sources.base import DeckLoadGuard
+
+        if not isinstance(current, DeckLoadGuard) or current.file != file:
+            raise ValueError("Select the current deck before restoring feedback.")
+        with current, self.lock:
+            current.require()
+            if not self.feedback_supported(file):
+                raise ValueError("Feedback requires an AI-directed regular show.")
+            self.feedback_versions[file] = uuid.uuid4().hex
+            self.feedback_pending.pop(file, None)
+            self.feedback_controls.pop(file, None)
+            self.settings_errors.pop(file, None)
+        self._reshape(file, retry=True)
+
+    def _feedback(self, file, text, load_token, version, current, original, base, director):
+        import copy
+
+        from amadeus.show import feedback
+
+        def valid():
+            return (self.feedback_versions.get(file) == version
+                    and self.settings_tokens.get(file) == load_token and current()
+                    and (not self.following_loads or file in self.loaded)
+                    and self._feedback_director(file) == director and self.directed.get(file) is base)
+
+        try:
+            with current:
+                if not valid():
+                    return
+            changes = feedback.revise(self.rig, original[1], director, text)
+            with current, self.lock:
+                if not valid():
+                    return
+                candidate = copy.deepcopy(self.feedback_controls.get(file, {}))
+                for phrase, fields in changes.items():
+                    candidate.setdefault(phrase, {}).update(fields)
+                candidate = self._feedback_choices(file, original[1], candidate)
+            while True:
+                with current, self.lock:
+                    if not valid():
+                        return
+                    show = self.shows[file]
+                    shape = self._shape_token(file, show[3])
+                played = self._played(file, show[0], base, show[3], candidate)
+                engine = self._engine(file, show[0], played, show[3])
+                with current, self.lock:
+                    if not valid():
+                        return
+                    if self.shows.get(file) is not show or self._shape_token(file, show[3]) != shape:
+                        continue
+                    self.feedback_controls[file] = candidate
+                    engine.live_lighting_key = self._lighting_key(file)
+                    self.shows[file] = (show[0], played, engine, show[3])
+                    self.requested_shapes[file] = self._shape_token(file, show[3])
+                    self.feedback_pending.pop(file, None)
+                    self.settings_errors.pop(file, None)
+                    return
+        except Exception as exc:  # noqa: BLE001 - a failed request never interrupts the playing show
+            with current, self.lock:
+                if valid():
+                    self.feedback_pending.pop(file, None)
+                    self.settings_errors[file] = str(exc) or type(exc).__name__
+        finally:
+            with self.lock:
+                if self.feedback_pending.get(file) == version:
+                    self.feedback_pending.pop(file, None)
+
     def change_genre(self, file: str, choice: str | None, remember: bool, token: str):
         show = self.shows.get(file)
         if choice is not None and (not isinstance(choice, str) or choice not in genre.GENRES):
@@ -371,11 +501,13 @@ class TrackShows:
             return AS_MADE, self._timecode(file)
         target = self.settings(file)
         controls = self._lighting_key(file)
-        return self._shape(director, file), target["intensity"], prefs.key(target), self._timecode(file), controls
+        return (self._shape(director, file), target["intensity"], prefs.key(target), self._timecode(file),
+                controls, getattr(self, "moment_choices", {}).get(file, ()))
 
     def _lighting_key(self, file: str) -> tuple:
-        return tuple((index, tuple(sorted(fields.items())))
-                     for index, fields in sorted(self.live_controls.get(file, {}).items()) if fields)
+        def key(controls):
+            return tuple((index, tuple(sorted(fields.items()))) for index, fields in sorted(controls.items()) if fields)
+        return key(self.live_controls.get(file, {})), key(self.feedback_controls.get(file, {}))
 
     def _reshape(self, file: str, retry: bool = False):
         """At most one queued/running preference job per song; it picks up the latest target."""
@@ -449,20 +581,25 @@ class TrackShows:
     def apply_saved(self, loaded: set[str], audible: set[str]):
         """Use newly saved sections, genres and beatgrids without restarting: a song is checked when it is loaded
         onto a deck, and, when something is saved, once it isn't heard. Changed shows are built in the background."""
-        new, gone = loaded - self.loaded, self.loaded - loaded
-        self.following_loads = True
-        self.loaded = set(loaded)
-        for file in gone | new:
-            corrected_genre = file in self.live_genres or file in self.genre_versions
-            self.live_settings.pop(file, None)
-            self.settings_errors.pop(file, None)
-            self.settings_tokens.pop(file, None)
-            self.requested_shapes.pop(file, None)
-            self.live_controls.pop(file, None)
-            self.live_genres.pop(file, None)
-            self.genre_versions.pop(file, None)
-            if corrected_genre:
-                self.set_genre.forget(file)
+        with self.lock:
+            new, gone = loaded - self.loaded, self.loaded - loaded
+            self.following_loads = True
+            self.loaded = set(loaded)
+            for file in gone | new:
+                corrected_genre = file in self.live_genres or file in self.genre_versions
+                self.live_settings.pop(file, None)
+                self.settings_errors.pop(file, None)
+                self.settings_tokens.pop(file, None)
+                self.requested_shapes.pop(file, None)
+                self.moment_choices.pop(file, None)
+                self.live_controls.pop(file, None)
+                self.feedback_controls.pop(file, None)
+                self.feedback_versions.pop(file, None)
+                self.feedback_pending.pop(file, None)
+                self.live_genres.pop(file, None)
+                self.genre_versions.pop(file, None)
+                if corrected_genre:
+                    self.set_genre.forget(file)
         for file in new:
             if show := self.shows.get(file):
                 self._start_settings(file, show[3])
@@ -496,10 +633,27 @@ class TrackShows:
             return
         changed = self.choices.get(file) != _saved_choices(file) or _grid_changed(file, show[0])
         changed = changed or getattr(show[0], "_live_genre_choice", None) != self.live_genres.get(file)
-        if not changed and not self._saved_changed(file):
+        moments_changed = False
+        if not changed and not self.wall_only and not self._timecode(file) and not _programmed(show[0]):
+            moments, _ = self._moments(file, show[0], saved=False)
+            moments_changed = moments != getattr(show[2], "special_moments", ())
+        lighting_changed = self._saved_changed(file)
+        if not changed and not moments_changed and not lighting_changed:
+            return
+        if moments_changed and not changed and not lighting_changed:
+            from dataclasses import replace
+
+            with self.lock:
+                if self.shows.get(file) is not show:
+                    self.unchecked.add(file)
+                    return
+                self.moment_choices[file] = moments
+                if file in self.bases:
+                    self.bases[file] = replace(self.bases[file], special_moments=moments)
+            self._reshape(file)
             return
         print(f"  ⇄ {Path(file).name}: its saved sections, genre, beatgrid or lighting changed", flush=True)
-        self._again(file, changed)
+        self._again(file, changed or moments_changed)
 
     def _saved_changed(self, file: str) -> bool:
         if self.selection is None or self.wall_only:
@@ -962,6 +1116,10 @@ class TrackShows:
         if self.wall_only:
             return WallEngine(a, played)
         options = {"real_output": self.real_output, "fog_carry": True, "level": self._level(director, file)}
+        if director != SHOW_PIECE and not self._timecode(file) and not _programmed(a):
+            moments, sections = self._moments(file, a)
+            if moments:
+                options.update(special_moments=moments, special_moment_sections=sections)
         name, t0 = Path(file).name, time.monotonic()
 
         def writing():
@@ -981,7 +1139,7 @@ class TrackShows:
             t.start()
         try:
             engine = self._engine_of(file, a, played, director, options)
-            engine.live_lighting_key = self._lighting_key(file)
+            engine.live_lighting_key = self._lighting_key(file), tuple(getattr(engine, "special_moments", ()))
             return engine
         finally:
             for t in timers:
@@ -996,6 +1154,18 @@ class TrackShows:
         """The engine, by a helper process when there is one."""
         engine = self.helpers.write(a, played, self.rig, options, step) if self.helpers is not None else None
         return Engine(a, played, self.rig, **options) if engine is None else engine
+
+    def _moments(self, file: str, analysis, *, saved: bool = True):
+        from amadeus.audio import song_preview, special_moments
+
+        if saved and file in self.bases:
+            base = self.bases[file]
+            return base.special_moments, base.sections
+        if not special_moments.DATABASE.is_file():
+            return (), None
+        track = edits.identify(Path(file))
+        sections = song_preview.section_rows(analysis, edits.load(track))
+        return special_moments.for_engine(track, analysis.duration, sections), sections
 
     def _engine_of(self, file: str, a, played, director: str, options: dict):
         if director != SHOW_PIECE:
@@ -1086,14 +1256,19 @@ class TrackShows:
         self._start_settings(file, director)
         while True:
             token = self._shape_token(file, director)
-            played = self._played(file, a, plan, director)
+            played = self._played(file, a, plan, director, {})
             engine = self._engine(file, a, played, director)
             with self.lock:
                 if token != self._shape_token(file, director):
                     continue
                 self.directed[file] = plan
+                self.feedback_controls.pop(file, None)
+                self.feedback_versions.pop(file, None)
+                self.feedback_pending.pop(file, None)
                 self.shows[file] = (a, played, engine, director)
-                self.requested_shapes[file] = token
+                if hasattr(engine, "live_lighting_key"):
+                    engine.live_lighting_key = self._lighting_key(file)
+                self.requested_shapes[file] = self._shape_token(file, director)
                 self.settings_errors.pop(file, None)
                 self.parts.pop(file, None)  # (a whole show, or `_install_part` says how far it goes)
                 if until := (getattr(engine, "tc_reading", None) or {}).get("until"):
@@ -1104,7 +1279,7 @@ class TrackShows:
         how += f", intensity level {level[4]}" if len(level) > 4 and level[4] != 2 else ""
         print(f"  ✓ {Path(file).name}: {len(plan)} phrases, {a.bpm:.1f} BPM ({director}{how})")
 
-    def _played(self, file: str, a, plan: list, director: str) -> list:
+    def _played(self, file: str, a, plan: list, director: str, feedback_controls=None) -> list:
         from amadeus.show import playback
         from amadeus.show.arc import shape_plan
 
@@ -1116,8 +1291,10 @@ class TrackShows:
             )
         from amadeus.show.edit_song import apply_live
 
-        return apply_live(shape_plan(self._tonight(file, a, plan, director), self._shape(director, file)),
-                          self.live_controls.get(file, {}))
+        shaped = shape_plan(self._tonight(file, a, plan, director), self._shape(director, file))
+        shaped = apply_live(shaped, self.feedback_controls.get(file, {}) if feedback_controls is None
+                            else feedback_controls)
+        return apply_live(shaped, self.live_controls.get(file, {}))
 
 
 def _analysed(file: str) -> bool:

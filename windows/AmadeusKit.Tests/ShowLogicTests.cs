@@ -222,6 +222,15 @@ public class ShowLogicTests
     }
 
     [Fact]
+    public void SpecialMomentsSwitchIsPerformanceWide()
+    {
+        Assert.Equal("""{"type":"arc","special_moments":false}""",
+            ArcMessage.Json(ArcMessage.SpecialMoments(false)));
+        Assert.Equal("""{"type":"arc","special_moments":true}""",
+            ArcMessage.Json(ArcMessage.SpecialMoments(true)));
+    }
+
+    [Fact]
     public void TheTimecodeShowThatPlaysAsTheEngineSendsIt()
     {
         Assert.Null(Arc(ArcJson).Timecode);
@@ -350,6 +359,17 @@ public class ShowLogicTests
         Assert.Equal("0:00 · intro · pars glow + hit · heads slow_sweep / crowd · cool", Timeline.Describe(h.Plan[0]));
         Assert.Equal("0:40 · drop ⚡ · pars – + – · heads – / – · fire", Timeline.Describe(h.Plan[1]));
         Assert.Equal(1, h.PhraseIndex(Timeline.Time(150, 200, h.Duration)));
+    }
+
+    [Fact]
+    public void TimelinePlacesThePlayingSongsSpecialMoments()
+    {
+        var hello = new Hello { Duration = 100, SpecialMoments = [
+            new("hit", 0), new("prechorus_drop", 25), new("final_hit_fade", 90), new("hit", 101)] };
+        var markers = Timeline.Moments(hello, 200).ToArray();
+        Assert.Equal(["hit", "prechorus_drop", "final_hit_fade"], markers.Select(m => m.Moment.Kind));
+        Assert.Equal([0, 50, 180], markers.Select(m => m.X));
+        Assert.Empty(Timeline.Moments(new Hello { SpecialMoments = hello.SpecialMoments }, 200));
     }
 
     [Fact]

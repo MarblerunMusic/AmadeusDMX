@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 
@@ -81,9 +82,10 @@ class RoomLights:
         self.shared = {"color": list(DEFAULT_LOOK[0]), "brightness": 0.0}
         self.overrides: dict[str, dict] = {fid: {} for fid in self.fixtures}
         self.armed = False
+        self.fade_seconds = FADE_SECONDS
         self.fade: tuple[float, float, dict[str, float]] | None = None
 
-    def start(self) -> None:
+    def start(self, *, fade_on_music: bool = True) -> None:
         self.shared = {
             "color": list(self.config[0] if self.config else DEFAULT_LOOK[0]),
             "brightness": self.config[1] if self.config else 0.0,
@@ -93,10 +95,11 @@ class RoomLights:
             if self.valid[fid] else {}
             for fid, fixture in self.fixtures.items()
         }
-        self.fade, self.armed = None, True
+        self.fade, self.armed = None, fade_on_music
 
-    def music(self, now: float) -> None:
-        if self.armed:
+    def music(self, now: float, *, force: bool = False) -> None:
+        if self.armed or force:
+            self.advance(now)
             self.armed = False
             self.fade = (
                 now,
@@ -112,7 +115,7 @@ class RoomLights:
         if self.fade is None:
             return
         started, shared, individual = self.fade
-        factor = max(0.0, min(1.0, 1.0 - (now - started) / FADE_SECONDS))
+        factor = 0.0 if self.fade_seconds == 0 else max(0.0, min(1.0, 1.0 - (now - started) / self.fade_seconds))
         self.shared["brightness"] = shared * factor
         for fid, level in individual.items():
             self.overrides[fid]["brightness"] = level * factor
@@ -126,6 +129,18 @@ class RoomLights:
         if fid is not None and (not isinstance(fid, str) or not self.valid.get(fid, False)):
             raise ValueError("Unknown or incompatible Room fixture")
         keys = set(change) - {"fixture"}
+        if keys == {"fade_seconds"} and fid is None:
+            value = change["fade_seconds"]
+            if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                    or not math.isfinite(value) or not 0 <= value <= 30):
+                raise ValueError("Invalid Room fade time")
+            self.advance(now)
+            fading = self.fade is not None
+            self.fade = None
+            self.fade_seconds = float(value)
+            if fading:
+                self.music(now, force=True)
+            return
         if not keys or not keys <= {"brightness", "color"}:
             raise ValueError("Unknown Room control")
         for key in keys:
@@ -138,7 +153,7 @@ class RoomLights:
                        or not 0 <= v <= 1 for v in values)):
                 raise ValueError(f"Invalid Room {key}")
         self.advance(now)
-        self.fade = None
+        self.fade, self.armed = None, False
         target = self.shared if fid is None else self.overrides[fid]
         for key in keys:
             if change[key] is None:
@@ -167,7 +182,33 @@ class RoomLights:
     def snapshot(self) -> dict:
         return {
             "shared": dict(self.shared),
+            "fade_seconds": self.fade_seconds,
             "fixtures": [
                 {"id": fid, "valid": self.valid[fid], **self.overrides[fid]} for fid in self.fixtures
             ],
         }
+
+    def restore(self, snapshot: dict) -> None:
+        if not isinstance(snapshot, dict) or not isinstance(snapshot.get("fixtures"), list):
+            raise ValueError("Invalid Room snapshot")
+        draft = copy.copy(self)
+        draft.shared, draft.overrides = copy.deepcopy(self.shared), copy.deepcopy(self.overrides)
+        draft.fade, draft.armed = None, False
+        draft.control({"fade_seconds": snapshot.get("fade_seconds", FADE_SECONDS)}, 0.0)
+        draft.control(snapshot.get("shared"), 0.0)
+        seen = set()
+        for fixture in snapshot["fixtures"]:
+            if not isinstance(fixture, dict) or fixture.get("id") not in self.fixtures or fixture["id"] in seen:
+                raise ValueError("Invalid Room fixture snapshot")
+            fid = fixture["id"]
+            seen.add(fid)
+            changes = {k: fixture.get(k) for k in ("color", "brightness")}
+            if self.valid[fid]:
+                draft.control({"fixture": fid, **changes}, 0.0)
+            elif any(value is not None for value in changes.values()):
+                raise ValueError("Incompatible Room fixture must remain dark")
+        if seen != set(self.fixtures):
+            raise ValueError("Incomplete Room fixture snapshot")
+        self.shared, self.overrides = draft.shared, draft.overrides
+        self.fade_seconds = draft.fade_seconds
+        self.fade, self.armed = None, False

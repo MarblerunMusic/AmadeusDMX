@@ -12,13 +12,15 @@ public sealed record SongLightingBatchResult(int Completed, IReadOnlyList<SongLi
 public static class SongLightingBatch
 {
     public static async Task<SongLightingInspection> Inspect(Workspace workspace, IEnumerable<string> paths,
-        SongLightingSelection selection, Action<int, int, string>? progress, CancellationToken cancellation)
-        => await Inspect(workspace, paths, selection, progress, cancellation, SongPreview.Read, SongLighting.Inspect);
+        SongLightingSelection selection, Action<int, int, string>? progress, CancellationToken cancellation,
+        Action<string, string?>? inspected = null)
+        => await Inspect(workspace, paths, selection, progress, cancellation, SongPreview.Read, SongLighting.Inspect, inspected);
 
     internal static async Task<SongLightingInspection> Inspect(Workspace workspace, IEnumerable<string> paths,
         SongLightingSelection selection, Action<int, int, string>? progress, CancellationToken cancellation,
         Func<Workspace, string, CancellationToken, Task<SongPreviewData>> read,
-        Func<Workspace, string, SongEditSnapshot, SongLightingSelection, CancellationToken, Task<SongLightingInfo>> inspect)
+        Func<Workspace, string, SongEditSnapshot, SongLightingSelection, CancellationToken, Task<SongLightingInfo>> inspect,
+        Action<string, string?>? inspected = null)
     {
         var files = paths.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
         if (files.Length == 0) throw new ArgumentException("Select at least one song.", nameof(paths));
@@ -37,13 +39,15 @@ public static class SongLightingBatch
                 if (preview.Form != "ready" || preview.Snapshot is null)
                     throw new InvalidOperationException(preview.Error ?? "The song needs audio analysis before generating lighting.");
                 var info = await inspect(workspace, path, preview.Snapshot, selection, cancellation);
-                if (!seen.Add(info.SongKey)) { duplicates++; continue; }
-                candidates.Add(new SongLightingCandidate(path, preview, info));
+                if (!seen.Add(info.SongKey)) duplicates++;
+                else candidates.Add(new SongLightingCandidate(path, preview, info));
+                inspected?.Invoke(path, null);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception
                                       or InvalidOperationException or JsonException)
             {
                 failures.Add(new SongLightingFailure(path, e.Message));
+                inspected?.Invoke(path, e.Message);
             }
         }
         return new SongLightingInspection(candidates, failures, duplicates);
@@ -51,14 +55,15 @@ public static class SongLightingBatch
 
     public static async Task<SongLightingBatchResult> Generate(Workspace workspace, SongLightingInspection inspection,
         SongLightingSelection selection, SongLightingSettings settings, Action<int, int, string>? progress,
-        CancellationToken cancellation, Action<string>? generated = null)
-        => await Generate(workspace, inspection, selection, settings, progress, cancellation, SongLighting.Generate, generated);
+        CancellationToken cancellation, Action<string>? generated = null, Action<string, string>? failed = null)
+        => await Generate(workspace, inspection, selection, settings, progress, cancellation, SongLighting.Generate, generated, failed);
 
     internal static async Task<SongLightingBatchResult> Generate(Workspace workspace, SongLightingInspection inspection,
         SongLightingSelection selection, SongLightingSettings settings, Action<int, int, string>? progress,
         CancellationToken cancellation,
         Func<Workspace, string, SongEditSnapshot, SongPreviewSection[], SongLightingSelection,
-            SongLightingInfo, SongLightingSettings, Task<string>> generate, Action<string>? generated = null)
+            SongLightingInfo, SongLightingSettings, Task<SongLightingGenerationResult>> generate,
+        Action<string>? generated = null, Action<string, string>? failed = null)
     {
         var failures = new List<SongLightingFailure>(inspection.Failures);
         var completed = 0;
@@ -80,6 +85,7 @@ public static class SongLightingBatch
                                       or InvalidOperationException or JsonException)
             {
                 failures.Add(new SongLightingFailure(candidate.Path, e.Message));
+                failed?.Invoke(candidate.Path, e.Message);
             }
         }
         return new SongLightingBatchResult(completed, failures, cancellation.IsCancellationRequested);

@@ -28,17 +28,22 @@ Every output shares the Art-Net sender's manners: it pauses while the setup page
 
 from __future__ import annotations
 
+import logging
+import os
 import socket
 import struct
 import sys
 import threading
 import time
 import uuid
+from contextlib import ExitStack
 
 from amadeus.dmx import lamps, trace
 from amadeus.dmx.artnet import ArtNetSender, Reachability, held
+from amadeus.dmx.ownership import OutputLock
 
 TYPES = ("artnet", "sacn", "enttec_pro", "enttec_open")
+log = logging.getLogger(__name__)
 
 
 class Output:
@@ -48,6 +53,8 @@ class Output:
         self.owner = owner  # True: the setup page itself (ignores the hold)
         self.universes = set(universes) if universes else None  # None: every universe
         self._held, self._checked = False, 0.0
+        self._output_lock: OutputLock | None = None
+        self._claimed = False
 
     def _paused(self) -> bool:
         if self.owner:
@@ -77,7 +84,18 @@ class Output:
         trace.flush()  # the last word of a show: written before the engine is gone
 
     def close(self):
-        pass
+        if self._output_lock is not None:
+            self._output_lock.close()
+            self._output_lock = None
+        if self._claimed:
+            from amadeus.dmx import usbshare
+
+            usbshare.unclaim()
+            self._claimed = False
+
+    @property
+    def unreachable(self) -> bool:
+        return getattr(self, "_unreachable", None) is not None
 
     def _send(self, universes: dict[int, bytes]):
         raise NotImplementedError
@@ -104,6 +122,16 @@ class ArtNetOutput(Output):
 
     def describe(self):
         return f"Art-Net → {self.ip}:{self.port}"
+
+    @property
+    def unreachable(self):
+        return self.sender.unreachable
+
+    def close(self):
+        try:
+            self.sender.sock.close()
+        finally:
+            super().close()
 
 
 class SacnOutput(Output, Reachability):
@@ -161,7 +189,13 @@ class SacnOutput(Output, Reachability):
 
     def close(self):
         # tell receivers the stream ends (they release the universe at once instead of after 2.5 s)
-        self._send({u: bytes(512) for u in self.sent}, terminated=True)
+        try:
+            self._send({u: bytes(512) for u in self.sent}, terminated=True)
+        finally:
+            try:
+                self.sock.close()
+            finally:
+                super().close()
 
     def describe(self):
         return f"sACN → {self.ip or 'multicast'} (priority {self.priority})"
@@ -201,8 +235,14 @@ class EnttecProOutput(Output):
         self._last = now
         try:
             self.serial.write(self.message(6, b"\x00" + bytes(data[:512]).ljust(512, b"\x00")))
-        except Exception:  # noqa: BLE001 - unplugged or busy: skip this frame, keep the show running
-            pass
+        except OSError as error:
+            if not self.unreachable:
+                log.error("DMX USB interface %s failed: %s", self.port, error)
+            self._unreachable = error
+        else:
+            if self.unreachable:
+                log.info("DMX USB interface %s is available again", self.port)
+            self._unreachable = None
 
     def blackout(self, universes):
         self._last = 0.0
@@ -211,8 +251,8 @@ class EnttecProOutput(Output):
     def close(self):
         try:
             self.serial.close()
-        except Exception:  # noqa: BLE001
-            pass
+        finally:
+            super().close()
 
     def describe(self):
         return f"ENTTEC Pro → {self.port} (universe {self.universe})"
@@ -295,7 +335,10 @@ class EnttecOpenOutput(Output):
             self.device.purge()
             self.device.setTimeouts(0, 200)
         except Exception:
-            self.device.close()
+            try:
+                self.device.close()
+            finally:
+                super().close()
             raise
         self._frame = bytes(513)
         self._frame_version = 0
@@ -320,7 +363,9 @@ class EnttecOpenOutput(Output):
                 if written != len(frame):
                     raise OSError(f"wrote {written} of {len(frame)} bytes")
                 failed = False
+                self._unreachable = None
             except Exception as exc:  # noqa: BLE001 - report driver errors and keep the show running
+                self._unreachable = exc
                 if not failed:
                     print(f"Open DMX {self.port}: {exc}", file=sys.stderr)
                     failed = True
@@ -354,7 +399,10 @@ class EnttecOpenOutput(Output):
         self._thread.join(timeout=1)
         if self._thread.is_alive():
             raise RuntimeError(f"Open DMX {self.port}: sender did not stop; device left open")
-        self.device.close()
+        try:
+            self.device.close()
+        finally:
+            super().close()
 
     def describe(self):
         return f"Open DMX USB → {self.port} (universe {self.universe})"
@@ -389,8 +437,16 @@ class MultiOutput(Output):
             o.blackout(universes)
 
     def close(self):
-        for o in self.outputs:
-            o.close()
+        try:
+            with ExitStack() as closing:
+                for o in self.outputs:
+                    closing.callback(o.close)
+        finally:
+            super().close()
+
+    @property
+    def unreachable(self):
+        return any(o.unreachable for o in self.outputs)
 
     def describe(self):
         return " + ".join(o.describe() for o in self.outputs)
@@ -401,6 +457,10 @@ def drives_real_lights(sender: Output | None, rig: dict) -> bool:
     insist with `safety.laser_zones_required`). With real lights the laser guard requires laser zones."""
     if sender is None:
         return False
+    from amadeus.dmx.persistent import BrokerClient
+
+    if isinstance(sender, BrokerClient):
+        return sender.real_output
     local = isinstance(sender, ArtNetOutput) and sender.ip.startswith("127.")
     return not local or bool(rig.get("safety", {}).get("laser_zones_required"))
 
@@ -408,6 +468,18 @@ def drives_real_lights(sender: Output | None, rig: dict) -> bool:
 def open_output(rig: dict, ip: str | None = None, owner: bool = False) -> Output:
     """The output a set asks for. `ip`: a node address given on the command line (`--artnet IP`), which
     replaces the network output's address."""
+    if not owner and os.environ.get("AMADEUS_OUTPUT_BROKER"):
+        from amadeus.dmx.persistent import BrokerClient
+
+        return BrokerClient(rig, os.environ["AMADEUS_OUTPUT_BROKER"],
+                            os.environ.get("AMADEUS_OUTPUT_TOKEN", ""), ip)
+    if not owner:
+        from amadeus.dmx.persistent import controller
+
+        if controller.enabled:
+            if ip is not None:
+                raise ValueError("Fixture tests use the selected rig's configured DMX output")
+            return controller.test(rig)
     specs = _specs(rig)
     usb = not owner and any(s.get("type") in ("enttec_pro", "enttec_open") for s in specs)
     if usb:
@@ -417,22 +489,31 @@ def open_output(rig: dict, ip: str | None = None, owner: bool = False) -> Output
     deadline = time.monotonic() + 4.0
     while True:
         outs: list[Output] = []
+        lock = None
         try:
+            lock = OutputLock()
             for s in specs:
                 outs.append(_one(s, rig, ip, owner))
             break
         except (Exception, SystemExit):
             for o in outs:
                 o.close()
+            if lock:
+                lock.close()
             if not usb or time.monotonic() > deadline:  # (the interface may take a moment to be let go of)
                 if usb:
                     usbshare.unclaim()
                 raise
             time.sleep(0.3)
     out = outs[0] if len(outs) == 1 else MultiOutput(outs)
-    if not owner:  # the show's output (not the setup page's): it strikes the lamps as it starts
-        out.strike = lamps.Strike(rig)
-    trace.describe(rig, out.describe())
+    out._output_lock, out._claimed = lock, usb
+    try:
+        if not owner:  # the show's output (not the setup page's): it strikes the lamps as it starts
+            out.strike = lamps.Strike(rig)
+        trace.describe(rig, out.describe())
+    except (Exception, SystemExit):
+        out.close()
+        raise
     return out
 
 

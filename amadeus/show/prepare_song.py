@@ -88,6 +88,51 @@ def follow(path: str | Path, snapshot: dict, cache: Path = paths.CACHE, *, selec
     return result
 
 
+def _checked_form(original, source, cache, song_edits, duration, expected_rows):
+    analysis = song_preview.prepared_form(source, original, cache, saved=song_edits, use_saved=True)
+    if analysis is None or abs(analysis.duration - duration) > song_section_edit.BOUNDARY_TOLERANCE:
+        raise ValueError("The song analysis is missing or changed. Prepare the song again.")
+    if song_preview.section_rows(analysis, song_edits) != expected_rows:
+        raise ValueError("The song form changed. Reopen the song and try again.")
+    return analysis
+
+
+def generate_versions(
+    path: str | Path, snapshot: dict, expected_rows: list, settings: dict, rig_id: str, expected: str | None,
+    cache: Path = paths.CACHE, *, selection: dict | None = None, director: str | None = None, blank: bool = False,
+    regular: bool = True, timecode: bool = False,
+) -> dict:
+    """Prepare only the explicitly chosen versions; a timecode-only request never edits regular lighting."""
+    if type(regular) is not bool or type(timecode) is not bool or not (regular or timecode):
+        raise ValueError("Choose a regular show, a timecode show, or both.")
+    saved._validate_settings(settings)
+    if not isinstance(expected_rows, list) or type(blank) is not bool:
+        raise ValueError("Invalid lighting preparation request.")
+    if blank and not regular:
+        raise ValueError("Blank lighting choices apply only to regular shows.")
+    chosen = _selection(selection)
+    result = {"revision": None, "regular": False, "timecode": False, "timecode_error": None}
+    if regular:
+        show = generate(path, snapshot, expected_rows, settings, rig_id, expected, cache,
+                        selection=selection, director=director, blank=blank)
+        result.update(revision=show.revision, regular=True)
+    else:
+        original, track, song_edits, duration, source = _context(path, snapshot, cache)
+        if saved.rig_identifier(chosen) != rig_id:
+            raise ValueError("The active set or rig changed. Reopen the generation dialog.")
+        _checked_form(original, source, cache, song_edits, duration, expected_rows)
+        edits._check(track)
+    if timecode:
+        result["timecode_error"] = (
+            "The active set or rig changed before timecode generation. Reopen the generation dialog."
+            if _selection(selection) != chosen else _write_timecode(Path(path), chosen)
+        )
+        result["timecode"] = result["timecode_error"] is None
+        if not regular and result["timecode_error"] is not None:
+            raise ValueError(f"Timecode show could not be written: {result['timecode_error']}")
+    return result
+
+
 def generate(
     path: str | Path, snapshot: dict, expected_rows: list, settings: dict, rig_id: str, expected: str | None,
     cache: Path = paths.CACHE, *, selection: dict | None = None, director: str | None = None, blank: bool = False,
@@ -113,11 +158,7 @@ def generate(
     if (current.revision if current else None) != expected:
         raise saved.ShowConflict("Lighting show changed since the generation dialog opened.")
     rig = load_rig(chosen)
-    analysis = song_preview.prepared_form(source, original, cache, saved=song_edits, use_saved=True)
-    if analysis is None or abs(analysis.duration - duration) > song_section_edit.BOUNDARY_TOLERANCE:
-        raise ValueError("The song analysis is missing or changed. Prepare the song again.")
-    if song_preview.section_rows(analysis, song_edits) != expected_rows:
-        raise ValueError("The song form changed. Reopen the song and try again.")
+    analysis = _checked_form(original, source, cache, song_edits, duration, expected_rows)
     if analysis.genre == "cinematic":
         raise ValueError("Pre-programmed cinematic shows are not supported yet.")
     selected_director = "rules" if blank else rig.get("director", "rules") if director is None else director
@@ -166,7 +207,7 @@ def main() -> None:
             request["action"] == "inspect"
         ):
             result = inspect(sys.argv[1], request["snapshot"], selection=request.get("selection"))
-        elif set(request) in (
+        elif set(request) - {"regular"} in (
             {"action", "snapshot", "expected_rows", "settings", "rig", "revision", "timecode"},
             {"action", "snapshot", "expected_rows", "settings", "rig", "revision", "timecode", "selection"},
             {"action", "snapshot", "expected_rows", "settings", "rig", "revision", "timecode", "selection", "director"},
@@ -175,12 +216,10 @@ def main() -> None:
         ) and (
             request["action"] == "generate" and type(request["timecode"]) is bool
         ):
-            show = generate(sys.argv[1], request["snapshot"], request["expected_rows"], request["settings"],
-                            request["rig"], request["revision"], selection=request.get("selection"),
-                            director=request.get("director"), blank=request.get("blank", False))
-            result = {"revision": show.revision, "timecode_error": None}
-            if request["timecode"]:
-                result["timecode_error"] = _write_timecode(Path(sys.argv[1]), _selection(request.get("selection")))
+            result = generate_versions(sys.argv[1], request["snapshot"], request["expected_rows"], request["settings"],
+                                       request["rig"], request["revision"], selection=request.get("selection"),
+                                       director=request.get("director"), blank=request.get("blank", False),
+                                       regular=request.get("regular", True), timecode=request["timecode"])
         elif set(request) == {"action", "snapshot", "selection"} and request["action"] == "follow":
             result = follow(sys.argv[1], request["snapshot"], selection=request["selection"])
         else:

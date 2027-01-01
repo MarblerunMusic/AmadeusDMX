@@ -50,6 +50,26 @@ def test_old_global_timecode_setting_does_not_timecode_the_next_session(tmp_path
     assert loaded.snapshot(12)["lightshow"] is False
 
 
+def test_special_moments_switch_is_global_and_remembered(tmp_path):
+    rig = load_rig(RIG)
+    path = tmp_path / "arc.json"
+    arc = ShowArc(rig, path, now=10)
+    assert arc.snapshot(10)["special_moments"] is True
+    arc.control({"special_moments": False}, now=11)
+    arc.control({"start": True}, now=12)
+    arc.control({"reset": True}, now=13)
+    assert arc.snapshot(13)["special_moments"] is False
+    arc.save(13)
+    loaded = ShowArc(rig, path, now=14)
+    assert loaded.snapshot(14)["special_moments"] is False
+    with pytest.raises(ValueError, match="special_moments"):
+        loaded.control({"special_moments": "on"}, now=15)
+    assert loaded.special_moments_enabled is False
+    loaded.control({"special_moments": True}, now=16)
+    loaded.save(16)
+    assert ShowArc(rig, path, now=17).special_moments_enabled is True
+
+
 def test_show_blackout_preserves_room_dj_and_haze_and_restores_output(tmp_path):
     rig = load_rig_dict(
         {

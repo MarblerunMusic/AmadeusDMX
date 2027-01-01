@@ -322,6 +322,7 @@ public static class ArcMessage
     public static Dictionary<string, object> UncleJoe(bool on) => Make("uncle_joe", on);
     public static Dictionary<string, object> Lightshow(bool on) => Make("lightshow", on);
     public static Dictionary<string, object> ShowBlackout(bool on) => Make("show_blackout", on);
+    public static Dictionary<string, object> SpecialMoments(bool on) => Make("special_moments", on);
     public static Dictionary<string, object> Room(string? fixture, string field, object? value)
     {
         var change = new Dictionary<string, object?> { [field] = value };
@@ -410,6 +411,11 @@ public static class Timeline
     }
 
     public static IEnumerable<Decision> Drops(Hello h) => h.Phrases.Where(d => d.DropScore >= DropScore);
+
+    public static IEnumerable<(TimelineMoment Moment, double X)> Moments(Hello h, double width) =>
+        h.SpecialMoments.Where(m => double.IsFinite(h.Duration) && h.Duration > 0
+                                    && double.IsFinite(m.Time) && m.Time >= 0 && m.Time <= h.Duration)
+            .Select(m => (m, m.Time / h.Duration * width));
 
     /// What the header says for the phrase under the pointer.
     public static string Describe(Decision d) => d.Source == "astra" ? $"{Formatting.TimeString(d.Start)} · {d["role"]} · {d["heard"]}" :

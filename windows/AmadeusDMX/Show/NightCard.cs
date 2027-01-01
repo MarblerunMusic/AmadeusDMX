@@ -120,7 +120,7 @@ public sealed class NightCard(AppModel model, bool docked = false)
     {
         if (Arc is not { } arc || _card is null) return;
         if (_wasStandingBy is { } before && before != arc.StandingBy) _nightOpen = null;   // started or ended: the setup follows the night again
-        var shape = $"{Open}|{_knobsOpen}|{_hazeOpen}|{NightOpen(arc)}|{arc.On}|{arc.ShowBlackout is not null}|{arc.RoomLights is not null}|{arc.UseSongSettings is not null}|{arc.Hazers > 0}|{arc.Uplighters > 0 && arc.UncleJoe is not null}|{_songsOpen}|{(model.Feed.TimecodeSongs is { } ts ? string.Join(",", ts) : "none")}|{arc.Level is not null}|{arc.Levels}|{string.Join(",", (arc.Prefs ?? []).Select(p => $"{p.Name}={string.Join("/", p.Steps)}"))}|{string.Join(",", (arc.NamedShows ?? []).Select(n => $"{n.Key}={n.Title}={n.Genre}"))}|{string.Join(",", arc.Stages.Select(s => string.Join("=", s)))}|{string.Join(",", arc.Events.Select(e => string.Join("=", e)))}";
+        var shape = $"{Open}|{_knobsOpen}|{_hazeOpen}|{NightOpen(arc)}|{arc.On}|{arc.ShowBlackout is not null}|{arc.SpecialMoments is not null}|{arc.RoomLights is not null}|{arc.UseSongSettings is not null}|{arc.Hazers > 0}|{arc.Uplighters > 0 && arc.UncleJoe is not null}|{_songsOpen}|{(model.Feed.TimecodeSongs is { } ts ? string.Join(",", ts) : "none")}|{arc.Level is not null}|{arc.Levels}|{string.Join(",", (arc.Prefs ?? []).Select(p => $"{p.Name}={string.Join("/", p.Steps)}"))}|{string.Join(",", (arc.NamedShows ?? []).Select(n => $"{n.Key}={n.Title}={n.Genre}"))}|{string.Join(",", arc.Stages.Select(s => string.Join("=", s)))}|{string.Join(",", arc.Events.Select(e => string.Join("=", e)))}";
         if (shape != _shape)
         {
             _shape = shape;
@@ -177,6 +177,7 @@ public sealed class NightCard(AppModel model, bool docked = false)
         _body.Children.Add(arc.On ? StageRow(arc) : ArcOffRow());
         if (arc.Level is not null) _body.Children.Add(LevelRow(arc));
         if (arc.ShowBlackout is not null) _body.Children.Add(ShowBlackoutRow());
+        if (arc.SpecialMoments is not null) _body.Children.Add(SpecialMomentsRow());
         _body.Children.Add(ReplanLine());
         _body.Visible(_body.Children.Count > 0);
         if (!Open) return;
@@ -516,6 +517,13 @@ public sealed class NightCard(AppModel model, bool docked = false)
         var toggle = UI.Toggle(L("Show Blackout"), Arc?.ShowBlackout == true, v => Send(ArcMessage.ShowBlackout(v)));
         _updates.Add(a => toggle.SetOn(a.ShowBlackout == true));
         return toggle.Tooltip(L("Darkens show lights, not Room lights or DJ spots. Haze and the LED wall continue. Room lights still follow the show until manual Room controls are added. This is not an emergency control."));
+    }
+
+    UIElement SpecialMomentsRow()
+    {
+        var toggle = UI.Toggle(L("Special moments"), Arc?.SpecialMoments == true, v => Send(ArcMessage.SpecialMoments(v)));
+        _updates.Add(a => toggle.SetOn(a.SpecialMoments == true));
+        return toggle.Tooltip(L("Applies saved special moments to all songs during performance. Turning this off keeps them saved; timecode shows are unchanged."));
     }
 
     // MARK: the haze push: the hazers at a level for a while (to fill the room), then the room kept that hazy

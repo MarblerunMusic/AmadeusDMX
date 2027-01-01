@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Protocol
 
 import numpy as np
 
@@ -65,10 +66,16 @@ class FluidGrid:
         return beats[inside], np.flatnonzero(number[inside] == 0)
 
 
+class BeatGrid(Protocol):
+    period: float
+
+    def times(self, duration: float) -> tuple[np.ndarray, np.ndarray]: ...
+
+
 @dataclass(frozen=True)
 class Result:
     status: str
-    grid: Grid | FluidGrid | None = None
+    grid: BeatGrid | None = None
 
 
 def _fluid(text: str, phase: str | None) -> FluidGrid:
@@ -256,7 +263,7 @@ def detected(analysis):
     return a
 
 
-def for_lighting(analysis, grid: Grid | FluidGrid):
+def for_lighting(analysis, grid: BeatGrid):
     """Keep the original form; map beat-indexed measurements onto the selected timing grid."""
     analysis = detected(analysis)
     beats, bars = grid.times(analysis.duration)

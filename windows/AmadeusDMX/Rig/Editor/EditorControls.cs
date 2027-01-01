@@ -195,7 +195,7 @@ public static class EditorUI
     public static async Task Alert(XamlRoot? root, string title, string message)
     {
         if (root is null) return;
-        await new ContentDialog { XamlRoot = root, Title = title, Content = UI.Text(message).Wrap(), CloseButtonText = L("OK") }.ShowAsync();
+        await Dialogs.Show(new ContentDialog { XamlRoot = root, Title = title, Content = UI.Text(message).Wrap(), CloseButtonText = L("OK") });
     }
 
     /// A question with one action (SwiftUI's confirmationDialog): true if it was chosen.
@@ -207,6 +207,6 @@ public static class EditorUI
             XamlRoot = root, Title = title, Content = UI.Text(message).Wrap(), PrimaryButtonText = action, CloseButtonText = L("Cancel"),
             DefaultButton = ContentDialogButton.Close,
         };
-        return await d.ShowAsync() == ContentDialogResult.Primary;
+        return await Dialogs.Show(d) == ContentDialogResult.Primary;
     }
 }

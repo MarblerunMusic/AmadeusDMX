@@ -284,11 +284,12 @@ public sealed class BeatgridSection(AppModel model)
 {
     readonly ContentControl _host = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsTabStop = false };
     bool _enabled = true;
+    string _source = "virtualdj";
     string? _error;
 
     public FrameworkElement Build()
     {
-        try { if (model.Workspace is { } ws) _enabled = ws.UseVirtualDJBeatgrid(); }
+        try { if (model.Workspace is { } ws) { _enabled = ws.UseVirtualDJBeatgrid(); _source = ws.BeatgridSource(); } }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             _enabled = false;
@@ -300,23 +301,29 @@ public sealed class BeatgridSection(AppModel model)
 
     void Show()
     {
-        var toggle = UI.Toggle("", _enabled, Save).Disabled(model.Workspace is null);
+        var toggle = UI.Toggle("", _source != "djay" && _enabled, enabled => Save(enabled, _source))
+            .Disabled(model.Workspace is null || _source == "djay");
+        var source = UI.Picker(new[] { "virtualdj", "mixxx", "djay" }, _source,
+            name => name switch { "mixxx" => "Mixxx", "djay" => L("djay Pro (uses Amadeus analysis)"), _ => "VirtualDJ" },
+            name => Save(_enabled, name)).Disabled(model.Workspace is null);
         var rows = new List<UIElement?>
         {
-            Form.Row(L("Use VirtualDJ beatgrids for lighting"), toggle),
+            Form.Row(L("DJ beatgrid source"), source),
+            Form.Row(L("Use DJ beatgrids for lighting"), toggle),
         };
         if (_error is not null)
             rows.Add(Form.Note("exclamationmark.triangle", L("Could not read or save the beatgrid setting: {0}", _error), Tint.Orange));
         _host.Content = Form.Section(L("Beatgrid"), rows,
-            L("Applies to all songs on the next track load. Uses Amadeus analysis when no supported VirtualDJ grid is available. The song editor always shows the available VirtualDJ grid."));
+            L("Choose the DJ library on this computer. Applies on the next track load; unsupported or missing grids use Amadeus analysis. The song editor shows the selected DJ grid even when lighting uses Amadeus analysis. Mixxx beat positions do not identify downbeats, so bars start from its first saved beat. djay Pro always uses Amadeus analysis."));
     }
 
-    void Save(bool enabled)
+    void Save(bool enabled, string source)
     {
         try
         {
-            model.Workspace?.SetVirtualDJBeatgrid(enabled);
+            model.Workspace?.SetBeatgridSettings(enabled, source);
             _enabled = enabled;
+            _source = source;
             _error = null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from amadeus.audio import edits
+from amadeus.audio import edits, special_moments
 from amadeus.audio.model import Analysis
 from amadeus.director.decision import Decision
 from amadeus.director.rules import phrase_section
@@ -570,6 +570,7 @@ class LiveShow:
     intensity: int
     record: dict | None = None
     sections: list[dict] | None = None
+    special_moments: tuple[special_moments.SpecialMoment, ...] = ()
 
 
 def _record(audio_path: str | os.PathLike, selection: Selection):
@@ -602,7 +603,14 @@ def load_live(
     current, sections = _current_form(original, source, cache_dir, song_edits)
     record = adapt(show.data, current, original, rig, application, sections) or show.data
     plan = resolve(record, current, original, rig, application, current_sections=sections, strict=False)
-    return LiveShow(show.revision, current, plan, show.data["settings"]["intensity"], record, sections)
+    moments, revision = special_moments.load(track, current.duration, sections, scope=scope)
+    with edits._guard(track, None):
+        edits._check(track)
+        if edits._load(track, None) != song_edits or saved.load(track, rig_id, scope) != show:
+            raise ShowNotPlayable("The saved song or lighting show changed while it was loading.")
+        if special_moments.load(track, current.duration, sections, scope=scope) != (moments, revision):
+            raise ShowNotPlayable("Special moments changed while the show was loading.")
+    return LiveShow(show.revision, current, plan, show.data["settings"]["intensity"], record, sections, moments)
 
 
 def load_engine(
@@ -618,10 +626,12 @@ def load_engine(
         return None
     source = audio_analysis.readable_audio(original, cache_dir)
     current, sections = _current_form(original, source, cache_dir, song_edits)
+    moments, moment_revision = special_moments.load(track, current.duration, sections, scope=scope)
     target = copy.deepcopy(show.data["settings"] if settings is None else settings)
     plan = resolve(show.data, current, original, rig, application, current_sections=sections, settings=target)
     engine = Engine(
-        current, plan, rig, real_output=real_output, fog_carry=True, level=target["intensity"]
+        current, plan, rig, real_output=real_output, fog_carry=True, level=target["intensity"],
+        special_moments=moments, special_moment_sections=sections,
     )
     latest, latest_sections = _current_form(original, source, cache_dir, song_edits)
     resolve(show.data, latest, original, rig, application, current_sections=latest_sections, settings=target)
@@ -629,4 +639,6 @@ def load_engine(
         edits._check(track)
         if edits._load(track, None) != song_edits or saved.load(track, rig_id, scope) != show:
             raise ShowNotPlayable("The saved song or lighting show changed while it was loading.")
+        if special_moments.load(track, latest.duration, latest_sections, scope=scope) != (moments, moment_revision):
+            raise ShowNotPlayable("Special moments changed while the show was loading.")
     return PreparedPlayback(show.revision, current, plan, engine)

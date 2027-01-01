@@ -211,9 +211,9 @@ public sealed partial class MainWindow : Window
         if (!_tray.Available)
         {
             if (Root is not null)
-                await new ContentDialog { XamlRoot = Root, Title = L("Cannot minimise to notification area"),
+                await Dialogs.Show(new ContentDialog { XamlRoot = Root, Title = L("Cannot minimise to notification area"),
                     Content = L("The notification icon could not be created. The window will stay open."),
-                    CloseButtonText = L("OK") }.ShowAsync();
+                    CloseButtonText = L("OK") });
             return;
         }
         AppWindow.Hide();
@@ -385,6 +385,7 @@ public sealed partial class MainWindow : Window
 
     public async Task<bool> ConfirmClose()
     {
+        if (Dialogs.IsOpen) return false;
         if (!await ConfirmSongLeave()) return false;
         if (!_model.EngineRunning) return true;
         var playing = _model.PlayingFile is not null;
@@ -412,7 +413,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = L("Cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary) _model.ConfirmPendingMode();
+        if (await Dialogs.Show(dialog) == ContentDialogResult.Primary) _model.ConfirmPendingMode();
         else _model.PendingMode = null;
     }
 
@@ -421,12 +422,12 @@ public sealed partial class MainWindow : Window
         if (Root is null) return;
         var version = typeof(App).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "";
-        await new ContentDialog
+        await Dialogs.Show(new ContentDialog
         {
             XamlRoot = Root,
             Title = "Amadeus DMX",
             Content = UI.Text(L("Version {0}", version)),
             CloseButtonText = L("OK"),
-        }.ShowAsync();
+        });
     }
 }

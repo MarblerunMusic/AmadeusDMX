@@ -166,6 +166,10 @@ def _watch():
 def keep(rig: dict | None):
     """The set's USB output stays open from now on (until the output changes, or this process ends); `None`, or
     a set without a USB output, closes it."""
+    from amadeus.dmx.persistent import controller
+
+    if controller.enabled:
+        return  # Saving an edited venue must not change the application's output selection.
     with _lock:
         key = _key(rig)
         if key != _state["key"]:
@@ -184,7 +188,10 @@ def lease(rig: dict):
     """The output for Identify, the light test and the setup photo: the kept one over USB (nothing is opened or
     closed per use), else a new one for the caller to close."""
     from amadeus.dmx import outputs
+    from amadeus.dmx.persistent import controller
 
+    if controller.enabled:
+        return controller.test(rig)
     if not uses_usb(rig):
         return outputs.open_output(rig, owner=True)
     with _lock:

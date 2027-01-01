@@ -329,7 +329,8 @@ def direct_or_play(args):
                 http_port=args.port,
                 ws_port=args.ws_port,
                 wall_only=wall_only,
-                **({"level": prepared.intensity} if prepared is not None else {}),
+                **({"level": prepared.intensity, "special_moments": prepared.special_moments,
+                    "moment_sections": prepared.sections} if prepared is not None else {}),
             )
         )
     except KeyboardInterrupt:

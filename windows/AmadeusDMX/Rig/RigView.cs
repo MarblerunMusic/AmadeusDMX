@@ -170,7 +170,7 @@ sealed class RigList(AppModel model)
             XamlRoot = root, Title = L("Rename the Rig “{0}”", old), Content = field, PrimaryButtonText = L("Rename"),
             CloseButtonText = L("Cancel"), DefaultButton = ContentDialogButton.Primary,
         };
-        if (await d.ShowAsync() != ContentDialogResult.Primary || field.Text == old) return;
+        if (await Dialogs.Show(d) != ContentDialogResult.Primary || field.Text == old) return;
         var (to, editing) = (field.Text, model.EditingRig == old);
         Run(root, async () =>
         {
@@ -286,7 +286,7 @@ sealed class PlacementBar(AppModel model)
             PrimaryButtonText = L("Auto-Mount the Fixtures"), SecondaryButtonText = L("Place Them by Hand"), CloseButtonText = L("Cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };
-        var r = await d.ShowAsync();
+        var r = await Dialogs.Show(d);
         if (r == ContentDialogResult.None) return;
         Run(() => model.PlaceSet(set, rig, r == ContentDialogResult.Primary));
     }

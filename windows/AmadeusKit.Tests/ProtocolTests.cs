@@ -63,6 +63,28 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void SpecialMomentsSwitchDecodesAndReportsChanges()
+    {
+        const string head = """{"on": true, "length": 14400, "stage": "peak", "stages": [], "event": "club", "events": [], "locked": false, "heat": 0.5, "trend": 0, "values": {}, "manual": [], "groups": 2, "playing": 2""";
+        static ArcStatus Arc(string json) => ArcStatus.From(System.Text.Json.JsonDocument.Parse(json).RootElement);
+        Assert.Null(Arc(head + "}").SpecialMoments);
+        var off = Arc(head + """, "special_moments": false}""");
+        var on = Arc(head + """, "special_moments": true}""");
+        Assert.False(off.SpecialMoments);
+        Assert.True(on.SpecialMoments);
+        Assert.NotEqual(off, on);
+    }
+
+    [Fact]
+    public void HelloDecodesSpecialMomentMarkersAndAcceptsOlderFeeds()
+    {
+        var hello = DecodeHello("""{"type":"hello","duration":100,"special_moments":[{"kind":"hit","time":10},{"kind":"final_hit_fade","time":90}]}""");
+        Assert.Equal([new TimelineMoment("hit", 10), new TimelineMoment("final_hit_fade", 90)], hello.SpecialMoments);
+        Assert.Empty(DecodeHello("""{"type":"hello"}""").SpecialMoments);
+        Assert.Empty(DecodeHello("""{"type":"hello","special_moments":"bad"}""").SpecialMoments);
+    }
+
+    [Fact]
     public void RoomLightsDecodeAndReportChanges()
     {
         const string head = """{"on": true, "length": 14400, "stage": "peak", "stages": [], "event": "club", "events": [], "locked": false, "heat": 0.5, "trend": 0, "values": {}, "manual": [], "groups": 2, "playing": 2""";

@@ -77,12 +77,12 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from amadeus import paths
-from amadeus.web import importer, library, placement, rig
+from amadeus.web import importer, library, output, placement, rig
 from amadeus.web.events import event
 
-GET = {**rig.GET, **library.GET, **placement.GET, **importer.GET}
-POST = {**rig.POST, **library.POST, **placement.POST, **importer.POST}
-QUIET = {"/api/log"}  # not logged as a request (they log themselves)
+GET = {**rig.GET, **library.GET, **placement.GET, **importer.GET, **output.GET}
+POST = {**rig.POST, **library.POST, **placement.POST, **importer.POST, **output.POST}
+QUIET = {"/api/log", "/api/output"}  # not logged as a request (they log themselves)
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):

@@ -10,7 +10,8 @@ public sealed record SongLightingSettings(
     [property: JsonPropertyName("sequencing")] string Sequencing,
     [property: JsonPropertyName("ambience")] string Ambience)
 {
-    /// Also write the song's timecode show (a request, not one of the saved show's settings).
+    /// Which versions to prepare, not settings stored in the regular lighting show.
+    [JsonIgnore] public bool Regular { get; init; } = true;
     [JsonIgnore] public bool Timecode { get; init; }
     [JsonIgnore] public string Director { get; init; } = "set";
     [JsonIgnore] public bool Blank { get; init; }
@@ -21,7 +22,8 @@ public sealed record SongLightingSettings(
 
     [JsonIgnore]
     public bool Valid => Intensity is >= 1 and <= 5 && Movement is "auto" or "flowing" or "beat"
-        && Sequencing is "auto" or "boost" && Ambience is "off" or "on"
+        && Sequencing is "auto" or "boost" && Ambience is "off" or "on" && (Regular || Timecode)
+        && (!Blank || Regular)
         && (Director is "set" or "rules" or "openai" || Director.StartsWith("ollama:", StringComparison.Ordinal)
             && !string.IsNullOrWhiteSpace(Director["ollama:".Length..]));
 }
@@ -54,6 +56,8 @@ public sealed record SongLightingInfo(
     [property: JsonPropertyName("song_key")] string SongKey,
     [property: JsonPropertyName("revision")] string? Revision,
     [property: JsonPropertyName("settings")] SongLightingSettings? Settings);
+
+public sealed record SongLightingGenerationResult(string? Revision, bool Regular, bool Timecode);
 
 public sealed record SongLightingField(
     [property: JsonPropertyName("name")] string Name,
@@ -162,7 +166,7 @@ public static class SongLighting
         return ParseInfo(await SongPreview.Run(workspace, path, "amadeus.show.prepare_song", request, cancellation));
     }
 
-    public static async Task<string> Generate(Workspace workspace, string path, SongEditSnapshot snapshot,
+    public static async Task<SongLightingGenerationResult> Generate(Workspace workspace, string path, SongEditSnapshot snapshot,
         SongPreviewSection[] expectedRows, SongLightingSelection selection, SongLightingInfo opened,
         SongLightingSettings settings)
     {
@@ -170,19 +174,36 @@ public static class SongLighting
         var request = JsonSerializer.Serialize(new
         {
             action = "generate", snapshot, expected_rows = expectedRows, selection, settings,
-            rig = opened.Rig, revision = opened.Revision, timecode = settings.Timecode,
+            rig = opened.Rig, revision = opened.Revision, regular = settings.Regular, timecode = settings.Timecode,
             director = settings.Director == "set" ? null : settings.Director,
             blank = settings.Blank,
         });
         var json = await SongPreview.Run(workspace, path, "amadeus.show.prepare_song", request, CancellationToken.None,
             settings.Environment);
+        return ParseGeneration(json, settings);
+    }
+
+    internal static SongLightingGenerationResult ParseGeneration(string json, SongLightingSettings settings)
+    {
         using var document = JsonDocument.Parse(json);
         if (!document.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True
             || !document.RootElement.TryGetProperty("revision", out var revision)
-            || revision.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(revision.GetString()))
+            || !document.RootElement.TryGetProperty("regular", out var regular)
+            || regular.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+            || regular.GetBoolean() != settings.Regular
+            || !document.RootElement.TryGetProperty("timecode", out var timecode)
+            || timecode.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+            || !document.RootElement.TryGetProperty("timecode_error", out var timecodeError)
+            || timecodeError.ValueKind is not (JsonValueKind.Null or JsonValueKind.String)
+            || timecodeError.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(timecodeError.GetString())
+            || settings.Regular && (revision.ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(revision.GetString()))
+            || !settings.Regular && revision.ValueKind != JsonValueKind.Null)
             throw new JsonException("Invalid lighting generation response.");
         ThrowTimecodeError(document.RootElement);
-        return revision.GetString()!;
+        if (timecode.GetBoolean() != settings.Timecode)
+            throw new JsonException("Invalid lighting generation response.");
+        return new(settings.Regular ? revision.GetString() : null, regular.GetBoolean(), timecode.GetBoolean());
     }
 
     /// After the sections were saved: moves the regular show onto them and writes the timecode show again.

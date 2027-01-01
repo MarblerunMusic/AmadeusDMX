@@ -433,6 +433,11 @@ public sealed class Decision
     public string this[string key] => Fields.GetValueOrDefault(key)?.Text ?? "–";
 }
 
+public sealed record TimelineMoment(string Kind, double Time)
+{
+    public static TimelineMoment From(JsonElement c) => new(J.Req(c, "kind", J.String), J.Req(c, "time", J.Double));
+}
+
 public sealed partial class Hello
 {
     public string Track { get; init; } = "";
@@ -467,6 +472,7 @@ public sealed partial class Hello
     public string Style { get; init; } = "";
     public IReadOnlyList<string> Genres { get; init; } = [];
     public IReadOnlyList<SongLightingField> LightingFields { get; init; } = [];
+    public IReadOnlyList<TimelineMoment> SpecialMoments { get; init; } = [];
     public string LiveToken { get; init; } = "";
     /// The pictures on the heads' gobo wheels; a frame's `gobo` points into this list.
     public IReadOnlyList<GoboPicture> Gobos { get; init; } = [];
@@ -493,6 +499,7 @@ public sealed partial class Hello
         Genres = J.Ref(c, "genres", J.ArrayOf(J.String)) ?? [],
         LightingFields = J.Ref(c, "lighting_fields", J.ArrayOf(e =>
             new SongLightingField(J.Req(e, "name", J.String), J.Req(e, "choices", J.ArrayOf(J.String))))) ?? [],
+        SpecialMoments = J.Try(() => J.Ref(c, "special_moments", J.ArrayOf(TimelineMoment.From))) ?? [],
         Program = J.Try(() => J.Ref(c, "program", J.String)) ?? "",
         Style = J.Try(() => J.Ref(c, "style", J.String)) ?? "",
         Zones = J.Try(() => J.Ref(c, "zones", J.ArrayOf(Zone.From))) ?? [],
@@ -652,13 +659,13 @@ public sealed record RoomLightFixture(string Id, bool Valid, Vec3? Color, double
         J.Val(c, "brightness", J.Double));
 }
 
-public sealed record RoomLightStatus(RoomLightLook Shared, IReadOnlyList<RoomLightFixture> Fixtures)
+public sealed record RoomLightStatus(RoomLightLook Shared, IReadOnlyList<RoomLightFixture> Fixtures, double FadeSeconds = 2)
 {
     public static RoomLightStatus From(JsonElement c) => new(J.Req(c, "shared", RoomLightLook.From),
-        J.Req(c, "fixtures", J.ArrayOf(RoomLightFixture.From)));
+        J.Req(c, "fixtures", J.ArrayOf(RoomLightFixture.From)), J.Val(c, "fade_seconds", J.Double) ?? 2);
     public bool Equals(RoomLightStatus? other) => other is not null && Shared == other.Shared
-        && Fixtures.SequenceEqual(other.Fixtures);
-    public override int GetHashCode() => HashCode.Combine(Shared, Fixtures.Count);
+        && FadeSeconds == other.FadeSeconds && Fixtures.SequenceEqual(other.Fixtures);
+    public override int GetHashCode() => HashCode.Combine(Shared, Fixtures.Count, FadeSeconds);
 }
 
 public sealed record LiveSongSettings
@@ -672,6 +679,11 @@ public sealed record LiveSongSettings
     public bool Timecode { get; init; }
     public string? GenreChoice { get; init; }
     public bool LightingTemporary { get; init; }
+    public bool FeedbackSupported { get; init; }
+    public bool FeedbackPending { get; init; }
+    public bool FeedbackTemporary { get; init; }
+    public bool FeedbackBlocked { get; init; }
+    public string? FeedbackGeneration { get; init; }
 
     public static LiveSongSettings From(JsonElement c) => new()
     {
@@ -682,6 +694,11 @@ public sealed record LiveSongSettings
         Timecode = J.Val(c, "timecode", J.Bool) ?? false,
         GenreChoice = J.Ref(c, "genre_choice", J.String),
         LightingTemporary = J.Val(c, "lighting_temporary", J.Bool) ?? false,
+        FeedbackSupported = J.Val(c, "feedback_supported", J.Bool) ?? false,
+        FeedbackPending = J.Val(c, "feedback_pending", J.Bool) ?? false,
+        FeedbackTemporary = J.Val(c, "feedback_temporary", J.Bool) ?? false,
+        FeedbackBlocked = J.Val(c, "feedback_blocked", J.Bool) ?? false,
+        FeedbackGeneration = J.Ref(c, "feedback_generation", J.String),
     };
 }
 
@@ -736,6 +753,7 @@ public sealed record ArcStatus
     /// Uncle Joe: the uplighting never goes dark (null: an engine without it).
     public bool? UncleJoe { get; init; }
     public bool? ShowBlackout { get; init; }
+    public bool? SpecialMoments { get; init; }
     public RoomLightStatus? RoomLights { get; init; }
     /// How many wall uplighters the rig has (Uncle Joe is offered when it has any).
     public int? Uplighters { get; init; }
@@ -782,6 +800,7 @@ public sealed record ArcStatus
             Level = J.Val(c, "level", J.Int), Levels = J.Val(c, "levels", J.Int),
             UncleJoe = J.Val(c, "uncle_joe", J.Bool), Uplighters = J.Val(c, "uplighters", J.Int),
             ShowBlackout = J.Val(c, "show_blackout", J.Bool),
+            SpecialMoments = J.Val(c, "special_moments", J.Bool),
             RoomLights = J.Ref(c, "room", RoomLightStatus.From),
             Prefs = J.Ref(c, "prefs", J.ArrayOf(ShowPref.From)),
             UseSongSettings = J.Val(c, "use_song_settings", J.Bool),
@@ -800,7 +819,8 @@ public sealed record ArcStatus
         && Manual.SequenceEqual(o.Manual) && Groups == o.Groups && Playing == o.Playing
         && MovementLevel == o.MovementLevel && Hold == o.Hold && Hazers == o.Hazers && Equals(Haze, o.Haze)
         && Timecode == o.Timecode && Lightshow == o.Lightshow && Named == o.Named && Level == o.Level && Levels == o.Levels
-        && UncleJoe == o.UncleJoe && ShowBlackout == o.ShowBlackout && Uplighters == o.Uplighters && RoomLights == o.RoomLights
+        && UncleJoe == o.UncleJoe && ShowBlackout == o.ShowBlackout && SpecialMoments == o.SpecialMoments
+        && Uplighters == o.Uplighters && RoomLights == o.RoomLights
         && (Prefs is null ? o.Prefs is null : o.Prefs is not null && Prefs.SequenceEqual(o.Prefs)) && Replan == o.Replan
         && UseSongSettings == o.UseSongSettings && SettingsSong == o.SettingsSong
         && (NamedShows is null ? o.NamedShows is null : o.NamedShows is not null && NamedShows.SequenceEqual(o.NamedShows));

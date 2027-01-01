@@ -9,13 +9,22 @@ public sealed class DirectorInspector(AppModel model)
     string? _shown;
     bool _rememberGenre;
     string? _genreToken;
+    int? _feedbackDeck;
+    string? _feedbackToken;
+    string? _feedbackGeneration;
+    TextBox _feedbackInput = null!;
+    FrameworkElement _feedbackHost = null!;
+    TextBlock _feedbackBlocked = null!;
+    TextBlock _feedbackPending = null!;
+    Button _feedbackSend = null!;
+    Button _feedbackRestore = null!;
     readonly ContentControl _host = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, IsTabStop = false };
 
     public FrameworkElement Build()
     {
-        // built again when what it shows changes (another track, phrase or pin, the AI's progress), not with
-        // every feed update: the scroll position and an open disclosure stay put
-        var scroll = UI.Scroll(_host);
+        // The editor stays in the visual tree while the phrase details below it are rebuilt.
+        var feedback = BuildFeedback();
+        var scroll = UI.Scroll(UI.VStack(0, feedback, _host));
         _host.BindAll(model.Feed, _ => Refresh());
         return scroll;
     }
@@ -29,6 +38,7 @@ public sealed class DirectorInspector(AppModel model)
         var note = running && h!.Phrases[i].Source == "rules" ? Director.RulesNote(feed.Decks) : "";
         var song = feed.Arc?.SettingsSong;
         if (song?.Token != _genreToken) { _genreToken = song?.Token; _rememberGenre = false; }
+        UpdateFeedback(running ? h : null, song);
         var key = running ? $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(h)}|{i}|{_pinned is not null}|{note}|{song?.Deck}|{song?.Token}|{song?.GenreChoice}|{song?.LightingTemporary}|{song?.Error}" : "none";
         if (key == _shown && !force) return;
         _shown = key;
@@ -164,6 +174,82 @@ public sealed class DirectorInspector(AppModel model)
         && song.Token == h.LiveToken && h.Written.Count == 0 && h.Program.Length == 0;
 
     bool Editable(Hello h, string field) => Scoped(h) && h.LightingFields.Any(f => f.Name == field);
+
+    FrameworkElement BuildFeedback()
+    {
+        _feedbackInput = new TextBox
+        {
+            Header = L("Change the whole song"),
+            PlaceholderText = L("Describe how you want the lighting to change"),
+            AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxLength = 4000, MinHeight = 75,
+        };
+        _feedbackSend = UI.Button(L("Send feedback"), () =>
+        {
+            var song = FeedbackTarget();
+            if (song is null || string.IsNullOrWhiteSpace(_feedbackInput.Text)) return;
+            Send(new() { ["feedback"] = _feedbackInput.Text, ["load_generation"] = song.FeedbackGeneration }, song);
+        });
+        _feedbackRestore = UI.Button(L("Restore AI feedback"), () =>
+        {
+            var song = FeedbackTarget();
+            if (song is null || !(song.FeedbackTemporary || song.FeedbackPending)) return;
+            Send(new() { ["restore_feedback"] = true, ["load_generation"] = song.FeedbackGeneration }, song);
+        });
+        _feedbackBlocked = UI.Text(L("AI feedback is unavailable while this song is loaded on more than one deck."), Font.Caption).Secondary().Wrap();
+        _feedbackPending = UI.Text(L("Preparing the revised lighting…"), Font.Caption).Secondary().Wrap();
+        _feedbackHost = ShowUI.FormSection(L("AI feedback"), _feedbackInput, _feedbackSend, _feedbackRestore,
+            UI.VStack(6, _feedbackBlocked, _feedbackPending,
+                UI.Text(L("Sends the current lighting and your feedback to the selected OpenAI or Ollama model. A network connection and the selected model are required; OpenAI requires an API key and may incur charges. Changes are temporary and do not overwrite saved lighting."), Font.Caption).Secondary().Wrap()))
+            .Margin(16, 14, 16, 0);
+        return _feedbackHost;
+    }
+
+    LiveSongSettings? FeedbackTarget()
+    {
+        var song = model.Feed.Arc?.SettingsSong;
+        return model.Feed.State == FeedState.Connected && model.Feed.Hello is { } h && Scoped(h)
+            && song is { FeedbackSupported: true, FeedbackBlocked: false, FeedbackGeneration.Length: > 0 }
+            && song.Deck == _feedbackDeck && song.Token == _feedbackToken && song.FeedbackGeneration == _feedbackGeneration
+            ? song : null;
+    }
+
+    void UpdateFeedback(Hello? h, LiveSongSettings? song)
+    {
+        if (song is { Token.Length: > 0 })
+        {
+            if (song.Deck != _feedbackDeck || song.Token != _feedbackToken)
+            {
+                _feedbackDeck = song.Deck;
+                _feedbackToken = song.Token;
+                _feedbackGeneration = null;
+                _feedbackInput.Text = "";
+            }
+            if (song.FeedbackGeneration is { Length: > 0 } generation && generation != _feedbackGeneration)
+            {
+                _feedbackGeneration = generation;
+                _feedbackInput.Text = "";
+            }
+        }
+        var scoped = h is not null && Scoped(h) && song is { FeedbackGeneration.Length: > 0 };
+        var blocked = scoped && song?.FeedbackBlocked == true;
+        var supported = scoped && song?.FeedbackSupported == true && !blocked;
+        var awaitingStatus = h is not null && _feedbackHost.Visibility == Visibility.Visible
+            && _feedbackToken is { Length: > 0 } && _feedbackGeneration is { Length: > 0 }
+            && h.LiveToken == _feedbackToken && h.Written.Count == 0 && h.Program.Length == 0
+            && (song is null || song.Deck == _feedbackDeck && song.Token == _feedbackToken
+                && string.IsNullOrEmpty(song.FeedbackGeneration));
+        SetVisible(_feedbackHost, supported || blocked || awaitingStatus);
+        SetVisible(_feedbackBlocked, blocked);
+        SetVisible(_feedbackPending, scoped && song?.FeedbackPending == true);
+        _feedbackSend.IsEnabled = supported;
+        _feedbackRestore.IsEnabled = supported && (song?.FeedbackTemporary == true || song?.FeedbackPending == true);
+    }
+
+    static void SetVisible(UIElement element, bool visible)
+    {
+        var next = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (element.Visibility != next) element.Visibility = next;
+    }
 
     void Send(Dictionary<string, object?> message, LiveSongSettings? song)
     {

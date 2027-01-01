@@ -9,7 +9,10 @@ events (track loaded, started, stopped, seek, loop) derived from one reading to 
 
 from __future__ import annotations
 
+import os
+import threading
 import time
+import uuid
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -41,6 +44,7 @@ class Deck:
     section: str = ""  # the part of the track playing, as the DJ software names it (djay: "Buildup", "Drop" …)
     upcoming: str = ""  # the part it says comes next
     bar_beat: float | None = None  # beats into the bar (0..4) at `received`, by the DJ software's beat grid
+    load_generation: str = ""  # unique to this observed deck load, stable across position updates
 
     def now(self, t: float) -> float:
         """Track position right now: last reported position + time since, at the current playback speed."""
@@ -75,18 +79,109 @@ class Event:
     n: int = 0  # running number: a reader picks up where it left off
 
 
+FEEDBACK_DUPLICATE = "AI feedback is unavailable while this song is loaded on more than one deck."
+FEEDBACK_STALE = "This deck's song has changed. Select it again before sending feedback."
+
+
+def _same_file(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    if os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b)):
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return False
+
+
+class DeckLoads:
+    """Atomic current deck snapshot and independently generated deck-load identities."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.decks: dict[int, Deck] = {}
+        self.identities: dict[int, tuple] = {}
+        self.observed_files: dict[int, str] = {}
+        self.duplicates: set[int] = set()
+
+    def publish(
+        self, decks: dict[int, Deck], reset: bool = False, observed: dict[int, str] | None = None,
+    ) -> dict[int, Deck]:
+        with self.lock:
+            identities = {}
+            for number, deck in decks.items():
+                identity = (deck.track_id, deck.file, deck.stream,
+                            (deck.artist, deck.title) if deck.stream or not deck.file else ())
+                identities[number] = identity
+                old = None if reset else self.decks.get(number)
+                deck.load_generation = (old.load_generation if old and self.identities.get(number) == identity
+                                        else uuid.uuid4().hex)
+            files = dict(observed) if observed is not None else {n: d.file for n, d in decks.items()}
+            if reset or files != self.observed_files or identities != self.identities:
+                self.duplicates = {
+                    number for number, file in files.items()
+                    if any(other != number and _same_file(file, value) for other, value in files.items())
+                }
+                self.duplicates.update(
+                    number for number, deck in decks.items()
+                    if any(other != number and _same_file(deck.file, value.file) for other, value in decks.items())
+                )
+            self.identities, self.decks, self.observed_files = identities, decks, files
+            return decks
+
+    def guard(self, deck: int, generation: str, file: str, active=None) -> DeckLoadGuard:
+        return DeckLoadGuard(self, deck, generation, file, active)
+
+
+class DeckLoadGuard:
+    """Locks the snapshot while checking and installing a revision."""
+
+    def __init__(self, loads: DeckLoads, deck: int, generation: str, file: str, active=None):
+        self.loads, self.deck, self.generation, self.file = loads, deck, generation, file
+        self.active = active
+
+    def __enter__(self):
+        self.loads.lock.acquire()
+        return self
+
+    def __exit__(self, *_):
+        self.loads.lock.release()
+
+    def reason(self) -> str | None:
+        with self.loads.lock:
+            deck = self.loads.decks.get(self.deck)
+            if (self.active is not None and not self.active() or not self.file or not self.generation
+                    or deck is None or deck.file != self.file
+                    or deck.load_generation != self.generation):
+                return FEEDBACK_STALE
+            if self.deck in self.loads.duplicates:
+                return FEEDBACK_DUPLICATE
+            return None
+
+    def require(self):
+        if reason := self.reason():
+            raise ValueError(reason)
+
+    def __call__(self) -> bool:
+        return self.reason() is None
+
+
 class DeckBook:
     """Readings → decks and events. `update` takes every deck of one reading (a packet, a poll)."""
 
     def __init__(self, dedupe_mirrors: bool = False):
         self.dedupe = dedupe_mirrors
-        self.decks: dict[int, Deck] = {}
+        self.loads = DeckLoads()
         self.moved: dict[int, tuple] = {}  # deck → (last position, when it last changed, its reading's time)
         self.back: dict[int, float] = {}  # deck → where its last backward jump landed (loop detection)
         self.events: deque[Event] = deque(maxlen=256)
         self.count = 0
 
-    def update(self, readings: list[Deck], now: float | None = None) -> dict[int, Deck]:
+    @property
+    def decks(self) -> dict[int, Deck]:
+        return self.loads.decks
+
+    def update(self, readings: list[Deck], now: float | None = None, reset: bool = False) -> dict[int, Deck]:
         now = time.monotonic() if now is None else now
         decks, seen = {}, set()
         for d in sorted(readings, key=lambda x: x.deck):
@@ -102,8 +197,7 @@ class DeckBook:
             d.play = d.play and now - changed < FROZEN_S  # "playing" with a frozen position = stalled
             self._events(self.decks.get(d.deck), d)
             decks[d.deck] = d
-        self.decks = decks
-        return decks
+        return self.loads.publish(decks, reset, {d.deck: d.file for d in readings})
 
     def _events(self, old: Deck | None, d: Deck):
         ident = d.track_id or d.file or f"{d.artist} - {d.title}"
@@ -151,6 +245,9 @@ class Source:
     def decks(self) -> dict[int, Deck]:
         return self.book.decks
 
+    def feedback_guard(self, deck: int, generation: str, file: str) -> DeckLoadGuard:
+        return self.book.loads.guard(deck, generation, file, self.alive)
+
     @property
     def events(self) -> deque[Event]:
         return self.book.events
@@ -161,7 +258,8 @@ class Source:
         if self.latency:
             for d in readings:
                 d.received += self.latency  # this position is heard `latency` later
-        self.book.update(readings, now)
+        reset = bool(self.packets and now - self.last >= STALE_S)
+        self.book.update(readings, now, reset)
         self.master = master or self._loudest()
         self.last = now
         self.packets += 1

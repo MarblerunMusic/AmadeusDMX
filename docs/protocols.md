@@ -86,6 +86,8 @@ how many `hazers` the set has, and the operator's haze push (`haze`: `{level, se
 song that leads the mix plays as a `timecode` show, and the operator's intensity
 `level` (1 … `levels`; 2: the show as designed, 3 the default), and `show_blackout` (whether show lights
 are darkened). Show Blackout leaves DJ spots, Room lights and haze running, and does not affect the LED wall.
+`special_moments` is the remembered performance-wide switch for saved special moments (true by default);
+it applies to every regular show on every deck, including during handovers, without changing saved moments.
 `room` is `{shared: {color: [r,g,b], brightness}, fixtures: [{id, valid, color?, brightness?}]}` for manual fixed
 Room lights; individual values inherit the shared values when omitted. Invalid or incompatible fixtures remain dark.
 Starting the night applies the saved Room settings; the first audible song fades their brightness to zero over two
@@ -106,6 +108,7 @@ there), `reset` (`true`: end the night, stand by again), `enabled` and
 once a track plays it) and `level` (1..5: how hard the show plays; 2 as designed, 1 gentler, 5 a lot of
 strobing and very fast waves; the tracks are re-planned in the background), and `show_blackout` (bool: darken or
 restore the show lights; the existing all-universe shutdown blackout is separate).
+`special_moments` (bool) enables or disables saved special moments for every regular show; timecode shows are unchanged.
 `room` is `{brightness: 0..1}` or `{color: [r,g,b]}` for the shared look; add `fixture: id` for an individual
 override, or use `null` for that fixture's brightness or colour to return it to the shared value.
 The night does not start by itself: until `start` the arc stands by (`running` false, `elapsed` null) in one

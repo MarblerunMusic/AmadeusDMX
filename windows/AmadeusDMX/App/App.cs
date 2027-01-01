@@ -73,6 +73,7 @@ public sealed partial class App : Application
     /// engine stops. Only a person's close comes here; the updater's own Close() to install does not.
     async void AskBeforeClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs e)
     {
+        if (Dialogs.IsOpen) { e.Cancel = true; return; }
         if (_model is null || _window is null
             || !_model.EngineRunning && _model.SongEditor?.RequiresLeaveConfirmation != true) return;
         e.Cancel = true;

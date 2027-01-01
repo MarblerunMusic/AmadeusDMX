@@ -92,7 +92,10 @@ def fake_ftdi(monkeypatch):
 
 
 @pytest.fixture
-def fake_serial(monkeypatch, fake_ftdi):
+def fake_serial(monkeypatch, fake_ftdi, tmp_path):
+    from amadeus.dmx import ownership
+
+    monkeypatch.setattr(ownership, "LOCK_FILE", tmp_path / "owner.lock")
     FakeSerial.opened = []
     monkeypatch.setitem(sys.modules, "serial", types.SimpleNamespace(Serial=FakeSerial))
     return FakeSerial
@@ -126,6 +129,19 @@ def test_open_dmx_streams_break_then_frames(fake_serial):
         out.close()
     assert s.events[-1] == ("closed",)
     assert not out._thread.is_alive()
+
+
+@pytest.mark.parametrize("kind", ["enttec_pro", "enttec_open"])
+def test_closing_a_usb_sender_releases_the_physical_output_lease(fake_serial, kind):
+    rig = {"output": {"type": kind, "port": "COM3"}}
+    out = outputs.open_output(rig, owner=True)
+    try:
+        with pytest.raises(RuntimeError, match="already owned"):
+            outputs.open_output(rig, owner=True)
+    finally:
+        out.close()
+    replacement = outputs.open_output(rig, owner=True)
+    replacement.close()
 
 
 def test_ftdi_break_mark_and_frame_timing(monkeypatch):

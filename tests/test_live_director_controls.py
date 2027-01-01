@@ -11,6 +11,7 @@ from amadeus import pipeline
 from amadeus.audio import edits, genre
 from amadeus.show import playback, saved, tracks
 from amadeus.show.live import director_control, next_phrase, plan_change_at
+from tests.test_live_feedback import ai_show, deck  # noqa: F401
 from tests.test_saved_show_live import live, settings_live  # noqa: F401
 from tests.test_saved_show_playback import prepared  # noqa: F401
 
@@ -20,6 +21,63 @@ def _control(state, **command):
         "type": "director", "deck": 1, "track": Path(state.deck.file).stem,
         "token": state.shows.settings_token(state.file), **command,
     }, state.shows, {1: state.deck})
+
+
+class FeedbackListener:
+    def __init__(self, loads):
+        self.loads = loads
+
+    @property
+    def decks(self):
+        return self.loads.decks
+
+    def feedback_guard(self, number, generation, file):
+        return self.loads.guard(number, generation, file)
+
+
+def test_feedback_controls_publish_status_apply_immediately_and_restore(ai_show, monkeypatch):  # noqa: F811
+    from amadeus.show import feedback
+    from amadeus.show.live import follow_settings
+
+    state = ai_show
+    listener = FeedbackListener(state.loads)
+    current = listener.decks[1]
+    before = state.shows.shows[state.file]
+    message = {"type": "director", "deck": 1, "track": Path(state.file).stem,
+               "token": state.shows.settings_token(state.file), "load_generation": current.load_generation}
+    monkeypatch.setattr(feedback, "revise", lambda *args: {0: {"palette": "neon", "par_base": "full"}})
+    assert director_control({**message, "feedback": "more colorful"}, state.shows, {}, listener)
+    status = follow_settings(state.arc, state.shows, current, listener)
+    assert status["feedback_supported"] and status["feedback_pending"]
+    assert status["feedback_generation"] == current.load_generation
+    state.settle()
+    revised = state.shows.shows[state.file]
+    at = before[1][0].start + 2
+    assert plan_change_at(state.shows, state.file, before, revised, at) == at
+    assert revised[2].dmx(revised[2].render(at)[1]) != before[2].dmx(before[2].render(at)[1])
+    assert follow_settings(state.arc, state.shows, current, listener)["feedback_temporary"]
+    assert director_control({**message, "restore_feedback": True}, state.shows, {}, listener)
+    state.settle()
+    assert not follow_settings(state.arc, state.shows, current, listener)["feedback_temporary"]
+
+
+def test_feedback_controls_reject_reloads_and_explain_same_file_on_two_decks(ai_show):  # noqa: F811
+    from amadeus.show.live import follow_settings
+
+    state = ai_show
+    listener = FeedbackListener(state.loads)
+    old_generation = listener.decks[1].load_generation
+    state.loads.publish({1: deck(1, state.file)}, reset=True)
+    message = {"type": "director", "deck": 1, "track": Path(state.file).stem,
+               "token": state.shows.settings_token(state.file), "load_generation": old_generation, "feedback": "more"}
+    assert not director_control(message, state.shows, {}, listener)
+    state.loads.publish({1: deck(1, state.file), 2: deck(2, state.file)})
+    current = listener.decks[1]
+    status = follow_settings(state.arc, state.shows, current, listener)
+    assert status["feedback_blocked"] and not status["feedback_supported"]
+    message["load_generation"] = current.load_generation
+    assert not director_control(message, state.shows, {}, listener)
+    assert not state.queued and not state.shows.feedback_pending
 
 
 def test_live_metadata_identifies_the_plan_load_as_well_as_the_displayed_title(prepared):  # noqa: F811
