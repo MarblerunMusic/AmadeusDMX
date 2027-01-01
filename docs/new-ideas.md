@@ -95,8 +95,8 @@ prepared lighting, and check items only after implementation and verification.
 - [x] Integrate with persistent DMX ownership; keep Room isolated from automatic lighting and show blackout.
 - [x] Verify startup, no-song operation, first song, stopped song, rig changes and safety limits in automated tests.
   Live startup now announces the real rig without a fabricated song and initializes the configured Room look.
-  Starting performance does not arm the optional Start Night music fade; explicit Start Night keeps that existing
-  behavior. Manual controls cancel pending automatic fades. A live-loop test verifies Room output and control
+  Music starting fades the current Room look over the selected fade time; manual controls cancel an active fade.
+  A live-loop test verifies Room output and control
   messages before any deck plays; further tests cover first music, stopping, master/group ceilings, incompatible
   hardware, automatic-show exclusion and Show Blackout. LED-wall-only behavior remains unchanged.
   The stopped Night sidebar now exposes the same Room controls without starting a show. The persistent owner
@@ -114,7 +114,8 @@ prepared lighting, and check items only after implementation and verification.
   Moments use a versioned SQLite store with optimistic revisions and the song's section-sharing scope.
   Dragging snaps to the displayed beatgrid or valid section boundaries. Overlaps compose deterministically
   on seeks; hits change the color accent without raising the prepared brightness or strobe, pre-chorus drops
-  dip into the chorus, final hits fade to black, and hard transitions disable only the local section crossfade.
+  fade to black and hold until their independently positioned release, final hits fade to black, and hard
+  transitions disable only the local section crossfade. Right-click the lane to place a moment.
   Timecode/written programs remain unchanged. Shared, moved and independently tagged/copied songs retain
   explicit isolation/recovery behavior. Saved moments load into both DJ playback and audio-file playback;
   quiet prepared playback can refresh them without discarding live lighting choices or rewriting saved shows.

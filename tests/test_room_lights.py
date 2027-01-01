@@ -84,6 +84,64 @@ def test_manual_change_during_fade_cancels_it():
             room.control(bad, 6)
 
 
+def test_music_fades_a_manual_stopped_look_over_the_selected_time():
+    room = RoomLights(load_rig_dict(rig_doc()))
+    room.start(fade_on_music=False)
+    room.control({"brightness": 0.6}, 0)
+    room.control({"fade_seconds": 4}, 0)
+    room.music(1, force=True)
+    room.advance(3)
+    assert room.shared["brightness"] == pytest.approx(0.3)
+    room.control({"brightness": 0.7}, 3)
+    room.advance(5)
+    assert room.shared["brightness"] == pytest.approx(0.7)
+    restored = RoomLights(load_rig_dict(rig_doc()))
+    restored.restore(room.snapshot())
+    assert restored.fade_seconds == 4 and restored.shared["brightness"] == pytest.approx(0.7)
+    restored.music(6, force=True)
+    restored.advance(10)
+    assert restored.shared["brightness"] == 0
+    with pytest.raises(ValueError):
+        restored.control({"fade_seconds": -1}, 10)
+
+
+def test_changing_fade_time_during_fade_keeps_current_level():
+    room = RoomLights(load_rig_dict(rig_doc()))
+    room.start(fade_on_music=False)
+    room.control({"brightness": 1.0}, 0)
+    room.control({"fade_seconds": 4}, 0)
+    room.music(0, force=True)
+    room.control({"fade_seconds": 2}, 2)
+    assert room.shared["brightness"] == pytest.approx(0.5)
+    room.advance(3)
+    assert room.shared["brightness"] == pytest.approx(0.25)
+    room.control({"fade_seconds": 0}, 3)
+    room.advance(3)
+    assert room.shared["brightness"] == 0
+
+
+def test_new_audible_decks_or_tracks_trigger_fade_without_retriggering_for_metadata():
+    first = {1: ("", "", "Song A")}
+    identified = {1: ("a.wav", "", "Song A")}
+    assert live_show._new_audible_music({}, first)
+    assert not live_show._new_audible_music(first, identified)
+    assert not live_show._new_audible_music(identified, identified)
+    assert live_show._new_audible_music(identified, {**identified, 2: ("b.wav", "", "Song B")})
+    assert live_show._new_audible_music(identified, {1: ("b.wav", "", "Song B")})
+
+
+def test_new_song_during_room_fade_restarts_from_the_current_level():
+    room = RoomLights(load_rig_dict(rig_doc()))
+    room.start(fade_on_music=False)
+    room.control({"brightness": 1.0}, 0)
+    room.control({"fade_seconds": 4}, 0)
+    room.music(0, force=True)
+    room.music(2, force=True)
+    assert room.shared["brightness"] == pytest.approx(0.5)
+    room.advance(4)
+    assert room.shared["brightness"] == pytest.approx(0.25)
+
+
 def test_manual_look_before_first_song_survives_music_and_stopping():
     room = RoomLights(load_rig_dict(rig_doc()))
     room.start()

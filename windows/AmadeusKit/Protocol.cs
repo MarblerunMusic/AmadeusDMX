@@ -652,13 +652,13 @@ public sealed record RoomLightFixture(string Id, bool Valid, Vec3? Color, double
         J.Val(c, "brightness", J.Double));
 }
 
-public sealed record RoomLightStatus(RoomLightLook Shared, IReadOnlyList<RoomLightFixture> Fixtures)
+public sealed record RoomLightStatus(RoomLightLook Shared, IReadOnlyList<RoomLightFixture> Fixtures, double FadeSeconds = 2)
 {
     public static RoomLightStatus From(JsonElement c) => new(J.Req(c, "shared", RoomLightLook.From),
-        J.Req(c, "fixtures", J.ArrayOf(RoomLightFixture.From)));
+        J.Req(c, "fixtures", J.ArrayOf(RoomLightFixture.From)), J.Val(c, "fade_seconds", J.Double) ?? 2);
     public bool Equals(RoomLightStatus? other) => other is not null && Shared == other.Shared
-        && Fixtures.SequenceEqual(other.Fixtures);
-    public override int GetHashCode() => HashCode.Combine(Shared, Fixtures.Count);
+        && FadeSeconds == other.FadeSeconds && Fixtures.SequenceEqual(other.Fixtures);
+    public override int GetHashCode() => HashCode.Combine(Shared, Fixtures.Count, FadeSeconds);
 }
 
 public sealed record LiveSongSettings

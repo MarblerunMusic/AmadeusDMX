@@ -58,6 +58,18 @@ AMBIENCE_HANDOVER_S = 6.0  # in or out of the ambience program: the light melts 
 DJ_LOOKUP_TRIES = 5  # × 3 s: how long to look for a DJ laptop by name before giving up
 
 
+def _new_audible_music(previous: dict[int, tuple[str, str, str]], current: dict[int, tuple[str, str, str]]) -> bool:
+    for deck, identity in current.items():
+        if deck not in previous:
+            return True
+        for before, after in zip(previous[deck], identity):
+            if before and after:
+                if before != after:
+                    return True
+                break
+    return False
+
+
 def port_in_use_message() -> str:
     """Why the plugin's port is taken, and what to do: the Amadeus Link app on this computer, or another engine."""
     from amadeus.system import running
@@ -471,6 +483,7 @@ async def run(
         print(f"{sender.describe()}, universes {universes}")
     hs = {"t0": time.monotonic(), "frames": 0, "worst": 0.0, "packets": 0}
     next_tick, was_alive, last_up = time.monotonic(), False, -1e9
+    audible_tracks: dict[int, tuple[str, str, str]] = {}
     async with serve(feed.handler, "127.0.0.1", ws_port):
         try:
             while True:
@@ -499,8 +512,11 @@ async def run(
 
                 # the tracks heard now are prepared, and their copies fetched, before the ones only loaded
                 heard = [d for d in listener.decks.values() if d.play and d.vol > 0.01] if alive else []
-                if any(d.file or d.bpm > 1 or d.title or d.stream for d in heard):
-                    room.music(now)
+                audible = {d.deck: (d.file, d.track_id, d.title) for d in heard
+                           if d.file or d.bpm > 1 or d.title or d.stream}
+                if _new_audible_music(audible_tracks, audible):
+                    room.music(now, force=True)
+                audible_tracks = audible
                 heard.sort(key=lambda d: -d.vol)
                 on_deck = [d.file for d in listener.decks.values() if d.file] if alive else []
                 shows.follow((d.file for d in heard if d.file), on_deck)

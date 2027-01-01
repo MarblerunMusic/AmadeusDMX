@@ -210,8 +210,13 @@ public sealed class SongPreviewTests
         var dropped = SpecialMomentEditor.Add(moments, "prechorus_drop", 30, 2, sections, 100);
         Assert.Equal(2, dropped.Length);
         var moved = SpecialMomentEditor.Move(dropped, dropped[1].Id, 28, [27.5, 30.0], sections, 100);
-        Assert.Equal(30, moved[1].Time);
-        Assert.Equal(2, moved[1].Duration);
+        Assert.Equal(27.5, moved[1].Time);
+        Assert.Equal(4.5, moved[1].Duration);
+        Assert.Equal(32, moved[1].Release);
+        moved = SpecialMomentEditor.Move(moved, moved[1].Id, 35, [], sections, 100, "release");
+        moved = SpecialMomentEditor.Move(moved, moved[1].Id, 34, [], sections, 100, "end");
+        Assert.Equal(34, moved[1].Time + moved[1].Duration);
+        Assert.Equal(35, moved[1].Release);
         Assert.Single(SpecialMomentEditor.Delete(moved, moved[0].Id));
     }
 

@@ -28,7 +28,8 @@ public sealed record SongSpecialMoment(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("kind")] string Kind,
     [property: JsonPropertyName("time")] double Time,
-    [property: JsonPropertyName("duration")] double Duration);
+    [property: JsonPropertyName("duration")] double Duration,
+    [property: JsonPropertyName("release")] double? Release = null);
 
 public sealed record SongSavedEdits(
     [property: JsonPropertyName("duration")] double Duration,
@@ -171,7 +172,9 @@ public static class SongPreview
             || result.Moments.Length > SpecialMomentEditor.MaximumMoments
             || result.Moments.Any(moment => moment is null || !Guid.TryParse(moment.Id, out _)
                 || !SpecialMomentEditor.Kinds.Contains(moment.Kind) || !double.IsFinite(moment.Time)
-                || !double.IsFinite(moment.Duration) || moment.Time < 0 || moment.Duration < 0))
+                || !double.IsFinite(moment.Duration) || moment.Time < 0 || moment.Duration < 0
+                || moment.Kind == "prechorus_drop" && (moment.Release is not double release || !double.IsFinite(release)
+                    || moment.Time + moment.Duration > release + 0.001 || release > snapshot.Duration)))
             throw new JsonException("Invalid special-moment response.");
         return result;
     }
@@ -224,7 +227,9 @@ public static class SongPreview
             || result.Moments.Length > SpecialMomentEditor.MaximumMoments
             || result.Moments.Any(moment => moment is null || !Guid.TryParse(moment.Id, out _)
                 || !SpecialMomentEditor.Kinds.Contains(moment.Kind) || !double.IsFinite(moment.Time)
-                || !double.IsFinite(moment.Duration) || moment.Time < 0 || moment.Duration < 0))
+                || !double.IsFinite(moment.Duration) || moment.Time < 0 || moment.Duration < 0
+                || moment.Kind == "prechorus_drop" && (moment.Release is not double release || !double.IsFinite(release)
+                    || moment.Time + moment.Duration > release + 0.001 || release > snapshot.Duration)))
             throw new JsonException("Invalid section scope response.");
         return result;
     }
@@ -322,7 +327,9 @@ public static class SongPreview
             || data.Moments is not null && data.Moments.Any(moment => moment is null
                 || !Guid.TryParse(moment.Id, out _) || !SpecialMomentEditor.Kinds.Contains(moment.Kind)
                 || !double.IsFinite(moment.Time) || !double.IsFinite(moment.Duration)
-                || moment.Time < 0 || moment.Duration < 0)
+                || moment.Time < 0 || moment.Duration < 0
+                || moment.Kind == "prechorus_drop" && (moment.Release is not double release || !double.IsFinite(release)
+                    || moment.Time + moment.Duration > release + 0.001 || release > data.Duration))
             || data.MomentRevision is null
             || data.Sections.Concat(data.Automatic).Any(s => s is null || !double.IsFinite(s.Start) || !double.IsFinite(s.End)
                 || s.Start >= s.End || s.Name is null || s.Label is { Length: > 200 }))

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from amadeus import aikey
-from amadeus.audio import edits
+from amadeus.audio import edits, special_moments
 from amadeus.show import feedback, saved
 from amadeus.show.sources.base import FEEDBACK_DUPLICATE, Deck, DeckLoads
 from tests.test_saved_show_live import live, settings_live  # noqa: F401
@@ -15,7 +15,8 @@ from tests.test_saved_show_playback import prepared  # noqa: F401
 
 
 @pytest.fixture
-def ai_show(live, settings_live):  # noqa: F811
+def ai_show(live, settings_live, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(special_moments, "DATABASE", tmp_path / "moments.sqlite3")
     state = settings_live
     show = state.shows.shows[state.file]
     state.shows._install(state.file, show[0], state.shows.directed[state.file], "openai")
@@ -336,6 +337,36 @@ def test_model_receives_entire_song_and_invalid_output_is_rejected(ai_show, monk
         decisions=SimpleNamespace(create=incomplete))))
     with pytest.raises(ValueError, match="incomplete"):
         feedback.revise(ai_show.shows.rig, copy.deepcopy(plan), "openai", "change")
+
+
+def test_large_feedback_is_split_at_provider_limit_and_rejects_later_batch_failure(ai_show, monkeypatch):
+    plan = ai_show.shows.shows[ai_show.file][1] * 100
+    batches = []
+
+    def create(**kwargs):
+        batches.append(kwargs)
+        assert 0 < len(kwargs["questions"]) <= 400
+        return SimpleNamespace(answers=[SimpleNamespace(name=q["name"], model_dump=lambda: {
+            "type": "choice", "choice": "__keep__"}) for q in kwargs["questions"]])
+
+    monkeypatch.setattr(aikey, "missing", lambda: False)
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda: SimpleNamespace(
+        decisions=SimpleNamespace(create=create))))
+    assert feedback.revise(ai_show.shows.rig, plan, "openai", "change") == {}
+    assert len(batches) > 1 and sum(len(batch["questions"]) for batch in batches) > 400
+    assert all(batch["input"] == batches[0]["input"] for batch in batches)
+    calls = len(batches)
+
+    def fail_later(**kwargs):
+        response = create(**kwargs)
+        if len(batches) > calls + 1:
+            response.answers.pop()
+        return response
+
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda: SimpleNamespace(
+        decisions=SimpleNamespace(create=fail_later))))
+    with pytest.raises(ValueError, match="incomplete"):
+        feedback.revise(ai_show.shows.rig, plan, "openai", "change")
 
 
 def test_ollama_uses_selected_model_and_does_not_cache(ai_show, monkeypatch):

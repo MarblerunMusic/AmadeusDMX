@@ -37,6 +37,24 @@ public sealed class RoomPanel(AppModel model)
         _body.Children.Add(UI.Text(L("Room lights in the active show"), Font.Subheadline).Bold());
         _body.Children.Add(UI.Text(L("Room lights keep their manual look during Show Blackout."))
             .Secondary().Wrap());
+        var fadeDraft = new KnobDraft();
+        var fade = UI.Slider(2, 0, 30, value =>
+        {
+            fadeDraft.Move(value);
+            model.SendRoom(ArcMessage.Room(null, "fade_seconds", value));
+        }).Grow();
+        var ended = new PointerEventHandler((_, _) => fadeDraft.End());
+        fade.AddHandler(UIElement.PointerCaptureLostEvent, ended, true);
+        fade.AddHandler(UIElement.PointerReleasedEvent, ended, true);
+        fade.LostFocus += (_, _) => fadeDraft.End();
+        var fadeLabel = UI.Text("", Font.Caption).Secondary().Frame(width: 45);
+        _updates.Add(status =>
+        {
+            var value = fadeDraft.Shown(status.FadeSeconds);
+            if (fadeDraft.Draft is null) fade.SetValueQuietly(value);
+            fadeLabel.Text = L("{0} s", Math.Round(value, 1));
+        });
+        _body.Children.Add(UI.HStack(8, UI.Text(L("Fade time"), Font.Callout).Frame(width: 80), fade, fadeLabel));
         _body.Children.Add(Fields(null));
         foreach (var fixture in room.Fixtures)
         {

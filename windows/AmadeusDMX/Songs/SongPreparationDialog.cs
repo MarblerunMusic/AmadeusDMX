@@ -16,14 +16,16 @@ sealed class SongPreparationDialog
     readonly ContentDialog _dialog;
     readonly Action _cancel;
     readonly bool _betweenSongs;
+    readonly bool _autoCloseSuccess;
     bool _finished, _cancelRequested;
     string? _current;
 
     public SongPreparationDialog(XamlRoot root, string title, IEnumerable<string> paths, Action cancel,
-        bool betweenSongs = false)
+        bool betweenSongs = false, bool autoCloseSuccess = false)
     {
         _cancel = cancel;
         _betweenSongs = betweenSongs;
+        _autoCloseSuccess = autoCloseSuccess;
         var list = UI.VStack(8);
         foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
@@ -155,6 +157,9 @@ sealed class SongPreparationDialog
                 _dialog.CloseButtonText = "";
                 _dialog.IsPrimaryButtonEnabled = true;
                 _dialog.DefaultButton = ContentDialogButton.Primary;
+                if (_autoCloseSuccess && completed && !_cancelRequested
+                    && _rows.Values.All(row => row.State == SongAnalysisState.Complete))
+                    _dialog.Hide();
             }
         }
         async Task<T> Execute() => await work(this);

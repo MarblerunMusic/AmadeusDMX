@@ -11,17 +11,18 @@ public static class SpecialMomentEditor
         first.SequenceEqual(second);
 
     public static SongSpecialMoment[] Add(IReadOnlyList<SongSpecialMoment> moments, string kind, double time,
-        double duration, SongPreviewSection[] sections, double songDuration)
+        double duration, SongPreviewSection[] sections, double songDuration, double? release = null)
     {
         if (moments.Count >= MaximumMoments) throw new InvalidOperationException(L("Too many special moments."));
-        var next = moments.Append(new SongSpecialMoment(Guid.NewGuid().ToString(), kind, time, duration))
+        var next = moments.Append(new SongSpecialMoment(Guid.NewGuid().ToString(), kind, time, duration,
+                kind == "prechorus_drop" ? release ?? time + duration : null))
             .OrderBy(moment => moment.Time).ToArray();
         Validate(next, sections, songDuration);
         return next;
     }
 
     public static SongSpecialMoment[] Update(IReadOnlyList<SongSpecialMoment> moments, string id, string kind,
-        double time, double duration, SongPreviewSection[] sections, double songDuration)
+        double time, double duration, SongPreviewSection[] sections, double songDuration, double? release = null)
     {
         if (!Guid.TryParse(id, out _)) throw new InvalidOperationException(L("Invalid special-moment ID."));
         var found = false;
@@ -29,7 +30,8 @@ public static class SpecialMomentEditor
         {
             if (moment.Id != id) return moment;
             found = true;
-            return moment with { Kind = kind, Time = time, Duration = duration };
+            return moment with { Kind = kind, Time = time, Duration = duration,
+                Release = kind == "prechorus_drop" ? release ?? moment.Release ?? time + duration : null };
         }).OrderBy(moment => moment.Time).ToArray();
         if (!found) throw new InvalidOperationException(L("The selected special moment changed."));
         Validate(next, sections, songDuration);
@@ -37,15 +39,13 @@ public static class SpecialMomentEditor
     }
 
     public static SongSpecialMoment[] Move(IReadOnlyList<SongSpecialMoment> moments, string id, double time,
-        double[] beats, SongPreviewSection[] sections, double songDuration)
+        double[] beats, SongPreviewSection[] sections, double songDuration, string handle = "start")
     {
         var item = moments.FirstOrDefault(moment => moment.Id == id)
             ?? throw new InvalidOperationException(L("The selected special moment changed."));
         var nearest = item.Kind switch
         {
             "hard_transition" => sections.Skip(1).Select(section => section.Start),
-            "prechorus_drop" => sections.Skip(1).Where((section, i) =>
-                sections[i].Name == "prechorus" && section.Name == "chorus").Select(section => section.Start),
             _ => null,
         };
         if (nearest is not null)
@@ -54,6 +54,17 @@ public static class SpecialMomentEditor
                  && SongFormEditor.NearestBeat(beats, time, 0, songDuration) is { } beat)
             time = beat;
         else time = Math.Clamp(time, 0, songDuration);
+        if (item.Kind == "prechorus_drop")
+        {
+            var end = item.Time + item.Duration;
+            var release = item.Release ?? end;
+            var start = item.Time;
+            if (handle == "start") start = Math.Clamp(time, 0, end - 0.25);
+            else if (handle == "end") end = Math.Clamp(time, start + 0.25, release);
+            else if (handle == "release") release = Math.Clamp(time, end, songDuration);
+            else throw new InvalidOperationException(L("Invalid special moment."));
+            return Update(moments, id, item.Kind, start, end - start, sections, songDuration, release);
+        }
         if (item.Kind == "final_hit_fade")
         {
             if (sections.Length == 0) throw new InvalidOperationException(L("The final section is unavailable."));
@@ -88,7 +99,7 @@ public static class SpecialMomentEditor
             var min = moment.Kind switch { "hard_transition" => 0.0, "hit" => 0.05, _ => 0.25 };
             var max = moment.Kind switch
             {
-                "hit" => 2.0, "prechorus_drop" => 8.0, "final_hit_fade" => 30.0, _ => 0.0,
+                "hit" => 2.0, "prechorus_drop" => songDuration, "final_hit_fade" => 30.0, _ => 0.0,
             };
             if (moment.Duration < min || moment.Duration > max)
                 throw new InvalidOperationException(L("Special-moment duration is outside its allowed range."));
@@ -96,10 +107,9 @@ public static class SpecialMomentEditor
                 throw new InvalidOperationException(L("A hard transition must sit on a song-section boundary."));
             if (moment.Kind == "prechorus_drop")
             {
-                var index = Array.FindIndex(sections, section => Near(section.Start, moment.Time));
-                if (index <= 0 || sections[index].Name != "chorus" || sections[index - 1].Name != "prechorus"
-                    || moment.Time - moment.Duration < sections[index - 1].Start - 0.001)
-                    throw new InvalidOperationException(L("A pre-chorus drop must end where the pre-chorus meets its chorus."));
+                if (moment.Release is not double release || !double.IsFinite(release)
+                    || moment.Time + moment.Duration > release + 0.001 || release > songDuration)
+                    throw new InvalidOperationException(L("The fade start, fade end and release must be in order within the song."));
             }
             if (moment.Kind == "final_hit_fade"
                 && (Math.Abs(moment.Time + moment.Duration - songDuration) > 0.001

@@ -1,3 +1,5 @@
+import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -65,7 +67,7 @@ def test_special_moments_are_durable_shared_and_independent_by_scope(song):
 @pytest.mark.parametrize(
     "moment, message",
     [
-        (_moment("prechorus_drop", 80.0, 2.0), "pre-chorus"),
+        ({**_moment("prechorus_drop", 80.0, 2.0), "release": 81.0}, "fade start"),
         (_moment("final_hit_fade", 94.0, 5.0), "end of the song"),
         (_moment("hard_transition", 31.0, 0), "section boundary"),
         (_moment("hit", 99.9, 0.2), "end of the song"),
@@ -75,6 +77,48 @@ def test_invalid_moment_times_and_durations_are_rejected(song, moment, message):
     path, database = song
     with pytest.raises(ValueError, match=message):
         special_moments.save(edits.identify(path), "", [moment], 100, _sections(), database=database)
+
+
+def test_old_drop_migrates_without_changing_its_release_and_new_drop_is_not_section_bound(song):
+    path, database = song
+    track = edits.identify(path)
+    legacy = _moment("prechorus_drop", 30.0, 2.0)
+    moments, revision = special_moments.save(track, "", [legacy], 100, _sections(), database=database)
+    assert (moments[0].time, moments[0].duration, moments[0].release) == (28, 2, 30)
+    new = {**legacy, "time": 42.0, "duration": 3.0, "release": 49.0}
+    moments, _ = special_moments.save(track, revision, [new], 100, _sections(), database=database)
+    assert (moments[0].time, moments[0].duration, moments[0].release) == (42, 3, 49)
+
+
+def test_version_one_saved_drop_is_read_then_upgraded_on_save(song):
+    path, database = song
+    track = edits.identify(path)
+    legacy = _moment("prechorus_drop", 30.0, 2.0)
+    _, revision = special_moments.save(track, "", [legacy], 100, _sections(), database=database)
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE moments SET data=?", (json.dumps([legacy]),))
+        db.execute("PRAGMA user_version=1")
+    moments, loaded_revision = special_moments.load(track, 100, _sections(), database=database)
+    assert loaded_revision == revision and moments[0].time == 28 and moments[0].release == 30
+    special_moments.save(track, revision, special_moments.as_data(moments), 100, _sections(), database=database)
+    with sqlite3.connect(database) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert special_moments.load(track, 100, _sections(), database=database)[0] == moments
+
+
+def test_drop_fades_holds_dark_then_releases_and_seeks_deterministically(rendered_show):
+    analysis, rig, plan, sections = rendered_show
+    moment = {**_moment("prechorus_drop", 2.0, 2.0), "release": 6.0}
+    engine = Engine(analysis, plan, rig, special_moments=[moment], special_moment_sections=sections)
+    def apply(t):
+        states = {"x": State(dimmer=0.8, white=0.4, r=0.2, g=0.3, b=0.4)}
+        engine._apply_special_moments(t, states)
+        return states["x"]
+    assert apply(2).dimmer == pytest.approx(0.8)
+    assert apply(3).dimmer == pytest.approx(0.4)
+    assert apply(4).dimmer == apply(5.9).dimmer == 0
+    assert apply(6).dimmer == pytest.approx(0.8)
+    assert apply(3).white == pytest.approx(0.2)
 
 
 def test_stale_moment_revision_cannot_overwrite_another_editor(song):

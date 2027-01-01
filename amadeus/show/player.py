@@ -100,6 +100,8 @@ async def play(
     clock = AudioClock(a.path, start) if audio else WallClock(start)
     async with serve(feed.handler, "127.0.0.1", ws_port):
         clock.begin()
+        if not wall_only:
+            room.music(time.monotonic(), force=True)
         last_phrase = -1
         next_tick = time.monotonic()
         try:
@@ -113,6 +115,8 @@ async def play(
                 i, states = engine.render(t)
                 if not wall_only:
                     room.light(states, time.monotonic())
+                    if isinstance(sender, BrokerClient):
+                        sender.remember_room(room.snapshot())
                 if i != last_phrase:
                     d = plan[i]
                     print(

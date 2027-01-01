@@ -13,12 +13,12 @@ from pathlib import Path
 from amadeus import paths
 from amadeus.audio import edits
 
-VERSION = 1
+VERSION = 2
 DATABASE = paths.CONFIG / "special-moments.sqlite3"
 KINDS = frozenset({"hit", "prechorus_drop", "final_hit_fade", "hard_transition"})
 MAX_MOMENTS = 256
 _MIN_DURATION = {"hit": 0.05, "prechorus_drop": 0.25, "final_hit_fade": 0.25, "hard_transition": 0.0}
-_MAX_DURATION = {"hit": 2.0, "prechorus_drop": 8.0, "final_hit_fade": 30.0, "hard_transition": 0.0}
+_MAX_DURATION = {"hit": 2.0, "final_hit_fade": 30.0, "hard_transition": 0.0}
 _TOLERANCE = 1e-3
 
 
@@ -28,6 +28,7 @@ class SpecialMoment:
     kind: str
     time: float
     duration: float
+    release: float | None = None
 
 
 def _number(value: object) -> bool:
@@ -53,7 +54,7 @@ def _database(path: Path, *, write: bool):
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("BEGIN IMMEDIATE")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, VERSION):
+        if version not in (0, 1, VERSION):
             connection.rollback()
             connection.close()
             raise ValueError(f"Unsupported special-moment database version {version}.")
@@ -64,7 +65,7 @@ def _database(path: Path, *, write: bool):
             "PRIMARY KEY(content, location, scope))"
         )
         connection.execute(f"PRAGMA user_version = {VERSION}")
-    elif connection.execute("PRAGMA user_version").fetchone()[0] != VERSION:
+    elif connection.execute("PRAGMA user_version").fetchone()[0] not in (1, VERSION):
         connection.close()
         raise ValueError(f"Unsupported special-moment database: {path}")
     return connection
@@ -107,27 +108,33 @@ def validate(
         if isinstance(item, SpecialMoment):
             moment = item
         else:
-            if not isinstance(item, dict) or set(item) != {"id", "kind", "time", "duration"}:
+            if not isinstance(item, dict) or not {"id", "kind", "time", "duration"} <= set(item) <= {
+                "id", "kind", "time", "duration", "release"
+            }:
                 raise ValueError("Invalid special moment.")
-            moment = SpecialMoment(item["id"], item["kind"], item["time"], item["duration"])
+            if item["kind"] == "prechorus_drop" and "release" not in item:
+                if not _number(item["time"]) or not _number(item["duration"]):
+                    raise ValueError("Invalid special moment.")
+                moment = SpecialMoment(item["id"], item["kind"], item["time"] - item["duration"],
+                                       item["duration"], item["time"])
+            else:
+                moment = SpecialMoment(item["id"], item["kind"], item["time"], item["duration"], item.get("release"))
         if (not isinstance(moment.id, str) or len(moment.id) != 36 or
                 str(uuid.UUID(moment.id)) != moment.id or moment.id in seen):
             raise ValueError("Invalid or duplicate special-moment ID.")
         seen.add(moment.id)
         if (moment.kind not in KINDS or not _number(moment.time) or not _number(moment.duration)
                 or not 0 <= moment.time < duration
-                or not _MIN_DURATION[moment.kind] <= moment.duration <= _MAX_DURATION[moment.kind]):
+                or not _MIN_DURATION[moment.kind] <= moment.duration <= (
+                    duration if moment.kind == "prechorus_drop" else _MAX_DURATION[moment.kind])):
             raise ValueError("Special-moment time or duration is outside its allowed range.")
         if moment.kind == "hard_transition":
             if not any(abs(row["start"] - moment.time) <= _TOLERANCE for row in sections[1:]):
                 raise ValueError("A hard transition must sit on a song-section boundary.")
         elif moment.kind == "prechorus_drop":
-            next_index = next((i for i, row in enumerate(sections)
-                               if abs(row["start"] - moment.time) <= _TOLERANCE), None)
-            if (next_index is None or next_index == 0 or sections[next_index]["name"] != "chorus"
-                    or sections[next_index - 1]["name"] != "prechorus"
-                    or moment.time - moment.duration < sections[next_index - 1]["start"] - _TOLERANCE):
-                raise ValueError("A pre-chorus drop must fit inside the pre-chorus and end at its chorus.")
+            if (not _number(moment.release) or moment.time + moment.duration > moment.release + _TOLERANCE
+                    or moment.release > duration):
+                raise ValueError("The fade start, fade end and release must be in order within the song.")
         elif moment.kind == "final_hit_fade":
             if (abs(moment.time + moment.duration - duration) > _TOLERANCE
                     or not sections or moment.time < sections[-1]["start"] - _TOLERANCE):
@@ -140,7 +147,8 @@ def validate(
 
 
 def as_data(values: tuple[SpecialMoment, ...] | list[SpecialMoment]) -> list[dict]:
-    return [{"id": item.id, "kind": item.kind, "time": item.time, "duration": item.duration} for item in values]
+    return [{"id": item.id, "kind": item.kind, "time": item.time, "duration": item.duration,
+             "release": item.release} for item in values]
 
 
 def load(

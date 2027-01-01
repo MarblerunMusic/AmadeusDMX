@@ -10,6 +10,8 @@ from amadeus import aikey, paths
 from amadeus.director.llm import MODEL, OllamaDirector
 from amadeus.show import edit_song
 
+MAX_QUESTIONS = 400
+
 
 def revise(rig: dict, plan: list, director: str, feedback: str) -> dict[int, dict]:
     fields = edit_song.live_fields(rig, plan)
@@ -43,35 +45,40 @@ def revise(rig: dict, plan: list, director: str, feedback: str) -> dict[int, dic
             raise ValueError("An OpenAI API key is required for feedback.")
         from openai import OpenAI
 
-        response = OpenAI().decisions.create(model=MODEL, input=prompt, questions=questions)
-        answers = {a.name: a.model_dump() for a in response.answers}
+        client = OpenAI()
     elif director.startswith("ollama"):
         from amadeus.pipeline import LOCAL_MODEL
 
         model = director.split(":", 1)[1] if ":" in director else "nimble"
         adapter = object.__new__(OllamaDirector)
-        adapter.questions = questions
-        body = {"model": model, "state": {"music": prompt}, "questions": adapter._questions()}
-        request = urllib.request.Request(
-            f"{paths.ollama_host()}/v1/systemone", data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
-        )
-        with LOCAL_MODEL, urllib.request.urlopen(request, timeout=300) as response:
-            answers = json.loads(response.read()).get("answers")
     else:
         raise ValueError("Feedback requires an OpenAI or Ollama director.")
-    if not isinstance(answers, dict) or set(answers) != {q["name"] for q in questions}:
-        raise ValueError("The director returned an incomplete lighting revision.")
     operations: dict[int, dict] = {}
-    for question in questions:
-        answer = answers[question["name"]]
-        if not isinstance(answer, dict) or answer.get("type") != "choice":
-            raise ValueError("The director returned an invalid lighting revision.")
-        value = answer.get("choice")
-        if value not in {choice["value"] for choice in question["choices"]}:
-            raise ValueError("The director returned an invalid lighting value.")
-        if value != "__keep__":
-            phrase, field = question["name"].split("__", 1)
-            index = int(phrase[1:])
-            operations.setdefault(index, {})[field] = edit_song.live_value(rig, plan, field, value)
+    for offset in range(0, len(questions), MAX_QUESTIONS):
+        batch = questions[offset:offset + MAX_QUESTIONS]
+        if director == "openai":
+            response = client.decisions.create(model=MODEL, input=prompt, questions=batch)
+            answers = {a.name: a.model_dump() for a in response.answers}
+        else:
+            adapter.questions = batch
+            body = {"model": model, "state": {"music": prompt}, "questions": adapter._questions()}
+            request = urllib.request.Request(
+                f"{paths.ollama_host()}/v1/systemone", data=json.dumps(body).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with LOCAL_MODEL, urllib.request.urlopen(request, timeout=300) as response:
+                answers = json.loads(response.read()).get("answers")
+        if not isinstance(answers, dict) or set(answers) != {q["name"] for q in batch}:
+            raise ValueError("The director returned an incomplete lighting revision.")
+        for question in batch:
+            answer = answers[question["name"]]
+            if not isinstance(answer, dict) or answer.get("type") != "choice":
+                raise ValueError("The director returned an invalid lighting revision.")
+            value = answer.get("choice")
+            if value not in {choice["value"] for choice in question["choices"]}:
+                raise ValueError("The director returned an invalid lighting value.")
+            if value != "__keep__":
+                phrase, field = question["name"].split("__", 1)
+                index = int(phrase[1:])
+                operations.setdefault(index, {})[field] = edit_song.live_value(rig, plan, field, value)
     return operations

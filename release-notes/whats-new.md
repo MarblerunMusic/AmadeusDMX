@@ -19,7 +19,10 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - **Windows:** song preparation, lighting generation and editor analysis/fills now show a modal song list with progress, completed checks, failures and *Done*. *Cancel* preserves completed work; active lighting generation finishes before stopping.
 - **Windows:** **Section lighting** now has shorter, grouped editing controls and a collapsible *Saved show and recovery* area. The whole panel scrolls so controls and fixture roles remain reachable on smaller screens.
 - **Windows:** confirmation dialogs put *Cancel* on the left and highlight the main action on the right. Destructive confirmations still start with cancellation focused.
-- **Windows:** **Room lights** and the active rig are available before the first song in performance. Manual Room changes made before music starts are no longer faded away by that first song.
+- **Windows:** **Room lights** and the active rig are available before the first song in performance.
+- **Windows:** right-click the **Special moments** lane to add a moment where you clicked. Drag the drop's fade start, fade end and release independently, anywhere in the song.
+- **Windows:** adjust the **Room lights** fade time and control Room while the show is stopped. Room fades when music starts; manual changes during the fade stop it.
+- **Windows:** long songs no longer exceed the question limit when sending **AI feedback**. Successful song-opening and lighting-inspection progress windows now close automatically.
 - **Windows:** **Generate lighting** now offers **Regular show**, **Timecode show**, or **Both regular and timecode shows** for songs and selections. Timecode-only preparation leaves your regular lighting untouched; failed timecode steps are reported separately.
 - **Windows:** **Director** lighting changes and *Restore lighting* now take effect as soon as ready, instead of waiting until the section you edited has ended. Night preference changes keep their existing transitions.
 - **Windows:** saved lighting now follows renamed sets and rigs, including earlier versions. Deleting and recreating a venue no longer reuses its old shows.
@@ -171,7 +174,10 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 - **Windows:** la preparación de canciones, la generación de iluminación y el análisis y llenado del editor ahora muestran una lista modal con progreso, marcas de completado, fallos y *Listo*. *Cancelar* conserva el trabajo terminado; la generación de una canción en curso termina antes de detenerse.
 - **Windows:** **Iluminación de secciones** ahora tiene controles más cortos y agrupados y un área desplegable de *Show guardado y recuperación*. Todo el panel se desplaza para que puedas llegar a los controles y roles en pantallas pequeñas.
 - **Windows:** las ventanas de confirmación colocan *Cancelar* a la izquierda y resaltan la acción principal a la derecha. Las confirmaciones destructivas siguen empezando con el foco en cancelar.
-- **Windows:** las **Luces de Sala** y el rig activo están disponibles antes de la primera canción en modo actuación. Los cambios manuales de Sala que haces antes de la música ya no se atenúan con esa primera canción.
+- **Windows:** las **Luces de Sala** y el rig activo están disponibles antes de la primera canción en modo actuación.
+- **Windows:** haz clic derecho en la fila de **Momentos especiales** para agregar un momento donde elegiste. Arrastra por separado el inicio, el fin y la liberación del desvanecimiento en cualquier parte de la canción.
+- **Windows:** ajusta el tiempo de desvanecimiento de las **Luces de Sala** y contrólalas mientras el show está detenido. Sala se desvanece cuando empieza la música; los cambios manuales detienen el desvanecimiento.
+- **Windows:** las canciones largas ya no exceden el límite de preguntas al enviar **Comentarios para la IA**. Las ventanas de progreso al abrir canciones e inspeccionar iluminación se cierran automáticamente cuando terminan correctamente.
 - **Windows:** **Generar iluminación** ahora ofrece **Show regular**, **Show timecode** o **Shows regular y timecode** para canciones y selecciones. Preparar solo el timecode conserva tu iluminación regular; los pasos de timecode que fallan se informan por separado.
 
 - **Windows:** los cambios de iluminación en **Director** y *Restaurar iluminación* ahora se aplican en cuanto están listos, sin esperar a que termine la sección que editaste. Los cambios de preferencias de la noche conservan sus transiciones.

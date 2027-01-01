@@ -512,7 +512,8 @@ public sealed class SongBrowserPage
         }
         try
         {
-            var inspecting = new SongPreparationDialog(root, L("Checking song lighting"), paths, cancellation.Cancel);
+            var inspecting = new SongPreparationDialog(root, L("Checking song lighting"), paths, cancellation.Cancel,
+                autoCloseSuccess: true);
             var checkedFailures = new List<SongLightingFailure>();
             var inspection = await inspecting.Run(view => SongLightingBatch.Inspect(workspace, paths, selection,
                 (index, total, path) => { Progress(index, total, path); view.Start(path, L("Checking song lighting")); },

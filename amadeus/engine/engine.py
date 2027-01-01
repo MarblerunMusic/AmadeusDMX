@@ -400,13 +400,15 @@ class Engine(
                 if 0 <= phase < 1:
                     hit = max(hit, min(1.0, phase / 0.15, (1.0 - phase) / 0.35))
             elif moment.kind == "prechorus_drop":
-                start = moment.time - moment.duration
-                if start <= t < moment.time:
-                    phase = (t - start) / moment.duration
-                    dimmer_scale = min(dimmer_scale, 1.0 - 0.78 * phase * phase)
-                elif moment.time <= t < moment.time + 0.15:
-                    phase = (t - moment.time) / 0.15
-                    hit = max(hit, 1.0 - phase)
+                end = moment.time + moment.duration
+                if moment.time <= t < end:
+                    scale = 1.0 - (t - moment.time) / moment.duration
+                    dimmer_scale = min(dimmer_scale, scale)
+                    white_scale = min(white_scale, scale)
+                elif end <= t < moment.release:
+                    dimmer_scale = white_scale = 0.0
+                elif moment.release <= t < moment.release + 0.15:
+                    hit = max(hit, 1.0 - (t - moment.release) / 0.15)
             elif moment.kind == "final_hit_fade" and moment.time <= t <= moment.time + moment.duration:
                 phase = (t - moment.time) / moment.duration
                 dimmer_scale = min(dimmer_scale, 1.0 - phase)
