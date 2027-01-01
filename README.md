@@ -405,7 +405,7 @@ visualiser and setup page (`web/`).
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -e ".[openai]"         # add ",ml" for instrument separation, ",usb" for USB DMX
+.venv/bin/pip install -e ".[openai]"         # add ",ml" for instrument separation, ",usb" for USB DMX outside Windows
 .venv/bin/amadeus play "track.mp3"           # the 3D visualiser: http://localhost:8080
 .venv/bin/amadeus play "track.mp3" --dmx     # … and the real lights
 ```

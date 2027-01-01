@@ -25,6 +25,7 @@ public sealed class MapperModel : Observable
     }
 
     public void SetRole(int index, string role) => SetChannel(index, c => c with { Role = role });
+    public void SetName(int index, string name) => SetChannel(index, c => c with { Name = name, NameEdited = true });
     public void SetCell(int index, int cell) => SetChannel(index, c => c with { Cell = Math.Clamp(cell, 0, 64) });
     public void SetValue(int index, int value) => SetChannel(index, c => c with { Value = Math.Clamp(value, 0, 255) });
     public void SetLight(int index, int light) => SetChannel(index, c => c with { Light = Math.Max(light, 0) });
@@ -97,6 +98,9 @@ public sealed class MapperModel : Observable
     {
         if (Mapping is { } m) Mapping = m.Answered(a, index);
     }
+
+    public int MappedChannel(string role) => Mapping?.Channels.ToList().FindIndex(
+        c => c.Role == role || c.Role == "keep" && c.Attr == role) ?? -1;
 
     /// The colour wheel's slots (`ring`: the ring's), as named in the check.
     public void SetWheel(IReadOnlyList<FixtureMapping.Slot> slots, bool ring = false)

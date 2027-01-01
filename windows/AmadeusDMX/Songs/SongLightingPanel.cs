@@ -142,6 +142,7 @@ sealed class SongLightingPanel
         "head_color" => L("Colour"),
         "beam_fx" => L("Beam"),
         "gobo_style" => L("Gobo"),
+        "zoom" => L("Zoom"),
         "grouping" => L("Together"),
         "featured" => L("Featured"),
         "movement2" => L("Others path"),
@@ -153,8 +154,12 @@ sealed class SongLightingPanel
         _ => name.Replace('_', ' '),
     };
 
-    static string Display(string field, string value) => value == "inherit" ? L("Inherit shared lighting")
+    internal static string Display(string field, string value) => value == "inherit" ? L("Inherit shared lighting")
         : field.EndsWith("__enabled", StringComparison.Ordinal) ? value == "true" ? L("On") : L("Off")
+        : field == "zoom" && value.StartsWith("level_", StringComparison.Ordinal)
+        ? L("Zoom: {0}%", value["level_".Length..])
+        : field == "zoom" && value.StartsWith("sweep_", StringComparison.Ordinal)
+        ? L("Sweep: {0} seconds per cycle", value["sweep_".Length..])
         : field == "featured"
         ? value.Length == 0 ? L("None") : value
         : Formatting.Capitalized(L(value).Replace('_', ' '));
@@ -231,6 +236,17 @@ sealed class SongLightingPanel
                     Grid.SetRow(heading, rowIndex++);
                     Grid.SetColumnSpan(heading, _columns);
                     _fields.Children.Add(heading);
+                    if (group.Title == "Moving heads" && !group.Fields.Any(field => field.Name == "zoom"))
+                    {
+                        _fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                        var note = UI.Text(draft.Data.Settings.Ambience == "on"
+                            ? L("Zoom is managed by Ambience in this show.")
+                            : L("Zoom controls require a moving head with a mapped Zoom channel in this rig."),
+                            Font.Caption).Secondary().Wrap();
+                        Grid.SetRow(note, rowIndex++);
+                        Grid.SetColumnSpan(note, _columns);
+                        _fields.Children.Add(note);
+                    }
                     for (var i = 0; i < group.Fields.Length; i++)
                     {
                         if (i % _columns == 0) _fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

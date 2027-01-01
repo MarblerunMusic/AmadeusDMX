@@ -2,7 +2,7 @@
   "manufacturer": "Yiflamefly",
   "model": "19x20 Moving Zoom Wash",
   "kind": "moving_head",
-  "source": "Made from the template 'Start from nothing': check it channel by channel on the fixture (Set page, Check Channels)",
+  "source": "Made from the template 'Start from nothing': checked channel by channel on the fixture",
   "physical": {
     "beam_deg": 25.0,
     "pan_deg": 540,
@@ -76,15 +76,16 @@
         "default": 0
       },
       {
-        "attr": "color_wheel"
+        "attr": "zoom",
+        "tight": 0,
+        "wide": 255
       },
       {
         "attr": "auto",
         "default": 0
       },
       {
-        "attr": "auto_2",
-        "default": 0
+        "attr": "pan"
       },
       {
         "attr": "pan_fine"
@@ -108,7 +109,7 @@
   "made": {
     "template": "blank",
     "type": "wash",
-    "checked": false,
+    "checked": true,
     "channels": {
       "25ch": [
         {
@@ -283,13 +284,7 @@
         },
         {
           "name": "Zoom",
-          "ranges": [
-            [
-              0,
-              255,
-              "0-255"
-            ]
-          ]
+          "ranges": []
         },
         {
           "name": "Auto",
@@ -332,14 +327,8 @@
           ]
         },
         {
-          "name": "Auto Speed",
-          "ranges": [
-            [
-              0,
-              255,
-              "0-255 From fast to slow"
-            ]
-          ]
+          "name": "Pan",
+          "ranges": []
         },
         {
           "name": "X Fine Turning",
@@ -481,13 +470,12 @@
     ]
   },
   "ring_color": {
-    "_note": "A guess at the ring's colours; name them with Colours\u2026 in the mapper.",
-    "verified": false,
+    "verified": true,
     "slots": [
       {
         "name": "off",
         "from": 0,
-        "to": 15,
+        "to": 4,
         "rgb": [
           0.0,
           0.0,
@@ -496,8 +484,8 @@
       },
       {
         "name": "red",
-        "from": 16,
-        "to": 31,
+        "from": 5,
+        "to": 14,
         "rgb": [
           1.0,
           0.0,
@@ -506,8 +494,8 @@
       },
       {
         "name": "green",
-        "from": 32,
-        "to": 47,
+        "from": 15,
+        "to": 24,
         "rgb": [
           0.0,
           1.0,
@@ -516,8 +504,8 @@
       },
       {
         "name": "blue",
-        "from": 48,
-        "to": 63,
+        "from": 25,
+        "to": 34,
         "rgb": [
           0.0,
           0.2,
@@ -526,8 +514,8 @@
       },
       {
         "name": "yellow",
-        "from": 64,
-        "to": 79,
+        "from": 35,
+        "to": 44,
         "rgb": [
           1.0,
           0.9,
@@ -536,8 +524,8 @@
       },
       {
         "name": "magenta",
-        "from": 80,
-        "to": 95,
+        "from": 45,
+        "to": 54,
         "rgb": [
           1.0,
           0.0,
@@ -546,8 +534,8 @@
       },
       {
         "name": "cyan",
-        "from": 96,
-        "to": 111,
+        "from": 55,
+        "to": 64,
         "rgb": [
           0.0,
           0.9,
@@ -556,8 +544,8 @@
       },
       {
         "name": "white",
-        "from": 112,
-        "to": 127,
+        "from": 65,
+        "to": 74,
         "rgb": [
           1.0,
           1.0,

@@ -15,9 +15,10 @@ public sealed class DirectorInspector(AppModel model)
     TextBox _feedbackInput = null!;
     FrameworkElement _feedbackHost = null!;
     TextBlock _feedbackBlocked = null!;
-    TextBlock _feedbackPending = null!;
+    FrameworkElement _feedbackPending = null!;
     Button _feedbackSend = null!;
     Button _feedbackRestore = null!;
+    Button _feedbackSave = null!;
     readonly ContentControl _host = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, IsTabStop = false };
 
     public FrameworkElement Build()
@@ -25,7 +26,8 @@ public sealed class DirectorInspector(AppModel model)
         // The editor stays in the visual tree while the phrase details below it are rebuilt.
         var feedback = BuildFeedback();
         var scroll = UI.Scroll(UI.VStack(0, feedback, _host));
-        _host.BindAll(model.Feed, _ => Refresh());
+        scroll.Bind(model.Feed, [nameof(LiveFeed.Hello), nameof(LiveFeed.State), nameof(LiveFeed.Phrase),
+            nameof(LiveFeed.Decks), nameof(LiveFeed.Arc)], _ => Refresh());
         return scroll;
     }
 
@@ -109,6 +111,9 @@ public sealed class DirectorInspector(AppModel model)
                 Row(L("Colour"), d, "head_color"),
                 Row(L("Beam"), d, "beam_fx"),
                 Row(L("Gobos"), d, "gobo_style"),
+                Editable(h, "zoom") ? Row(L("Zoom"), d, "zoom", value => SongLightingPanel.Display("zoom", value)) : null,
+                Editable(h, "movement") && !Editable(h, "zoom")
+                    ? UI.Text(L("Zoom controls require a moving head with a mapped Zoom channel in this rig."), Font.Caption).Secondary().Wrap() : null,
                 Row(L("Dynamics"), d, "dynamics"),
                 d.Fields.ContainsKey("move_clock") ? Row(L("Clock"), d, "move_clock", Director.Clock) : null,
                 Director.Pace(d) is { } pace ? ShowUI.Labeled(L("Pace"), pace) : null,
@@ -195,11 +200,18 @@ public sealed class DirectorInspector(AppModel model)
             if (song is null || !(song.FeedbackTemporary || song.FeedbackPending)) return;
             Send(new() { ["restore_feedback"] = true, ["load_generation"] = song.FeedbackGeneration }, song);
         });
+        _feedbackSave = UI.Button(L("Save to show"), () =>
+        {
+            var song = FeedbackTarget();
+            if (song?.FeedbackCanSave != true) return;
+            Send(new() { ["save_feedback"] = true, ["load_generation"] = song.FeedbackGeneration }, song);
+        });
         _feedbackBlocked = UI.Text(L("AI feedback is unavailable while this song is loaded on more than one deck."), Font.Caption).Secondary().Wrap();
-        _feedbackPending = UI.Text(L("Preparing the revised lighting…"), Font.Caption).Secondary().Wrap();
-        _feedbackHost = ShowUI.FormSection(L("AI feedback"), _feedbackInput, _feedbackSend, _feedbackRestore,
+        _feedbackPending = UI.HStack(8, UI.Spinner(16),
+            UI.Text(L("Preparing the revised lighting…"), Font.Caption).Secondary().Wrap());
+        _feedbackHost = ShowUI.FormSection(L("AI feedback"), _feedbackInput, _feedbackSend, _feedbackRestore, _feedbackSave,
             UI.VStack(6, _feedbackBlocked, _feedbackPending,
-                UI.Text(L("Sends the current lighting and your feedback to the selected OpenAI or Ollama model. A network connection and the selected model are required; OpenAI requires an API key and may incur charges. Changes are temporary and do not overwrite saved lighting."), Font.Caption).Secondary().Wrap()))
+                UI.Text(L("Sends the current lighting and your feedback to the selected OpenAI or Ollama model. A network connection and the selected model are required; OpenAI requires an API key and may incur charges. Changes are temporary unless you save them to the show."), Font.Caption).Secondary().Wrap()))
             .Margin(16, 14, 16, 0);
         return _feedbackHost;
     }
@@ -241,14 +253,17 @@ public sealed class DirectorInspector(AppModel model)
         SetVisible(_feedbackHost, supported || blocked || awaitingStatus);
         SetVisible(_feedbackBlocked, blocked);
         SetVisible(_feedbackPending, scoped && song?.FeedbackPending == true);
-        _feedbackSend.IsEnabled = supported;
+        SetVisible(_feedbackSave, supported && song?.FeedbackCanSave == true);
+        _feedbackSend.IsEnabled = supported && song?.FeedbackPending != true;
         _feedbackRestore.IsEnabled = supported && (song?.FeedbackTemporary == true || song?.FeedbackPending == true);
     }
 
     static void SetVisible(UIElement element, bool visible)
     {
         var next = visible ? Visibility.Visible : Visibility.Collapsed;
-        if (element.Visibility != next) element.Visibility = next;
+        if (element.Visibility == next) return;
+        element.Visibility = next;
+        (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element) as UIElement)?.InvalidateMeasure();
     }
 
     void Send(Dictionary<string, object?> message, LiveSongSettings? song)
@@ -274,7 +289,7 @@ public sealed class DirectorInspector(AppModel model)
             }, song)),
             .. choices.Select(choice => UI.Choice(choice == "inherit" ? L("Inherit shared lighting")
                 : field.EndsWith("__enabled", StringComparison.Ordinal) ? choice == "true" ? L("On") : L("Off")
-                : Capitalized(choice), "live-lighting",
+                : field == "zoom" ? SongLightingPanel.Display(field, choice) : Capitalized(choice), "live-lighting",
                 (field.Contains("__") ? RoleValue(decision, field) : decision[field]) == choice,
                 () => Send(new()
                 {

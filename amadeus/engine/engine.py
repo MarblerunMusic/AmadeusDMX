@@ -349,11 +349,11 @@ class Engine(
                     fixture, definition, geometry.position(rig, element, fixture)[2],
                 )
             if (element["kind"] in ("par", "head", "strobe")
-                    and element["id"] not in self.wheels and element["id"] not in self.wheel_as
                     and not fxlib.effect_light(definition) and not fxlib.inert(definition)
                     and not any("laser" in attr for attr in attrs)
-                    and ("white" in attrs or {"red", "green", "blue"} <= attrs
-                         or {"cyan", "magenta", "yellow"} <= attrs)):
+                    and ({"red", "green", "blue"} <= attrs or {"cyan", "magenta", "yellow"} <= attrs
+                         or ("white" in attrs and element["id"] not in self.wheels
+                             and element["id"] not in self.wheel_as))):
                 self._moment_flash_ids_eligible.add(element["id"])
         if self.program == AMBIENCE:
             self._init_ambience(rig)
@@ -407,6 +407,8 @@ class Engine(
         self._sync_moment_flashes()
         i, states = self._look(t)
         self._wheels_play(t, states)
+        if not self.program:
+            self._directed_zoom(self.plan[i], t, states)
         self._apply_special_moments(t, states)
         return i, states
 
@@ -674,7 +676,7 @@ class Engine(
             s.r, s.g, s.b = fxlib.nearest_slot(like, (s.r, s.g, s.b))["rgb"]
         for eid, defn in self.wheels.items():  # show only colours the wheel can actually make
             s = states[eid]
-            if eid in self.mix_heads:  # (CMY next to its wheel: it mixes, and the wheel stays open)
+            if eid in self.mix_heads:  # the mixer makes the colour and its wheel stays open
                 if self.program != AMBIENCE:
                     s.dimmer, s.white = max(s.dimmer, s.white), 0.0  # (filters can't follow a white flash either)
                 continue

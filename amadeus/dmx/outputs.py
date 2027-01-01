@@ -201,6 +201,19 @@ class SacnOutput(Output, Reachability):
         return f"sACN → {self.ip or 'multicast'} (priority {self.priority})"
 
 
+def _require_pyserial():
+    try:
+        import serial
+    except ModuleNotFoundError as exc:
+        if exc.name != "serial":
+            raise
+        raise SystemExit(
+            "USB DMX is missing the pyserial Python package. For a development checkout, install the USB "
+            "dependencies in its Python environment; for an installed app, update or reinstall Amadeus DMX."
+        ) from exc
+    return serial
+
+
 class EnttecProOutput(Output):
     """DMX USB Pro protocol: 0x7E, label 6 (Output Only Send DMX), length, start code + 512 slots, 0xE7.
     One universe per widget (`universe`, default 1)."""
@@ -208,7 +221,7 @@ class EnttecProOutput(Output):
     def __init__(self, port: str = "auto", universe: int = 1, **kw):
         kw.setdefault("universes", [universe])
         super().__init__(**kw)
-        import serial  # pyserial: only needed for USB interfaces
+        serial = _require_pyserial()
 
         self.universe = universe
         self.port = find_enttec() if port in (None, "", "auto") else port
@@ -259,6 +272,7 @@ class EnttecProOutput(Output):
 
 
 def _open_ftdi_port(port: str, ftd2xx):
+    _require_pyserial()
     from serial.tools import list_ports
 
     port_key = port.casefold() if sys.platform == "win32" else port
@@ -311,9 +325,16 @@ class EnttecOpenOutput(Output):
         super().__init__(**kw)
         try:
             import ftd2xx
+        except ModuleNotFoundError as exc:
+            if exc.name != "ftd2xx":
+                raise SystemExit(f"Open DMX could not load its Python dependencies: {exc}") from exc
+            raise SystemExit(
+                "Open DMX is missing the ftd2xx Python package. For a development checkout, install the USB "
+                "dependencies in its Python environment; for an installed app, update or reinstall Amadeus DMX."
+            ) from exc
         except (ImportError, OSError) as exc:
             raise SystemExit(
-                f"Open DMX requires the ftd2xx Python package and FTDI D2XX driver/library: {exc}"
+                f"Open DMX could not load the FTDI D2XX driver/library: {exc}"
             ) from exc
 
         self.universe = universe

@@ -28,6 +28,7 @@ from amadeus.director.vocabulary import (
     SCREEN_MODES,
     SECTIONS,
     SPECIALS,
+    ZOOM_CHOICES,
 )
 
 
@@ -397,6 +398,8 @@ QUESTIONS = [
         "Which colour palette fits the mood? Keep it within a section; change it at drops and breakdowns.",
     ),
     *[_choice(name, options, q) for name, options, q in LAYERS],
+    _choice("zoom", ZOOM_CHOICES, "Choose the zoom for this phrase on fixtures with zoom. "
+            "Use a sweep only where its movement suits the music."),
     {
         "type": "score",
         "name": "intensity",

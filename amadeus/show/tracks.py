@@ -341,6 +341,66 @@ class TrackShows:
     def feedback_supported(self, file: str) -> bool:
         return self._feedback_director(file) is not None
 
+    def feedback_can_save(self, file: str, arc_enabled: bool) -> bool:
+        show, base = self.shows.get(file), self.bases.get(file)
+        return bool(
+            not arc_enabled and show and show[3] == SAVED and base and base.record and base.sections
+            and "source_generated" in base.record and self.feedback_controls.get(file)
+            and not self.feedback_pending.get(file) and not self.live_controls.get(file)
+            and not self.live_genres.get(file) and not self.named and self.use_song_settings
+            and self.settings(file) == base.record["settings"] and file not in self.reshaping
+        )
+
+    def save_feedback(self, file: str, token: str, current, arc):
+        """Save only a verified reproduction of the current feedback-adjusted saved show."""
+        import copy
+        import dataclasses
+        from importlib.metadata import version
+
+        from amadeus.director.decision import Decision
+        from amadeus.show import playback
+        from amadeus.show.arc import shape_plan
+        from amadeus.show.edit_song import apply_live
+        from amadeus.show.sources.base import DeckLoadGuard
+
+        if not isinstance(current, DeckLoadGuard) or current.file != file:
+            raise ValueError("Select the current deck before saving feedback.")
+        with current, self.lock:
+            current.require()
+            if self.settings_tokens.get(file) != token or not self.feedback_can_save(file, arc.enabled):
+                raise ValueError("Feedback can only be saved to an unchanged show with the show arc off.")
+            show, base = self.shows[file], self.bases[file]
+            record = copy.deepcopy(base.record)
+            for key in ("generated", "source_generated"):
+                record[key] = [dataclasses.asdict(Decision(**d)) for d in record[key]]
+            record["version"] = saved_shows.VERSION
+            record["source_settings"] = copy.deepcopy(record.get("source_settings", record["settings"]))
+            changes = {item["phrase"]: item["values"] for item in record.get("feedback", [])}
+            for phrase, values in self.feedback_controls[file].items():
+                changes.setdefault(phrase, {}).update(values)
+            record["feedback"] = [{"phrase": phrase, "values": values} for phrase, values in sorted(changes.items())]
+            resolved = playback.resolve(record, show[0], file, self.rig, version("amadeus-dmx"),
+                                        current_sections=base.sections, strict=False)
+            played = shape_plan(self._tonight(file, show[0], resolved, SAVED), self._shape(SAVED, file))
+            if apply_live(played, changes) != show[1]:
+                raise ValueError("The revised lighting cannot be saved without changing the current show.")
+            track, rig_id, scope, song_edits, existing = playback._record(file, self.selection)
+            if existing is None or existing.revision != base.revision:
+                raise ValueError("The saved lighting changed. Reload the song before saving feedback.")
+            with edits._guard(track, None):
+                edits._check(track)
+                if edits._load(track, None) != song_edits:
+                    raise ValueError("The song changed. Reload it before saving feedback.")
+                written = saved_shows.save(track, rig_id, scope, record, base.revision)
+            self.bases[file] = dataclasses.replace(base, revision=written.revision, record=record, plan=resolved)
+            self.prepared[file] = (written.revision, base.intensity)
+            self.directed[file] = resolved
+            self.feedback_controls.pop(file, None)
+            self.feedback_versions.pop(file, None)
+            show[2].live_lighting_key = self._lighting_key(file)
+            self.requested_shapes[file] = self._shape_token(file, show[3])
+            self.settings_errors.pop(file, None)
+
     def _feedback_choices(self, file: str, plan: list, changes: dict[int, dict]) -> dict[int, dict]:
         """Saved section edits and live controls remain the operator's choices."""
         show = self.shows.get(file)
@@ -1292,6 +1352,9 @@ class TrackShows:
         from amadeus.show.edit_song import apply_live
 
         shaped = shape_plan(self._tonight(file, a, plan, director), self._shape(director, file))
+        if director == SAVED and not any(d.ambience for d in shaped) \
+                and (saved_feedback := self.bases[file].record.get("feedback")):
+            shaped = apply_live(shaped, {item["phrase"]: item["values"] for item in saved_feedback})
         shaped = apply_live(shaped, self.feedback_controls.get(file, {}) if feedback_controls is None
                             else feedback_controls)
         return apply_live(shaped, self.live_controls.get(file, {}))

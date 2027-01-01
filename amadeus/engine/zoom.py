@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 
+from amadeus.director.vocabulary import ZOOM_CHOICES, ZOOM_LEVELS
 from amadeus.library import fixtures as fxlib
 from amadeus.library import gobos
 from amadeus.rig import geometry
@@ -46,6 +47,24 @@ WASH_WIDE_MIN = 0.6  # … but never less open than this for "wide"
 
 
 class ZoomMixin:
+    def _directed_zoom(self, decision, time: float, states: dict):
+        choice = decision.zoom
+        if choice == "auto":
+            return
+        if choice in ("tight", "medium", "wide"):
+            value = {"tight": 0.0, "medium": 0.5, "wide": 1.0}[choice]
+        elif choice in ZOOM_LEVELS:
+            value = int(choice.removeprefix("level_")) / 100
+        else:
+            if choice not in {name for name, _ in ZOOM_CHOICES}:
+                raise ValueError(f"Unsupported zoom choice: {choice}")
+            period = int(choice.removeprefix("sweep_"))
+            phase = ((time - decision.start) % period) / period
+            value = 1.0 - abs(2.0 * phase - 1.0)
+        for eid in self.zoom_kind.keys() & states.keys():
+            if eid not in self.spotlights.looks and eid not in self.spotlights.invalid:
+                states[eid].zoom = value
+
     def _init_zoom(self, rig: dict, fixtures: dict):
         """Per element with a zoom (heads and pars): its kind ('beam', 'wash' or 'fixed') and how far "wide" opens
         on this rig (0..1): until its pool is WASH_OVERLAP × the gap to its nearest neighbour of the same model

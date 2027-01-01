@@ -67,6 +67,61 @@ def test_lasers_and_smoke_are_not_tested():
     assert not fxlib.test_refusal({"kind": "par", "modes": {}})
 
 
+def test_light_test_reports_an_unavailable_output_and_clears_the_test(monkeypatch):
+    from amadeus.dmx import usbshare
+
+    events, releases = [], []
+    monkeypatch.setattr(web_rig, "event", events.append)
+    monkeypatch.setattr(web_rig, "_wiring", lambda rig: "usb")
+    monkeypatch.setattr(artnet, "release", lambda: releases.append(True))
+    monkeypatch.setattr(
+        usbshare, "lease", lambda rig: (_ for _ in ()).throw(RuntimeError("USB DMX is missing pyserial"))
+    )
+    state = {
+        "rig": {"fixtures": []}, "lit": {"light": time.monotonic() + 60},
+        "raw": {}, "aim": {}, "cells": {}, "strike": {}, "thread": object(),
+    }
+    monkeypatch.setattr(web_rig, "_test", state)
+    web_rig._test_loop()
+    assert events == ["Light test failed: USB DMX is missing pyserial"]
+    assert not state["lit"] and state["thread"] is None and releases == [True]
+
+
+def test_raw_channel_updates_reach_the_same_test_output(monkeypatch):
+    from amadeus.dmx import usbshare
+
+    fixture = {"id": "head", "fixture": "yiflamefly/19x20-moving-zoom-wash", "mode": "25ch",
+               "universe": 1, "address": 1}
+    rig = {"fixtures": [fixture]}
+    state = {"rig": rig, "lit": {"head": time.monotonic() + 60}, "raw": {}, "aim": {}, "cells": {},
+             "strike": {}, "thread": object()}
+    frames = []
+
+    class Sender:
+        def send(self, universes):
+            frames.append(bytes(universes[1]))
+            with web_rig._test_lock:
+                if len(frames) == 1:
+                    state["raw"]["head"] = ([128, 0, 200], set())
+                else:
+                    state["lit"].clear()
+
+        def blackout(self, universes):
+            pass
+
+        def close(self):
+            pass
+
+    state["raw"]["head"] = ([200, 0, 128], set())
+    monkeypatch.setattr(web_rig, "_test", state)
+    monkeypatch.setattr(web_rig, "_wiring", lambda _: "fake")
+    monkeypatch.setattr(usbshare, "lease", lambda _: Sender())
+    monkeypatch.setattr(artnet, "hold", lambda *_: None)
+    monkeypatch.setattr(artnet, "release", lambda: None)
+    web_rig._test_loop()
+    assert [frame[:3] for frame in frames] == [bytes([200, 0, 128]), bytes([128, 0, 200])]
+
+
 def test_the_endpoint_keeps_it_lit_until_switched_off(uv_bar, monkeypatch, tmp_path):
     monkeypatch.setattr(artnet, "HOLD_FILE", tmp_path / "dmx-hold")
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

@@ -33,6 +33,18 @@ public class ChannelCheckTests
     }
 
     [Fact]
+    public void MappedActionShortcutsSelectTheMatchingChannel()
+    {
+        var m = new MapperModel { Mapping = Mapping() };
+        Assert.Equal(0, m.MappedChannel("pan"));
+        Assert.Equal(1, m.MappedChannel("tilt"));
+        Assert.Equal(-1, m.MappedChannel("zoom"));
+        m.SetRole(2, "keep");
+        Assert.Equal(2, m.MappedChannel("color_wheel"));
+        Assert.Equal([128, 200, 0, 5, 255], m.Mapping!.CheckValues(m.MappedChannel("tilt"), 200));
+    }
+
+    [Fact]
     public void AnAnswerMakesTheChannel()
     {
         var m = new MapperModel { Mapping = Mapping() };
@@ -42,6 +54,18 @@ public class ChannelCheckTests
         Assert.True(m.Mapping.Channels[2] is { Role: "hold", Attr: "gobo", Value: 0 });
         m.Answer(m.Mapping.Check[3], 3);  // channel 4 does nothing: not the gobo any more
         Assert.True(m.Mapping.Channels[3] is { Role: "hold", Attr: "channel_4" });
+    }
+
+    [Fact]
+    public void OnlyEditedChannelNamesAreSent()
+    {
+        var m = new MapperModel { Mapping = Mapping() };
+        m.SetName(0, "Pan motor");
+        var json = System.Text.Json.JsonSerializer.Serialize(SetupAPI.MappingBody(m.Mapping!, false, false));
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var channels = doc.RootElement.GetProperty("channels");
+        Assert.Equal("Pan motor", channels[0].GetProperty("name").GetString());
+        Assert.False(channels[1].TryGetProperty("name", out _));
     }
 
     [Fact]

@@ -80,6 +80,35 @@ def test_feedback_controls_reject_reloads_and_explain_same_file_on_two_decks(ai_
     assert not state.queued and not state.shows.feedback_pending
 
 
+def test_feedback_save_is_offered_and_accepted_only_for_unchanged_saved_shows(
+    live, settings_live, monkeypatch,  # noqa: F811
+):
+    from amadeus.show import feedback
+    from amadeus.show.live import follow_settings
+    from amadeus.show.sources.base import DeckLoads
+
+    state = settings_live
+    state.arc.enabled = False
+    state.shows.set_shape(state.arc.plan_shape())
+    state.settle()
+    state.loads = DeckLoads()
+    state.loads.publish({1: deck(1, state.file)})
+    listener = FeedbackListener(state.loads)
+    current = listener.decks[1]
+    message = {"type": "director", "deck": 1, "track": Path(state.file).stem,
+               "token": state.shows.settings_token(state.file), "load_generation": current.load_generation}
+    monkeypatch.setattr(feedback, "revise", lambda *args: {0: {"palette": "neon"}})
+    assert director_control({**message, "feedback": "more colour"}, state.shows, {}, listener, state.arc)
+    state.settle()
+    assert follow_settings(state.arc, state.shows, current, listener)["feedback_can_save"]
+    state.arc.enabled = True
+    assert not follow_settings(state.arc, state.shows, current, listener)["feedback_can_save"]
+    assert not director_control({**message, "save_feedback": True}, state.shows, {}, listener, state.arc)
+    state.arc.enabled = False
+    assert director_control({**message, "save_feedback": True}, state.shows, {}, listener, state.arc)
+    assert not follow_settings(state.arc, state.shows, current, listener)["feedback_can_save"]
+
+
 def test_live_metadata_identifies_the_plan_load_as_well_as_the_displayed_title(prepared):  # noqa: F811
     from amadeus.show import feed
 

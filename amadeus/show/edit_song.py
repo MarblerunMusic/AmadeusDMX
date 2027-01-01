@@ -19,7 +19,7 @@ from amadeus.show import playback, prepare_song, saved
 
 _FIELDS = (
     "intensity", "palette", "par_base", "par_accent", "trigger",
-    "head_light", "movement", "formation", "aim", "head_color", "beam_fx", "gobo_style",
+    "head_light", "movement", "formation", "aim", "head_color", "beam_fx", "gobo_style", "zoom",
     "dynamics", "move_clock", "head_trigger",
     "grouping", "featured", "movement2", "formation2", "layer_split", "base_glow",
     "wall_cells", "fog",
@@ -59,6 +59,8 @@ def _choices(field: str, groups: list[dict], show: dict, rig: dict | None = None
         return [value for value, _ in vocabulary.BEAM_FX if value in effects]
     if field == "intensity":
         return ["0", "1", "2", "3"]
+    if field == "zoom":
+        return [*(value for value, _ in vocabulary.ZOOM_CHOICES), *vocabulary.ZOOM_LEVELS]
     if field == "palette":
         return list(vocabulary.PALETTES)
     if field == "featured":
@@ -130,6 +132,8 @@ def editable_fields(rig: dict) -> list[str]:
         fields = [field for field in fields if field != "beam_fx"]
     if not attributes & {"red", "green", "blue", "cyan", "magenta", "yellow", "color", "color_wheel"}:
         fields = [field for field in fields if field != "head_color"]
+    if "zoom" not in attributes:
+        fields = [field for field in fields if field != "zoom"]
     return [*fields, *(f"{role}{role_looks.SEP}{field}" for role, choices in role_looks.describe(rig).items()
                       for field in choices)]
 
@@ -268,6 +272,13 @@ def _rig_copy(record: dict, analysis, original: Path, rig: dict, sections: list[
                     del values[name]
                     review.add(field)
         result["edits"] = [entry for entry in result["edits"] if entry["values"]]
+        for entry in result.get("feedback", []):
+            for field, value in list(entry["values"].items()):
+                if field not in fields or role_looks.text(value) not in _choices(field, groups, result, rig, roles):
+                    del entry["values"][field]
+                    review.add(field)
+        if "feedback" in result:
+            result["feedback"] = [entry for entry in result["feedback"] if entry["values"]]
         result["provenance"]["rig"] = provenance["rig"]
     playback.resolve(result, analysis, original, rig, application, current_sections=sections, strict=False)
     return result, sorted(review)
@@ -525,6 +536,10 @@ def keep_settings(path: str | Path, snapshot: dict, selection: dict, rig_id: str
     candidate["settings"] = copy.deepcopy(settings)
     if "source_generated" in candidate:
         candidate["source_settings"] = copy.deepcopy(candidate.get("source_settings", show.data["settings"]))
+        for key in ("generated", "source_generated"):
+            for decision in candidate[key]:
+                decision.setdefault("zoom", "auto")
+                decision.setdefault("role_looks", {})
         candidate["version"] = saved.VERSION
     candidate["provenance"] = playback.provenance(analysis, original, rig, version("amadeus-dmx"), settings)
     playback.resolve(candidate, analysis, original, rig, version("amadeus-dmx"), current_sections=sections)

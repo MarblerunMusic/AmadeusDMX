@@ -637,7 +637,15 @@ public sealed class SetupAPI
     /// the wheel and the chart's names and ranges along: the gobos, the prism and the strobe are read from those.
     internal static Dictionary<string, object?> MappingBody(FixtureMapping m, bool @checked, bool wheel, bool ring = false)
     {
-        var chans = m.Channels.Select(c => new { role = c.Role, cell = c.Cell, light = c.Light, value = c.Value, attr = c.Attr }).ToList();
+        var chans = m.Channels.Select(c =>
+        {
+            var channel = new Dictionary<string, object?>
+            {
+                ["role"] = c.Role, ["cell"] = c.Cell, ["light"] = c.Light, ["value"] = c.Value, ["attr"] = c.Attr,
+            };
+            if (c.NameEdited) channel["name"] = c.Name;
+            return channel;
+        }).ToList();
         var body = new Dictionary<string, object?>
         {
             ["key"] = m.Key, ["mode"] = m.Mode, ["kind"] = m.Kind, ["channels"] = chans, ["checked"] = @checked,
@@ -908,6 +916,7 @@ public sealed record FixtureMapping
         public int Light { get; init; }            // a party bar's light it belongs to: 1… into Lights; 0 the whole fixture
         public int Value { get; init; }
         public string Name { get; init; } = "";
+        public bool NameEdited { get; init; }
         public IReadOnlyList<Range> Ranges { get; init; } = [];
         public int Id => N;
 

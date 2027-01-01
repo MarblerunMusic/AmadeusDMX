@@ -32,6 +32,16 @@ SECTIONS = [
 ]
 SONG_SECTIONS = ("verse", "verse2", "prechorus", "chorus", "bridge", "instrumental", "instrumental2", "middle")
 
+ZOOM_CHOICES = [
+    ("auto", "Let the usual lighting design choose the lens width."),
+    ("tight", "Hold the lens at its tightest."),
+    ("medium", "Hold the lens halfway open."),
+    ("wide", "Hold the lens at its widest."),
+    *[(f"sweep_{seconds}", f"Sweep from tight to wide and back once every {seconds} seconds.")
+      for seconds in range(10, 0, -1)],
+]
+ZOOM_LEVELS = tuple(f"level_{percent}" for percent in range(0, 101, 10))
+
 
 def section_family(section: str) -> str:
     """Existing lighting behaviors shared by the new song sections."""

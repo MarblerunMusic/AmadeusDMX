@@ -64,6 +64,102 @@ def request(state, text, current=None):
     state.shows.change_feedback(state.file, text, state.shows.settings_token(state.file), current or guard(state))
 
 
+@pytest.mark.parametrize("legacy_version", [None, 3, 4])
+def test_feedback_can_be_saved_only_without_other_live_changes(
+    live, settings_live, monkeypatch, legacy_version,  # noqa: F811
+):
+    state = settings_live
+    track = edits.identify(live.song)
+    if legacy_version is not None:
+        original = saved.load(track, "rig", "shared")
+        legacy = copy.deepcopy(original.data)
+        legacy["version"] = legacy_version
+        for key in ("generated", "source_generated"):
+            for decision in legacy[key]:
+                decision.pop("zoom")
+                if legacy_version < 4:
+                    decision.pop("role_looks")
+        saved.save(track, "rig", "shared", legacy, original.revision)
+        assert state.shows._saved(state.file)
+    state.arc.enabled = False
+    state.shows.set_shape(state.arc.plan_shape())
+    state.settle()
+    state.shows.following_loads = True
+    state.shows.loaded = {state.file}
+    token = state.shows.settings_token(state.file)
+    state.loads = DeckLoads()
+    state.loads.publish({1: deck(1, state.file)})
+    before = saved.load(track, "rig", "shared")
+    current = state.shows.shows[state.file][1][0].palette
+    palette = "neon" if current != "neon" else "cool"
+    monkeypatch.setattr(feedback, "revise", lambda *args: {0: {"palette": palette}})
+    request(state, "more colour")
+    state.settle()
+    assert not state.shows.feedback_can_save(state.file, True)
+    assert state.shows.feedback_can_save(state.file, False)
+    state.shows.live_controls[state.file] = {0: {"head_light": "off"}}
+    assert not state.shows.feedback_can_save(state.file, False)
+    state.shows.live_controls.pop(state.file)
+    played = copy.deepcopy(state.shows.shows[state.file][1])
+    state.shows.save_feedback(state.file, token, guard(state), state.arc)
+    after = saved.load(track, "rig", "shared")
+    assert after.revision != before.revision
+    assert after.data["version"] == saved.VERSION
+    assert not state.shows.feedback_controls.get(state.file)
+    assert state.shows.bases[state.file].plan == played
+    assert state.shows.shows[state.file][1] == played
+    from amadeus.show import playback
+    assert playback.load_live(live.song, object(), live.rig, "test-v2", live.cache).plan == played
+
+
+def test_feedback_save_rejects_a_changed_saved_show(live, settings_live, monkeypatch):  # noqa: F811
+    state = settings_live
+    state.arc.enabled = False
+    state.shows.set_shape(state.arc.plan_shape())
+    state.settle()
+    state.loads = DeckLoads()
+    state.loads.publish({1: deck(1, state.file)})
+    token = state.shows.settings_token(state.file)
+    monkeypatch.setattr(feedback, "revise", lambda *args: {0: {"palette": "neon"}})
+    request(state, "more colour")
+    state.settle()
+    track = edits.identify(live.song)
+    before = saved.load(track, "rig", "shared")
+    changed = saved.edit_values(before.data, [0], "shared", {"head_light": "off"})
+    newer = saved.save(track, "rig", "shared", changed, before.revision)
+    with pytest.raises(ValueError, match="saved lighting changed"):
+        state.shows.save_feedback(state.file, token, guard(state), state.arc)
+    assert saved.load(track, "rig", "shared") == newer
+
+
+def test_feedback_save_preserves_the_playing_phrase_after_show_shaping(live, settings_live, monkeypatch):  # noqa: F811
+    state = settings_live
+    track = edits.identify(live.song)
+    original = saved.load(track, "rig", "shared")
+    data = copy.deepcopy(original.data)
+    data["settings"]["intensity"] = 5
+    saved.save(track, "rig", "shared", data, original.revision)
+    assert state.shows._saved(state.file)
+    state.arc.enabled = False
+    state.shows.set_shape(state.arc.plan_shape())
+    state.settle()
+    state.loads = DeckLoads()
+    state.loads.publish({1: deck(1, state.file)})
+    token = state.shows.settings_token(state.file)
+    monkeypatch.setattr(feedback, "revise", lambda *args: {0: {"intensity": 0}})
+    request(state, "make the first phrase quiet")
+    state.settle()
+    played = copy.deepcopy(state.shows.shows[state.file][1])
+    assert played[0].intensity == 0
+    state.shows.save_feedback(state.file, token, guard(state), state.arc)
+    assert state.shows._saved(state.file)
+    assert state.shows.shows[state.file][1] == played
+    stored = saved.load(track, "rig", "shared")
+    assert stored.data["feedback"] == [{"phrase": 0, "values": {"intensity": 0}}]
+    changed = saved.edit_values(stored.data, [0], "shared", {"intensity": 3})
+    assert not changed["feedback"]
+
+
 @pytest.mark.parametrize("director", ["openai", "ollama:chosen-model"])
 def test_prepared_ai_feedback_renders_without_overwriting_saved_or_manual_lighting(
     live, settings_live, monkeypatch, director,  # noqa: F811

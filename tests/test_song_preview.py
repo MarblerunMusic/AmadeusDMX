@@ -935,12 +935,18 @@ def test_keep_show_settings_preserves_source_manual_lighting_and_temporary_chang
     )
     version_two = {key: copy.deepcopy(value) for key, value in original.data.items() if key != "source_settings"}
     version_two["version"] = 2
+    for key in ("generated", "source_generated"):
+        for decision in version_two[key]:
+            decision.pop("zoom")
+            decision.pop("role_looks")
     original = saved.save(edits.identify(song), opened["rig"], "shared", version_two, original.revision)
     manual = edit_song.save_editor(song, preview["snapshot"], None, opened["rig"], original.revision,
                                   [{"sections": [0], "field": "head_light", "inherit": False, "value": "off"}], cache)
     changed = {**settings, "intensity": 5, "movement": "beat"}
     kept = edit_song.keep_settings(song, preview["snapshot"], None, opened["rig"], manual.revision, changed, cache)
-    assert kept.data["generated"] == manual.data["generated"]
+    assert kept.data["generated"] == [
+        {**decision, "zoom": "auto", "role_looks": {}} for decision in manual.data["generated"]
+    ]
     assert kept.data["edits"] == manual.data["edits"]
     assert kept.data["source_settings"] == settings
     assert kept.data["version"] == saved.VERSION
@@ -1001,7 +1007,7 @@ def test_lighting_controls_follow_head_mode_capabilities(show_preparation, monke
     prepare_song.generate(song, preview["snapshot"], preview["sections"], settings, opened["rig"], None, cache)
     editor = edit_song.open_editor(song, preview["snapshot"], None, cache)
     fields = {field["name"] for field in editor["fields"]}
-    assert "movement" in fields and "head_color" in fields
+    assert {"movement", "head_color", "zoom"} <= fields
     assert not fields & {"gobo_style", "beam_fx"}
 
 

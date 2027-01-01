@@ -39,13 +39,25 @@ public sealed class ChannelCheck(string fixture, MapperModel m, ChannelCheckStat
     UIElement Body()
     {
         var ch = Channel;
+        var tryRoles = new HashSet<string>
+        {
+            "pan", "pan_fine", "tilt", "tilt_fine", "zoom", "dimmer", "red", "green", "blue", "white",
+            "color_wheel", "ring_color",
+        };
+        var shortcuts = new FlowPanel { Spacing = 8, LineSpacing = 8 };
+        foreach (var answer in Mapping.Check.Where(a => tryRoles.Contains(a.Role)))
+        {
+            var index = m.MappedChannel(answer.Role);
+            if (index < 0) continue;
+            shortcuts.Children.Add(UI.Button(L("Try: {0}", L(answer.AnswerText)), () => Go(index)));
+        }
         var answers = new FlowPanel { Spacing = 8, LineSpacing = 8 };
         foreach (var a in Mapping.Check)
         {
             var on = Chosen(a);
             var b = new Button
             {
-                Content = UI.HStack(6, UI.Text(a.AnswerText).Grow(), on ? UI.Icon("checkmark", 12).Foreground(Tint.Accent) : null),
+                Content = UI.HStack(6, UI.Text(L(a.AnswerText)).Grow(), on ? UI.Icon("checkmark", 12).Foreground(Tint.Accent) : null),
                 Width = 190, HorizontalContentAlignment = HorizontalAlignment.Stretch,
             };
             if (on) b.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Tint.Accent);
@@ -53,24 +65,36 @@ public sealed class ChannelCheck(string fixture, MapperModel m, ChannelCheckStat
             answers.Children.Add(b);
         }
 
-        return UI.Scroll(UI.VStack(14,
+        var content = UI.Scroll(UI.VStack(14,
             UI.HStack(8,
                 UI.Text(L("Channel {0} of {1}", ch.N, Mapping.Channels.Count), Font.Title3).Bold(),
                 UI.Text(L("now: {0}", Now)).Secondary(),
                 UI.Spacer()),
             UI.Text(L("Watch {0}: this channel sweeps slowly from 0 to 255, the others keep the light on and the head in the middle. What does it do?", fixture))
                 .Secondary().Wrap(),
+            UI.Text(L("Choose what you see, then use Next Channel to test the next channel.")).Secondary().Wrap(),
+            shortcuts.Children.Count == 0 ? null : UI.VStack(6,
+                UI.Text(L("Try a mapped channel"), Font.Callout).Bold(),
+                UI.Text(L("These shortcuts sweep channels already mapped to each action.")).Secondary().Wrap(),
+                shortcuts),
             Probing(s),
             answers,
             ch.Role == "hold" ? Hold(ch) : null,
             ch.Role == "color_wheel" ? new WheelNaming(m, s).Build() : null,
-            ch.Role == "ring_color" ? new WheelNaming(m, s, ring: true).Build() : null,
-            UI.HStack(8,
-                UI.Button(L("Previous"), () => Go(s.Index - 1), "chevron.left").Disabled(s.Index == 0),
-                UI.Spacer(),
-                Last ? UI.Button(L("Finish Check"), finish).Prominent()
-                     : UI.Button(L("Next Channel"), () => Go(s.Index + 1), "chevron.right").Prominent())
+            ch.Role == "ring_color" ? new WheelNaming(m, s, ring: true).Build() : null
         ).Padding(16));
+        var navigation = UI.HStack(8,
+            UI.Button(L("Previous"), () => Go(s.Index - 1), "chevron.left").Disabled(s.Index == 0),
+            UI.Spacer(),
+            Last ? UI.Button(L("Finish Check"), finish).Prominent()
+                 : UI.Button(L("Next Channel"), () => Go(s.Index + 1), "chevron.right").Prominent()).Padding(16, 8);
+        var layout = new Grid();
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(navigation, 1);
+        layout.Children.Add(content);
+        layout.Children.Add(navigation);
+        return layout;
     }
 
     /// Sweep (or not) and the value the probed channel gets now.
@@ -134,8 +158,10 @@ public sealed class ChannelCheck(string fixture, MapperModel m, ChannelCheckStat
 
     void Pick(FixtureMapping.Answer a)
     {
+        var wasHeld = Channel.Role == "hold";
         m.Answer(a, s.Index);
         if (a.Role == "hold") { s.Sweeping = false; s.Probe = Channel.Value; }  // held there from now on
+        else if (wasHeld) s.Sweeping = true;
         Rebuild();
     }
 

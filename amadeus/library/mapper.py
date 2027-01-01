@@ -43,6 +43,7 @@ ROLES = [
     {"role": "pan_fine", "label": "Pan (fine)", "group": "Position", "cell": False, "light": False, "check": 0},
     {"role": "tilt", "label": "Tilt", "group": "Position", "cell": False, "light": False, "check": 128},
     {"role": "tilt_fine", "label": "Tilt (fine)", "group": "Position", "cell": False, "light": False, "check": 0},
+    {"role": "zoom", "label": "Zoom", "group": "Effect", "cell": False, "light": False, "check": 0},
     # the laser dots of a party effect light: off unless chosen here, then lit by the show in the big moments
     # (engine/party_lasers.py); off while another channel is checked
     {"role": fxlib.PARTY_LASER, "label": "Laser", "group": "Effect", "cell": False, "light": False, "check": 0},
@@ -75,6 +76,7 @@ CHECK = [
     {"answer": "Gobos change", "role": "hold", "attr": "gobo", "value": 0},
     {"answer": "Prism", "role": "hold", "attr": "prism", "value": 0},
     {"answer": "Focus", "role": "hold", "attr": "focus", "value": 128},
+    {"answer": "Beam gets wider or narrower", "role": "zoom"},
     {"answer": "Strobes or flashes", "role": "hold", "attr": "strobe", "value": 0},
     {"answer": "A laser (dots or beams)", "role": "hold", "attr": "laser", "value": 0},
     {"answer": "Opens or closes the light", "role": "hold", "attr": "shutter", "value": 255},
@@ -188,6 +190,8 @@ def apply(
     new = []
     for n, (c, o) in enumerate(zip(channels, old, strict=False)):
         role, cell, value = c.get("role", HOLD), int(c.get("cell", 0) or 0), int(c.get("value", 0) or 0)
+        if "name" in c and (not isinstance(c["name"], str) or not c["name"].strip() or len(c["name"].strip()) > 60):
+            problems.append(f"Channel {n + 1}: the name must be between 1 and 60 characters")
         if not 0 <= value <= 255:
             problems.append(f"Channel {n + 1}: {value} is not a DMX value (0–255)")
         if role == KEEP and "default" not in o and o["attr"] not in ROLE:
@@ -200,6 +204,8 @@ def apply(
             spec = {"attr": role}
             if cell and ROLE[role]["cell"]:
                 spec["head"] = cell
+            if role == "zoom":
+                spec.update(tight=o.get("tight", 0), wide=o.get("wide", 255))
         else:
             problems.append(f"Channel {n + 1}: unknown role '{role}'")
             continue
@@ -256,6 +262,9 @@ def apply(
     _set_kind(defn, kind, roles, len({s["head"] for s in new if "head" in s}))
     mapped = defn.setdefault("mapped", {"modes": []})
     mapped["modes"] = sorted(set(mapped["modes"]) | {mode})
+    for n, channel in enumerate(channels):
+        if "name" in channel:
+            mapped.setdefault("channel_names", {}).setdefault(mode, {})[str(n)] = channel["name"].strip()
     if lights is not None:  # said here: the parts follow (none for one light, or a bar's cells)
         _keep_lights(defn, mode, [dict(x) for x in lights] if len(lights) >= 2 else [], light_of, found)
     mapped["_note"] = "Channels mapped by hand in the DMX mapper (Set page)."
@@ -394,6 +403,21 @@ def _set_kind(defn: dict, kind: str, roles: list[str], cells: int):
 def source_channels(defn: dict, mode: str) -> list[dict] | None:
     """[{"name", "ranges": [[lo, hi, what]]}] per channel of the mode, from the QLC+ or OFL file it was
     converted from; None when that file isn't at hand (or the fixture is hand-made)."""
+    names = _original_source_channels(defn, mode)
+    overrides = defn.get("mapped", {}).get("channel_names", {}).get(mode, {})
+    if not overrides:
+        return names
+    names = copy.deepcopy(names or [{"name": c["attr"].replace("_", " "), "ranges": []}
+                                    for c in defn["modes"].get(mode, [])])
+    for index, name in overrides.items():
+        if str(index).isdigit() and 0 <= int(index) < len(names) and isinstance(name, str):
+            if names[int(index)] is None:
+                names[int(index)] = {"name": "", "ranges": []}
+            names[int(index)]["name"] = name
+    return names
+
+
+def _original_source_channels(defn: dict, mode: str) -> list[dict] | None:
     try:
         if mode in defn.get("manual", {}).get("channels", {}):  # read from its manual: the last word
             return defn["manual"]["channels"][mode]

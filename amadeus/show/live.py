@@ -325,10 +325,11 @@ def follow_settings(arc: ShowArc, shows: TrackShows, deck, listener=None) -> dic
         "feedback_temporary": bool(getattr(shows, "feedback_controls", {}).get(deck.file)),
         "feedback_generation": generation or None,
         "feedback_blocked": blocked,
+        "feedback_can_save": bool(not blocked and shows.feedback_can_save(deck.file, arc.enabled)),
     }
 
 
-def director_control(message: dict, shows: TrackShows, decks: dict, listener=None) -> bool:
+def director_control(message: dict, shows: TrackShows, decks: dict, listener=None, arc=None) -> bool:
     """All corrections belong to a particular displayed deck/load, never a title alone."""
     deck = (listener.decks if listener is not None else decks).get(message.get("deck"))
     if (type(message.get("deck")) is not int or deck is None or not deck.file
@@ -348,12 +349,18 @@ def director_control(message: dict, shows: TrackShows, decks: dict, listener=Non
                                   message["field"], message["value"])
         elif command == {"feedback", "load_generation"} or (
             command == {"restore_feedback", "load_generation"} and message["restore_feedback"] is True
+        ) or (
+            command == {"save_feedback", "load_generation"} and message["save_feedback"] is True
         ):
             if listener is None or not isinstance(message["load_generation"], str):
                 raise ValueError("Select the current deck before sending feedback.")
             guard = listener.feedback_guard(deck.deck, message["load_generation"], deck.file)
             if "feedback" in message:
                 shows.change_feedback(deck.file, message["feedback"], message["token"], guard)
+            elif "save_feedback" in message:
+                if arc is None:
+                    raise ValueError("The show arc status is unavailable.")
+                shows.save_feedback(deck.file, message["token"], guard, arc)
             else:
                 shows.restore_feedback(deck.file, guard)
         else:
@@ -445,7 +452,7 @@ async def run(
 
     def on_message(m: dict):
         if m.get("type") == "director":
-            director_control(m, shows, listener.decks, listener)
+            director_control(m, shows, listener.decks, listener, arc)
         elif m.get("type") == "arc":
             was_running = arc.started is not None
             if not settings_control(m, arc, shows, listener.decks, settings_deck):

@@ -18,6 +18,8 @@ dependencies = [
     "websockets>=14",
     "pypdf>=6",  # venue PDFs for the import (amadeus/rig/importer/pdf.py)
     "protobuf>=4.25",  # Mixxx's serialized beatgrids
+    "pyserial>=3.5; sys_platform == 'win32'",  # USB DMX in Windows development installs
+    "ftd2xx>=1.3.8; sys_platform == 'win32'",  # Open DMX's FTDI D2XX wrapper
 ]
 
 [project.optional-dependencies]

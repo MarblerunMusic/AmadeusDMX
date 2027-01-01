@@ -162,7 +162,7 @@ def _rig_features(rig: dict) -> tuple[set[str], set[str], list[dict]]:
 def _applicable(field: str, kinds: set[str]) -> bool:
     head = {
         "head_light", "head_trigger", "movement", "movement2", "formation", "formation2", "aim",
-        "head_color", "beam_fx", "gobo_style", "move_clock", "grouping", "featured", "layer_split", "base_glow",
+        "head_color", "beam_fx", "gobo_style", "zoom", "move_clock", "grouping", "featured", "layer_split", "base_glow",
         "secondary_movement", "tertiary_movement",
     }
     if field in head:
@@ -385,10 +385,9 @@ def resolve(
         raise ShowNotPlayable("The saved show duration does not match the analysed song.")
     kinds, present_roles, groups = _rig_features(rig)
     def read_decisions(items: list[dict]) -> list[Decision]:
-        fields = {field.name for field in dataclasses.fields(Decision)}
         decisions = []
         for index, data in enumerate(items):
-            if set(data) != fields and not (show["version"] < 4 and set(data) == fields - {"role_looks"}):
+            if not saved.decision_fields_supported(set(data), show["version"]):
                 raise ShowNotPlayable(f"Decision {index + 1} is incomplete or has unsupported fields.")
             try:
                 decisions.append(Decision(**data))
@@ -469,6 +468,16 @@ def resolve(
                 if value is None and _applicable(field, kinds)
             } if fallback is not None else {}
             decisions[phrase] = dataclasses.replace(decisions[phrase], **filled, **changes)
+    if show.get("feedback") and target["ambience"] != "on":
+        from amadeus.show import edit_song
+
+        changes = {item["phrase"]: item["values"] for item in show["feedback"]}
+        available = {field["name"]: set(field["choices"]) for field in edit_song.live_fields(rig, decisions)}
+        for values in changes.values():
+            for field, value in values.items():
+                if role_looks.text(value) not in available.get(field, set()):
+                    raise ShowNotPlayable(f"Saved feedback has an unsupported {field}.")
+        decisions = edit_song.apply_live(decisions, changes)
     _validate_timeline(analysis, show["sections"], decisions, groups)
     return decisions
 
@@ -546,6 +555,17 @@ def adapt(
         "edits": manual,
         "provenance": provenance(analysis, audio_path, rig, application, settings),
     }
+    if show.get("feedback"):
+        old_feedback = {item["phrase"]: item["values"] for item in show["feedback"]}
+        carried = []
+        for index, phrase in enumerate(analysis.phrases):
+            middle = (phrase.start + phrase.end) / 2
+            old_index = _covering(old_source, middle)
+            before = old_sections[_covering(old_sections, middle)]["name"]
+            if old_index in old_feedback and sections[_covering(sections, middle)]["name"] == before:
+                carried.append({"phrase": index, "values": copy.deepcopy(old_feedback[old_index])})
+        if carried:
+            result["feedback"] = carried
     saved._validate(result)
     return result
 

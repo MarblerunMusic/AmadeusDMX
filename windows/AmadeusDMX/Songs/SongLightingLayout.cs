@@ -9,7 +9,7 @@ static class SongLightingLayout
         ("Moment", ["intensity", "palette"]),
         ("PARs", ["par_base", "par_accent", "trigger"]),
         ("Moving heads", ["head_light", "movement", "formation", "aim", "head_color", "beam_fx",
-            "gobo_style", "dynamics", "move_clock", "head_trigger"]),
+            "gobo_style", "zoom", "dynamics", "move_clock", "head_trigger"]),
         ("Groups", ["grouping", "featured", "movement2", "formation2", "layer_split", "base_glow"]),
         ("More", ["wall_cells", "fog"]),
     ];

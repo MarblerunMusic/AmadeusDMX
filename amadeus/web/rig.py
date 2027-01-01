@@ -723,7 +723,15 @@ def _test_loop():
                         sender.blackout(sorted({f["universe"] for f in rig["fixtures"]}))
                         sender.close()
                     sender = None
-                    rig, sender = _test["rig"], usbshare.lease(_test["rig"])
+                    rig = _test["rig"]
+                    try:
+                        sender = usbshare.lease(rig)
+                    except (OSError, RuntimeError, SystemExit) as exc:
+                        event(f"Light test failed: {exc}")
+                        for key in ("lit", "raw", "aim", "cells", "strike"):
+                            _test[key].clear()
+                        _test["thread"] = None
+                        break
                 if not lit:
                     _test["thread"] = None
                     break

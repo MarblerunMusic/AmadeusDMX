@@ -264,6 +264,36 @@ def test_white_flash_does_not_relight_eye_band_or_strobing_fixture(rendered_show
     assert states[head].dimmer == states[par].dimmer == 0
 
 
+@pytest.mark.parametrize("kind", ["hit", "prechorus_drop", "final_hit_fade"])
+def test_white_flash_reaches_rgb_mover_with_colour_wheel_metadata(rendered_show, kind):
+    from amadeus.library import fixtures
+    from amadeus.rig.loader import load_rig_dict
+
+    analysis, rig, plan, sections = rendered_show
+    rig["fixtures"][0].update(fixture="yiflamefly/19x20-moving-zoom-wash", mode="25ch")
+    rig = load_rig_dict(rig)
+    start = analysis.duration - 1 if kind == "final_hit_fade" else 5
+    moment = _moment(kind, start, 1)
+    if kind == "prechorus_drop":
+        moment["release"] = start + 2
+    engine = Engine(analysis, plan, rig, special_moments=[moment], special_moment_sections=sections)
+    fixture = rig["fixtures"][0]
+    ids = [e["id"] for e in rig["elements"] if e["fixture"] == fixture["id"]]
+    assert set(ids) <= engine._moment_flash_ids_eligible
+    assert set(ids) <= engine.mix_heads.keys() and not set(ids) & engine.wheel_heads.keys()
+    states = {eid: State(r=0.1, g=0.2, b=0.3) for eid in ids}
+    before = bytearray(512)
+    fixtures.patch(before, fixture, states, limit=1)
+    engine._apply_special_moments(start, states)
+    assert all((s.r, s.g, s.b) == (1, 1, 1) and s.dimmer > 0 for s in states.values())
+    buf = bytearray(512)
+    fixtures.patch(buf, fixture, states, limit=1)
+    assert all(buf[fixture["address"] - 1 + i] > 0 for i in (4, 5, 6, 8, 9, 10, 12, 13, 14))
+    channels = fixtures.channels(fixtures.get(fixture["fixture"]), fixture["mode"])
+    wheel = next(i for i, channel in enumerate(channels) if channel["attr"] == "color_wheel")
+    assert before[fixture["address"] - 1 + wheel] == buf[fixture["address"] - 1 + wheel]
+
+
 def test_overlapping_flashes_are_thinned_and_ordinary_flashes_keep_their_distance(rendered_show):
     analysis, rig, plan, sections = rendered_show
     first = _moment("hit", 5, 0.2)

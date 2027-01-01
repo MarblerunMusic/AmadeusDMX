@@ -2,7 +2,7 @@
   "manufacturer": "MarblerunMusic",
   "model": "PixelTube10",
   "kind": "par_bar",
-  "source": "Made from the template 'Start from nothing': check it channel by channel on the fixture (Set page, Check Channels)",
+  "source": "Made from the template 'Start from nothing': checked channel by channel on the fixture",
   "physical": {
     "beam_deg": 25.0
   },
@@ -133,7 +133,7 @@
   "made": {
     "template": "blank",
     "type": "par",
-    "checked": false,
+    "checked": true,
     "channels": {
       "30ch": [
         {

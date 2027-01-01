@@ -1062,7 +1062,7 @@ def _plan(defn: dict, chans: list[dict]) -> tuple:
         blacklight,
         (per_head_colour and not head_dimmers) or not has_dimmer,  # the RGB carries the level, not a dimmer
         any("strobe_range" in c for c in chans),
-        any(c["attr"] == "cyan" for c in chans),
+        any(c["attr"] == "cyan" for c in chans) or {"red", "green", "blue"} <= {c["attr"] for c in chans},
         has_wheel(defn),
         bee_eye(defn),
         ops,
@@ -1083,7 +1083,7 @@ def patch(buf: bytearray, fx: dict, states: dict, limit: float | None = None) ->
     ceiling = limiter.level() if limit is None else min(max(limit, 0.0), 1.0)
     defn = get(fx["fixture"])
     chans = channels(defn, fx["mode"])
-    (_, _, is_inert, hs, per_head_colour, blacklight, rgb_level, strobes, has_cmy, wheel, bees, ops, shown_of,
+    (_, _, is_inert, hs, per_head_colour, blacklight, rgb_level, strobes, has_mixer, wheel, bees, ops, shown_of,
      ids_of) = _plan(defn, chans)  # fmt: skip
     base = fx["address"] - 1
     if is_inert:  # never driven: every channel at its off value
@@ -1122,10 +1122,10 @@ def patch(buf: bytearray, fx: dict, states: dict, limit: float | None = None) ->
     pan = min(max(want_pan, pan_l[0]), pan_l[1])
     tilt = min(max(want_tilt, tilt_l[0]), tilt_l[1])
     p16, t16 = int(min(max(pan, 0), 1) * 65535), int(min(max(tilt, 0), 1) * 65535)
-    # CMY fixtures mix the colour; their wheel (if any) stays open
+    # Colour-mixing fixtures keep their wheel open.
     wheel_off = defn["color_wheel"].get("off") if wheel and rgb_level else None  # (no dimmer of its own)
     slot = (
-        (defn["color_wheel"]["slots"][0] if has_cmy else nearest_slot(defn, (first.r, first.g, first.b), first.white))
+        (defn["color_wheel"]["slots"][0] if has_mixer else nearest_slot(defn, (first.r, first.g, first.b), first.white))
         if wheel
         else None
     )

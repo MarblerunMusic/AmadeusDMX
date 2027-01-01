@@ -67,19 +67,22 @@ def wheel_fixtures(rig: dict) -> dict[str, dict]:
         if e["kind"] == "laser" or not fxlib.has_wheel(defn) or len(defn["color_wheel"]["slots"]) < 2:
             continue
         attrs = {c["attr"] for c in fxlib.channels(defn, fx["mode"])}
-        if "color_wheel" in attrs and "cyan" not in attrs:
+        if "color_wheel" in attrs and "cyan" not in attrs and not {"red", "green", "blue"} <= attrs:
             out[e["id"]] = defn
     return out
 
 
 def mixing_fixtures(rig: dict) -> list[str]:
-    """The elements that mix their colour with cyan, magenta and yellow filters."""
+    """Elements that mix colour while keeping their colour wheel open."""
     fixtures = {f["id"]: f for f in rig["fixtures"]}
     out = []
     for e in rig["elements"]:
         fx = fixtures[e["fixture"]]
         chans = fxlib.channels(fxlib.get(fx["fixture"]), fx["mode"])
-        if e["kind"] != "laser" and any(c["attr"] == "cyan" for c in chans):
+        attrs = {c["attr"] for c in chans}
+        if e["kind"] != "laser" and (
+            "cyan" in attrs or ("color_wheel" in attrs and {"red", "green", "blue"} <= attrs)
+        ):
             out.append(e["id"])
     return out
 
@@ -262,8 +265,7 @@ class WheelsMixin:
         return best if abs(best - t) <= 1.5 / TRACE_FPS else t
 
     def _wheels_play(self, t: float, states: dict):
-        """The last word on the wheel heads: the slot the plan says for now, dark in a gap it made. And on the CMY
-        heads that are dark: ready in the colour they light up in."""
+        """The last word on wheel heads, and on colour-mixing heads readying their next colour in the dark."""
         if not self.wheel_heads and not self.mix_heads:
             return
         frame = min(max(int(t * TRACE_FPS), 0), self.wheel_frames - 1)

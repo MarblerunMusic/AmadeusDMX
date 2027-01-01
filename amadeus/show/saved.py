@@ -25,7 +25,7 @@ from amadeus.director.decision import ROLE_MOVEMENTS, ROLE_NAMES, Decision
 from amadeus.rig.store import Selection, safe_name
 from amadeus.show import prefs
 
-VERSION = 4
+VERSION = 6
 DATABASE_VERSION = 2
 DATABASE = paths.CONFIG / "lighting-shows.sqlite3"
 _DECISION_FIELDS = {field.name for field in fields(Decision)}
@@ -49,6 +49,7 @@ _CHOICES.update({
     "screen": {value for value, _ in vocab.SCREEN_MODES},
     "special": {value for value, _ in vocab.SPECIALS},
     "fog": {value for value, _ in vocab.FOG_LEVELS},
+    "zoom": {value for value, _ in vocab.ZOOM_CHOICES} | set(vocab.ZOOM_LEVELS),
     **{name: set(ROLE_MOVEMENTS) for name in ROLE_NAMES},
 })
 
@@ -81,6 +82,15 @@ def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def decision_fields_supported(names: set[str], version: int) -> bool:
+    allowed = [_DECISION_FIELDS]
+    if version < 5:
+        allowed.append(_DECISION_FIELDS - {"zoom"})
+    if version < 4:
+        allowed.extend(fields - {"role_looks"} for fields in tuple(allowed))
+    return names in allowed
+
+
 def _validate_provenance(provenance: object) -> None:
     if not isinstance(provenance, dict) or set(provenance) != {"analysis", "beatgrid", "rig", "application"}:
         raise ValueError("Invalid lighting show provenance.")
@@ -101,16 +111,41 @@ def _validate_settings(settings: object) -> None:
         raise ValueError("Unsupported lighting show preference.")
 
 
+def _validate_edit_value(role: str, name: str, value: object) -> None:
+    from amadeus.director import role_looks
+
+    if role != "shared" and name in role_looks.FIELDS and value == "inherit":
+        valid = True
+    elif name == "enabled":
+        valid = role != "shared" and (value is None or type(value) is bool)
+    elif name == "intensity":
+        valid = value is None or type(value) is int and 0 <= value <= 3
+    elif name == "featured":
+        valid = value is None or isinstance(value, str) and len(value) <= 200
+    elif name == "wall_cells":
+        from amadeus.engine.uplights import PATTERNS
+
+        valid = value is None or isinstance(value, str) and value in {"auto", *PATTERNS}
+    elif name in _CHOICES:
+        valid = value is None or isinstance(value, str) and value in _CHOICES[name]
+    else:
+        valid = False
+    if not valid:
+        raise ValueError(f"Invalid manual lighting value: {name}.")
+
+
 def _validate(data: object) -> None:
     if not isinstance(data, dict):
         raise ValueError("A lighting show must be an object.")
-    if type(data.get("version")) is not int or data["version"] not in (1, 2, 3, VERSION):
+    if type(data.get("version")) is not int or data["version"] not in (1, 2, 3, 4, 5, VERSION):
         raise UnsupportedShow("Unsupported lighting show version.")
     keys = {"version", "kind", "duration", "settings", "provenance", "sections", "generated", "edits"}
     if data["version"] >= 2:
         keys.add("source_generated")
     if data["version"] >= 3:
         keys.add("source_settings")
+    if data["version"] >= 6 and "feedback" in data:
+        keys.add("feedback")
     if set(data) != keys:
         raise ValueError("Invalid lighting show fields.")
     if data["kind"] != "preprogrammed":
@@ -143,14 +178,14 @@ def _validate(data: object) -> None:
         raise ValueError("Generated and source lighting decisions must match.")
     for decisions in sources:
         for decision in decisions:
-            if not isinstance(decision, dict) or (
-                set(decision) != _DECISION_FIELDS
-                and not (data["version"] < 4 and set(decision) == _DECISION_FIELDS - {"role_looks"})
-            ):
+            if not isinstance(decision, dict) or not decision_fields_supported(set(decision), data["version"]):
                 raise ValueError("Invalid generated lighting decision.")
             from amadeus.director import role_looks
 
             role_looks.validate(decision.get("role_looks", {}))
+            zoom = decision.get("zoom", "auto")
+            if not isinstance(zoom, str) or zoom not in _CHOICES["zoom"]:
+                raise ValueError("Invalid generated zoom choice.")
             if (type(decision["phrase"]) is not int or decision["phrase"] < 0
                     or not _number(decision["start"]) or not _number(decision["end"])
                     or decision["start"] >= decision["end"] or not isinstance(decision["section"], str)
@@ -170,26 +205,29 @@ def _validate(data: object) -> None:
             raise ValueError("Invalid or duplicate manual lighting edit.")
         seen.add((index, role))
         for name, value in values.items():
+            _validate_edit_value(role, name, value)
+    feedback = data.get("feedback", [])
+    if not isinstance(feedback, list):
+        raise ValueError("Invalid saved feedback.")
+    seen_phrases = set()
+    for item in feedback:
+        if not isinstance(item, dict) or set(item) != {"phrase", "values"}:
+            raise ValueError("Invalid saved feedback.")
+        index, values = item["phrase"], item["values"]
+        if (type(index) is not int or not 0 <= index < len(generated) or index in seen_phrases
+                or not isinstance(values, dict) or not values):
+            raise ValueError("Invalid saved feedback phrase.")
+        seen_phrases.add(index)
+        for field, value in values.items():
             from amadeus.director import role_looks
 
-            if role != "shared" and name in role_looks.FIELDS and value == "inherit":
-                valid = True
-            elif name == "enabled":
-                valid = role != "shared" and (value is None or type(value) is bool)
-            elif name == "intensity":
-                valid = value is None or type(value) is int and 0 <= value <= 3
-            elif name == "featured":
-                valid = value is None or isinstance(value, str) and len(value) <= 200
-            elif name == "wall_cells":
-                from amadeus.engine.uplights import PATTERNS
-
-                valid = value is None or isinstance(value, str) and value in {"auto", *PATTERNS}
-            elif name in _CHOICES:
-                valid = value is None or isinstance(value, str) and value in _CHOICES[name]
-            else:
-                valid = False
-            if not valid:
-                raise ValueError(f"Invalid manual lighting value: {name}.")
+            if not isinstance(field, str) or value is None:
+                raise ValueError("Invalid saved feedback value.")
+            role, name = role_looks.split(field)
+            if (role not in _ROLES or role == "shared" and field != name
+                    or role != "shared" and name not in role_looks.FIELDS):
+                raise ValueError("Invalid saved feedback role.")
+            _validate_edit_value(role, name, value)
     try:
         if json.loads(json.dumps(data, allow_nan=False)) != data:
             raise ValueError("Lighting show contains non-JSON values.")
@@ -234,6 +272,15 @@ def edit_values(data: dict, sections: list[int], role: str, values: dict, *, inh
     _validate(candidate)
 
     result = copy.deepcopy(data)
+    if "feedback" in result:
+        names = {field if role == "shared" else f"{role}__{field}" for field in [*inherit, *values]}
+        for item in result["feedback"]:
+            start = result["generated"][item["phrase"]]["start"]
+            if any(result["sections"][index]["start"] <= start < result["sections"][index]["end"]
+                   for index in sections):
+                for name in names:
+                    item["values"].pop(name, None)
+        result["feedback"] = [item for item in result["feedback"] if item["values"]]
     for index in sections:
         item = next((entry for entry in result["edits"] if entry["section"] == index and entry["role"] == role), None)
         if item is None:

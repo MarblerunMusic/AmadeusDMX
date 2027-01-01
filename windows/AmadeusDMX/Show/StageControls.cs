@@ -9,7 +9,8 @@ public sealed class StageControls(StageSettings stage, AppModel model)
         hint.Padding = new Thickness(12, 8, 12, 8);
         hint.Bind(stage, nameof(StageSettings.Fly), h => h.Visible(stage.Fly));
 
-        var row = UI.HStack(8, hint);
+        var row = UI.HStack(8, UI.Button(L("Fullscreen stage"), () => model.CleanStage = true,
+            "arrow.up.left.and.arrow.down.right").Tooltip(L("Clean Stage for Recording (Ctrl+Shift+C). Press Esc to return.")), hint);
         foreach (var (raw, symbol) in StageSettings.Presets)
             row.Children.Add(Glassy(UI.IconButton(symbol, StageSettings.PresetTitle(raw), () => { stage.ShowCam = false; stage.Preset = raw; }), () => stage.Preset == raw, nameof(StageSettings.Preset)));
         row.Children.Add(Glassy(UI.IconButton("video",
@@ -20,7 +21,6 @@ public sealed class StageControls(StageSettings stage, AppModel model)
             () => stage.Fly = !stage.Fly), () => stage.Fly, nameof(StageSettings.Fly)));
         row.Children.Add(Glassy(UI.IconButton("cube.transparent", StageRoom.Help, () => StageRoom.Shared.On = !StageRoom.Shared.On),
             () => StageRoom.Shared.On, nameof(StageRoom.On), StageRoom.Shared));
-
         var wall = new Button { Padding = new Thickness(8, 6, 8, 6) }.Tooltip(L("LED wall: the director's choice, or try one scene; and the LED Wall Output"));
         var wallMenu = new MenuFlyout();
         wallMenu.Opening += (_, _) =>

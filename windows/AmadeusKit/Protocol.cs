@@ -683,6 +683,7 @@ public sealed record LiveSongSettings
     public bool FeedbackPending { get; init; }
     public bool FeedbackTemporary { get; init; }
     public bool FeedbackBlocked { get; init; }
+    public bool FeedbackCanSave { get; init; }
     public string? FeedbackGeneration { get; init; }
 
     public static LiveSongSettings From(JsonElement c) => new()
@@ -698,6 +699,7 @@ public sealed record LiveSongSettings
         FeedbackPending = J.Val(c, "feedback_pending", J.Bool) ?? false,
         FeedbackTemporary = J.Val(c, "feedback_temporary", J.Bool) ?? false,
         FeedbackBlocked = J.Val(c, "feedback_blocked", J.Bool) ?? false,
+        FeedbackCanSave = J.Val(c, "feedback_can_save", J.Bool) ?? false,
         FeedbackGeneration = J.Ref(c, "feedback_generation", J.String),
     };
 }

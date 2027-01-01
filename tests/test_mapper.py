@@ -84,6 +84,32 @@ def test_an_effect_light_plays_once_mapped(library):
     assert list(buf[:5]) == [0, 255, 0, 128, 200]
 
 
+def test_channel_names_and_zoom_survive_mapping(library):
+    channels = [
+        {"role": "zoom", "name": "Lens zoom"},
+        {"role": "red", "name": "Front red"},
+        {"role": "green"},
+        {"role": "blue"},
+        {"role": "hold", "value": 0},
+    ]
+    assert mapper.apply("test/effect", "5ch", "par", channels) == []
+    described = mapper.describe("test/effect", "5ch")["channels"]
+    assert [c["name"] for c in described[:2]] == ["Lens zoom", "Front red"]
+    assert fxlib.get("test/effect")["modes"]["5ch"][0] == {"attr": "zoom", "tight": 0, "wide": 255}
+    fx = {"id": "fx1", "fixture": "test/effect", "mode": "5ch", "universe": 1, "address": 1, "x": 0.5}
+    buf = bytearray(512)
+    fxlib.patch(buf, fx, {"fx1": State(dimmer=1, zoom=0.5)})
+    assert buf[0] == 128
+    assert mapper.apply("test/effect", "5ch", "par", _as_shown("test/effect", "5ch")) == []
+    assert mapper.describe("test/effect", "5ch")["channels"][0]["name"] == "Lens zoom"
+
+
+def test_invalid_channel_name_does_not_save(library):
+    channels = [{"role": "red", "name": "  "}] + [{"role": "hold"}] * 4
+    assert any("name" in p for p in mapper.apply("test/effect", "5ch", "par", channels))
+    assert fxlib.get("test/effect")["modes"]["5ch"] == EFFECT["modes"]["5ch"]
+
+
 def test_pan_and_tilt_make_a_moving_head_and_cells_a_bar(library):
     chans = [{"role": "pan"}, {"role": "tilt"}, {"role": "dimmer"}, {"role": "hold"}, {"role": "hold"}]
     assert mapper.apply("test/effect", "5ch", "par", chans) == []

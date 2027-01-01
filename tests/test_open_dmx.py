@@ -1,14 +1,45 @@
 """ENTTEC Open DMX USB streams and manual USB protocol selection."""
 
+import builtins
 import json
 import sys
 import threading
 import time
+import tomllib
 import types
+from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
 
 from amadeus.dmx import devices, outputs
+
+
+def test_windows_engine_install_includes_usb_dependencies():
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    dependencies = [Requirement(item) for item in project["project"]["dependencies"]]
+    windows = {r.name.lower() for r in dependencies if r.marker is None or r.marker.evaluate({"sys_platform": "win32"})}
+    assert {"ftd2xx", "pyserial"} <= windows
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        (ModuleNotFoundError("No module named 'ftd2xx'", name="ftd2xx"), "missing the ftd2xx Python package"),
+        (OSError("DLL not found"), "could not load the FTDI D2XX driver/library"),
+    ],
+)
+def test_missing_open_dmx_dependencies_report_the_cause(monkeypatch, failure, message):
+    original_import = builtins.__import__
+
+    def failing_import(name, *args, **kwargs):
+        if name == "ftd2xx":
+            raise failure
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", failing_import)
+    with pytest.raises(SystemExit, match=message):
+        outputs.EnttecOpenOutput()
 
 
 class FakeSerial:
@@ -99,6 +130,23 @@ def fake_serial(monkeypatch, fake_ftdi, tmp_path):
     FakeSerial.opened = []
     monkeypatch.setitem(sys.modules, "serial", types.SimpleNamespace(Serial=FakeSerial))
     return FakeSerial
+
+
+@pytest.mark.parametrize("kind", ["pro", "open"])
+def test_missing_pyserial_is_reported_for_usb_outputs(monkeypatch, fake_ftdi, kind):
+    original_import = builtins.__import__
+
+    def failing_import(name, *args, **kwargs):
+        if name == "serial":
+            raise ModuleNotFoundError("No module named 'serial'", name="serial")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", failing_import)
+    with pytest.raises(SystemExit, match="missing the pyserial Python package"):
+        if kind == "open":
+            outputs.EnttecOpenOutput("COM3")
+        else:
+            outputs.EnttecProOutput("COM3")
 
 
 def test_open_dmx_streams_break_then_frames(fake_serial):

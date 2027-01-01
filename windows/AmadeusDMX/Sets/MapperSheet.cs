@@ -72,7 +72,7 @@ public sealed class MapperSheet
     {
         _dialog.XamlRoot = root;
         _dialog.Resources["ContentDialogMaxWidth"] = 900.0;
-        _dialog.Resources["ContentDialogMaxHeight"] = 760.0;
+        _dialog.Resources["ContentDialogMaxHeight"] = 850.0;
         _dialog.CloseButtonText = L("Cancel");
         _dialog.PrimaryButtonText = L("Save Mapping");
         _dialog.DefaultButton = ContentDialogButton.Primary;
@@ -85,7 +85,7 @@ public sealed class MapperSheet
         };
         _dialog.Closed += (_, _) => { StopTrying(); _colours = null; StopCheck(); _reading?.Cancel(); };
         _hasKey = KeySource.Current(Keychain.OpenAIKey, _model.Workspace).Where != KeySource.Kind.None;
-        var grid = new Grid { MinWidth = 760, Height = 540 };
+        var grid = new Grid { MinWidth = 760, Height = Math.Min(660, Math.Max(0, root.Size.Height - 180)) };
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -506,6 +506,9 @@ public sealed class MapperSheet
         Body();
         var (id, rig, set) = (_on, _model.EditingSetRig, _model.EditingSet);
         var up = true;
+        IReadOnlyList<int>? sentValues = null, sentLight = null;
+        var refresh = DateTimeOffset.MinValue;
+        var probeError = false;
         while (!cts.IsCancellationRequested && (_checking ? _check.Index : _colours) is { } i && _m.Mapping is { } m)
         {
             if (_check.Sweeping)
@@ -513,18 +516,32 @@ public sealed class MapperSheet
                 _check.Probe = up ? Math.Min(_check.Probe + 6, 255) : Math.Max(_check.Probe - 6, 0);
                 if (_check.Probe is 255 or 0) up = !up;
             }
-            try { await _model.Api.TestLight(id, true, m.CheckValues(i, _check.Probe), m.LightChannels, rig, set); }
+            var values = m.CheckValues(i, _check.Probe);
+            var light = m.LightChannels;
+            if (sentValues is not null && sentValues.SequenceEqual(values) && sentLight!.SequenceEqual(light)
+                && DateTimeOffset.UtcNow < refresh)
+            {
+                try { await Task.Delay(90, cts.Token); }
+                catch (TaskCanceledException) { break; }
+                continue;
+            }
+            try
+            {
+                await _model.Api.TestLight(id, true, values, light, rig, set, cts.Token);
+                sentValues = values;
+                sentLight = light;
+                refresh = DateTimeOffset.UtcNow.AddSeconds(10);
+                if (probeError) { _problemList = []; Footer(); probeError = false; }
+            }
             catch (Exception e) when (SetView.IsApiError(e))
             {
                 if (cts.IsCancellationRequested) break;
                 _problemList = [e.Message];
-                _checking = false;
-                _colours = null;
-                _checkLoop = null;
-                Header();
-                Body();
                 Footer();
-                break;
+                probeError = true;
+                try { await Task.Delay(1000, cts.Token); }
+                catch (TaskCanceledException) { break; }
+                continue;
             }
             try { await Task.Delay(90, cts.Token); }
             catch (TaskCanceledException) { break; }
@@ -605,7 +622,10 @@ public sealed class ChannelRow(MapperModel m, int index, int? address, int unive
             UI.Text($"{c.N}").Bold(),
             UI.Text(address is { } a ? Patch.Where(universe, a) : "–", Font.Caption2).Secondary()).Frame(width: 44);
 
-        var name = UI.HStack(4, UI.Text(c.Name).Lines(1));
+        var nameInput = new TextBox { Text = c.Name, MaxLength = 60, Width = 160 };
+        nameInput.Tooltip(L("Channel name"));
+        nameInput.TextChanged += (_, _) => m.SetName(index, nameInput.Text);
+        var name = UI.HStack(4, nameInput);
         if (c.Ranges.Count > 0)
         {
             var ranges = UI.MenuButton(UI.Icon("list.bullet", 12), () => UI.Menu([.. c.Ranges.Select(r =>

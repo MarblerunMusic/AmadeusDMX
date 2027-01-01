@@ -13,6 +13,19 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** AI feedback shows its progress and save button without switching away from **Director**.
+- **Windows:** **Zoom** explains when the rig needs a mapped zoom channel; *Check Channels* keeps navigation visible.
+- **Windows:** use *Fullscreen stage* in the stage controls to open **Clean Stage**.
+- **Windows:** *Check Channels* can try already-mapped movement, zoom and colour channels directly.
+- **Windows:** adjust **Zoom** and choose a sweep speed in **Director** and **Section lighting**.
+- **Windows:** save AI feedback even when the show's settings have shaped its lighting.
+- **Windows:** open **Clean Stage** directly from the stage controls, and see a spinner while AI feedback prepares a revised show.
+- **Windows:** save AI feedback to an existing lighting show when the show arc and other live changes are off.
+- **Special moments** now flash RGB and CMY moving lights even when they also have a colour wheel.
+- **Windows:** name fixture channels yourself, and choose **Zoom** as a channel type.
+- The AI director can choose a lens **Zoom** or a zoom sweep for each phrase, from one sweep every ten seconds to one per second.
+- **Windows:** the channel check and colour editors stay open if a request fails, and retry while showing the problem.
+- **Windows:** development installs include the USB dependencies for **Open DMX**, with clearer guidance if a Python package or FTDI driver is missing.
 - **Drops** no longer all land the same way. Next to the breath of darkness and the stage blinders there are six new ones: one pair of lights alone in the dark, the light closing in to the middle, a gentle sweep of the whole rig just before the hit, a swell to white, a hit that shoots from the middle out to the sides, and one full white flash that goes on as a strobe. The drops of a song differ from each other, and a song lands the same way every time you play it. In normal shows and in timecode shows for music with a beat.
 - **Timecode shows** no longer go dark in the middle of a drop: the whole rig keeps glowing under the pattern, and blackouts play only where the music itself drops out. A drop always starts with every light, on the beat where the bass really comes in. Saved timecode shows are written again once.
 - **Timecode shows** let you see **every kick of a drop**, also in a first drop without strobes and in hardstyle, where the distorted kick used to be missed. A song that opens without a beat, with a choir or strings for example, now **opens calm**: slow fades and slowly drifting heads until the music picks up.
@@ -200,6 +213,19 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** los comentarios para la IA muestran su progreso y el botón para guardar sin salir de **Director**.
+- **Windows:** **Zoom** explica cuándo el rig necesita un canal de zoom asignado; *Revisar canales* mantiene visibles los botones de navegación.
+- **Windows:** usa *Escenario en pantalla completa* en los controles del escenario para abrir **Escenario limpio**.
+- **Windows:** *Revisar canales* puede probar directamente los canales de movimiento, zoom y color ya asignados.
+- **Windows:** ajusta el **Zoom** y elige la velocidad del barrido en **Director** e **Iluminación de secciones**.
+- **Windows:** guarda los comentarios de IA aunque la configuración del show haya modificado la iluminación.
+- **Windows:** abre el **Escenario limpio** desde los controles del escenario y ve un indicador mientras la IA prepara los cambios.
+- **Windows:** guarda los cambios de la IA en un show de luces existente cuando el arco del show y los demás cambios en vivo estén desactivados.
+- Los **Momentos especiales** ahora iluminan en blanco las luces móviles RGB y CMY aunque también tengan una rueda de color.
+- **Windows:** ponles nombre a los canales de tus luminarias y elige **Zoom** como tipo de canal.
+- El director con IA puede elegir el **Zoom** o un barrido de zoom para cada frase, desde un barrido cada diez segundos hasta uno por segundo.
+- **Windows:** la revisión de canales y los editores de colores permanecen abiertos si falla una solicitud y vuelven a intentarlo mientras muestran el problema.
+- **Windows:** las instalaciones de desarrollo incluyen las dependencias USB para **Open DMX**, con indicaciones más claras si falta un paquete de Python o el driver de FTDI.
 - Los **drops** ya no caen todos igual. Además del instante de oscuridad y los blinders hay seis nuevos: un solo par de luces en la oscuridad, la luz que se cierra hacia el centro, un barrido suave de todo el rig justo antes del golpe, una subida a blanco, un golpe que sale disparado del centro hacia los lados y un destello blanco de todo el rig que sigue como strobe. Los drops de una canción son distintos entre sí, y una canción cae igual cada vez que la pones. En los shows normales y en los shows timecode para música con beat.
 - Los **shows timecode** ya no se apagan en medio de un drop: todo el rig sigue brillando debajo del patrón, y los apagones solo se dan donde la música misma se corta. Un drop siempre empieza con todas las luces, en el beat donde de verdad entra el bajo. Los shows timecode guardados se escriben de nuevo una vez.
 - Los **shows timecode** te dejan ver **cada kick de un drop**, también en un primer drop sin strobes y en el hardstyle, donde el kick distorsionado se perdía. Una canción que empieza sin beat, por ejemplo con un coro o cuerdas, ahora **empieza tranquila**: fades lentos y cabezas que se mueven despacio hasta que la música toma fuerza.

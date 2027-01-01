@@ -24,7 +24,7 @@ from amadeus.director.decision import (
 from amadeus.director.prompt import build_prompt, questions_for, shuffled_for_track, synth_riff
 from amadeus.director.rules import PART_SECTION, PER_BEAT, RuleDirector, shape_song_section
 from amadeus.director.style import Style
-from amadeus.director.vocabulary import SONG_SECTIONS, VOICED
+from amadeus.director.vocabulary import SONG_SECTIONS, VOICED, ZOOM_CHOICES
 
 CLUB_SECTION = {"verse": "groove", "verse2": "groove", "prechorus": "buildup", "chorus": "groove",
                 "bridge": "breakdown", "instrumental": "groove", "instrumental2": "groove",
@@ -37,7 +37,7 @@ HOLD_CONFIDENCE = 0.35  # mean look confidence below this, in an unchanged secti
 
 
 PROMPT_VERSION = (
-    34  # 34: independent, capability-aware fixture-role looks
+    35  # 35: phrase zoom and sweep choices
     # 32: the heads' clock (move_clock: glide or land on the beat); 33: afrobeats/amapiano, a genre's own palette
 )
 
@@ -136,7 +136,9 @@ class OpenAIDirector:
         d.source = self.name
         from amadeus.director.decision import ROLE_MOVEMENTS, ROLE_NAMES
 
-        names = [*LAYER_NAMES, *GROUP_NAMES, *ROLE_NAMES, *LASER_NAMES, *SCREEN_NAMES, *SPECIAL_NAMES, *FOG_NAMES]
+        names = [
+            *LAYER_NAMES, *GROUP_NAMES, *ROLE_NAMES, *LASER_NAMES, *SCREEN_NAMES, *SPECIAL_NAMES, *FOG_NAMES, "zoom"
+        ]
         from amadeus.director import role_looks
 
         extra = [name for name in guidance["fields"] if name != "intensity" and role_looks.SEP not in name] \
@@ -145,6 +147,8 @@ class OpenAIDirector:
             ans = answers.get(name)
             if ans and ans.get("type") == "choice":
                 if name in ROLE_NAMES and ans.get("choice") not in ROLE_MOVEMENTS:
+                    continue
+                if name == "zoom" and ans.get("choice") not in (value for value, _ in ZOOM_CHOICES):
                     continue
                 setattr(d, name, ans["choice"])
                 d.confidence[name] = round(ans.get("confidence", 0.0), 3)

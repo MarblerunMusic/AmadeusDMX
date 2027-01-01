@@ -76,6 +76,21 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void FeedbackStatusChangesNotifyTheLiveFeed()
+    {
+        const string head = """{"on": false, "length": 14400, "stage": "peak", "stages": [], "event": "club", "events": [], "locked": false, "heat": 0.5, "trend": 0, "values": {}, "manual": [], "groups": 2, "playing": 2, "settings_song": {"deck": 1, "track": "song", "saved": true, "temporary": false, "feedback_supported": true, "feedback_generation": "load-1" """;
+        static ArcStatus Arc(string json) => ArcStatus.From(System.Text.Json.JsonDocument.Parse(json).RootElement);
+        var idle = Arc(head + "}}");
+        var pending = Arc(head + """, "feedback_pending": true}}""");
+        var revised = Arc(head + """, "feedback_temporary": true, "feedback_can_save": true}}""");
+        Assert.False(idle.SettingsSong!.FeedbackPending);
+        Assert.True(pending.SettingsSong!.FeedbackPending);
+        Assert.True(revised.SettingsSong!.FeedbackCanSave);
+        Assert.NotEqual(idle, pending);
+        Assert.NotEqual(pending, revised);
+    }
+
+    [Fact]
     public void HelloDecodesSpecialMomentMarkersAndAcceptsOlderFeeds()
     {
         var hello = DecodeHello("""{"type":"hello","duration":100,"special_moments":[{"kind":"hit","time":10},{"kind":"final_hit_fade","time":90}]}""");

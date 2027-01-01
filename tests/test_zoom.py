@@ -61,6 +61,99 @@ def test_each_light_with_a_zoom_is_a_beam_a_wash_or_a_fixed_wash_with_one_wide_p
         assert len(wides) == 1 and Z.WASH_WIDE_MIN <= wides.pop() <= 1.0  # an operator's preset: even over a row
 
 
+@pytest.mark.parametrize("period", [1, 10])
+def test_director_zoom_sweeps_at_the_selected_speed(show, period):
+    from amadeus.engine.state import State
+
+    _, plan, eng = show
+    decision = replace(plan[0], zoom=f"sweep_{period}")
+    states = {"a0": State(), "c0": State()}
+    for offset, expected in ((0, 0), (period / 4, 0.5), (period / 2, 1), (period, 0)):
+        eng._directed_zoom(decision, decision.start + offset, states)
+        assert all(state.zoom == pytest.approx(expected) for state in states.values())
+
+
+def test_director_zoom_writes_the_selected_amount_to_dmx(show):
+    from amadeus.engine.state import State
+
+    _, plan, eng = show
+    states = {"a0": State()}
+    eng._directed_zoom(replace(plan[0], zoom="wide"), plan[0].start, states)
+    fixture = next(f for f in eng.rig["fixtures"] if f["id"] == "a0")
+    channels = fxlib.channels(fxlib.get(fixture["fixture"]), fixture["mode"])
+    index = next(i for i, channel in enumerate(channels) if channel["attr"] == "zoom")
+    buf = bytearray(512)
+    fxlib.patch(buf, fixture, states, limit=1)
+    assert buf[fixture["address"] - 1 + index] == channels[index]["wide"]
+
+
+def test_zoom_choices_are_editable_and_reach_playback(show):
+    from amadeus.show import edit_song
+
+    _, plan, eng = show
+    fields = {field["name"]: field["choices"] for field in edit_song.live_fields(eng.rig, plan)}
+    assert {"tight", "medium", "wide", "level_30", "sweep_1", "sweep_10"} <= set(fields["zoom"])
+    choice = edit_song.live_value(eng.rig, plan, "zoom", "sweep_10")
+    assert edit_song.apply_live(plan, {0: {"zoom": choice}})[0].zoom == "sweep_10"
+    states = {"a0": eng.render(plan[0].start + 0.1)[1]["a0"]}
+    eng._directed_zoom(replace(plan[0], zoom="level_30"), plan[0].start, states)
+    assert states["a0"].zoom == pytest.approx(0.3)
+    with pytest.raises(ValueError):
+        edit_song.live_value(eng.rig, plan, "zoom", "sweep_11")
+
+
+def test_zoom_control_requires_a_mapped_channel(show, monkeypatch):
+    from amadeus.show import edit_song
+
+    _, plan, eng = show
+    channels = fxlib.channels
+    monkeypatch.setattr(fxlib, "channels", lambda definition, mode: [
+        channel for channel in channels(definition, mode) if channel["attr"] != "zoom"
+    ])
+    fields = {field["name"] for field in edit_song.live_fields(eng.rig, plan)}
+    assert "movement" in fields
+    assert "zoom" not in fields
+
+
+@pytest.mark.parametrize("choice,offset,expected", [("level_30", 0.1, 0.3), ("sweep_10", 2.5, 0.5)])
+def test_saved_song_zoom_edit_reaches_the_fixture(show, tmp_path, choice, offset, expected):
+    import copy
+
+    from amadeus.show import playback, saved
+
+    source, plan, engine = show
+    song = tmp_path / "song.wav"
+    song.write_bytes(b"synthetic audio")
+    analysis = copy.copy(source)
+    analysis.path = str(song)
+    sections = [{"start": d.start, "end": d.end, "name": d.section} for d in plan]
+    settings = {"intensity": 2, "movement": "auto", "sequencing": "auto", "ambience": "off"}
+    record = playback.prepare(analysis, song, engine.rig, "test", settings, sections, plan)
+    record = saved.edit_values(record, [0], "shared", {"zoom": choice})
+    restored = playback.resolve(record, analysis, song, engine.rig, "test", current_sections=sections)
+    _, states = Engine(analysis, restored, engine.rig).render(restored[0].start + offset)
+    assert states["a0"].zoom == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("choice,expected", [("wide", "wide"), ("sweep_1", "sweep_1"), ("sweep_10", "sweep_10"),
+                                             ("sweep_0", "auto")])
+def test_ai_zoom_choice_reaches_live_render(show, tmp_path, monkeypatch, choice, expected):
+    from amadeus.director.llm import OpenAIDirector
+
+    analysis, plan, eng = show
+    director = OpenAIDirector(tmp_path / "cache.json")
+    assert any(question["name"] == "zoom" for question in director.questions)
+    monkeypatch.setattr(director, "_ask", lambda prompt: {"zoom": {"type": "choice", "choice": choice}})
+    decision = director.decide(analysis, 0, [])
+    assert decision.zoom == expected
+    if expected == "auto":
+        return
+    test_engine = Engine(analysis, [decision, *plan[1:]], eng.rig)
+    offset = 2.5 if choice == "sweep_10" else 0.25
+    _, states = test_engine.render(decision.start + offset)
+    assert states["a0"].zoom == pytest.approx(0.5 if choice.startswith("sweep") else 1.0)
+
+
 def test_wide_is_what_the_rig_needs():
     """Washes close together, high up: less than fully open (no hot spots); one on its own: fully open."""
     rig = club_rig()

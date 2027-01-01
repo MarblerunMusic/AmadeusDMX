@@ -6,7 +6,7 @@ Everything the apps do can also be run from a terminal, from a source checkout. 
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -e ".[openai]"         # add ",ml" for instrument separation (Demucs, ~2 GB), ",usb" for USB DMX
+.venv/bin/pip install -e ".[openai]"         # add ",ml" for instrument separation (Demucs, ~2 GB), ",usb" for USB DMX outside Windows
 echo 'OPENAI_API_KEY=sk-...' > .env          # optional: only for the OpenAI decision model
 .venv/bin/amadeus play "track.mp3"          # the visualiser only: http://localhost:8080
 .venv/bin/amadeus setup                     # http://localhost:8080/setup.html: fixtures, node, decision model

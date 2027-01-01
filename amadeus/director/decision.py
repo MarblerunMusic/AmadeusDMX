@@ -81,6 +81,7 @@ class Decision:
     special: str = "off"  # a theme's own look, switched on at key moments: off | stars
     wall_cells: str = "auto"  # wall uplighters' cells (engine/uplights.py PATTERNS); auto: the rule's pick
     fog: str = "none"  # smoke machines: none | light | medium | heavy | burst (engine/fog.py plays it)
+    zoom: str = "auto"  # lens width or sweep period; auto preserves the existing phrase-based zoom
     # The show arc calms a plan's effects by lowering its intensity; the brightness stays the director's (0..3,
     # -1: the intensity's own). The arc's intensity knob dims the lights, nothing else.
     brightness: int = -1

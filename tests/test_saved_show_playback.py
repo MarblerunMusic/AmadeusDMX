@@ -51,6 +51,29 @@ def test_saved_show_roundtrip_matches_original_engine_and_dmx(prepared, tmp_path
         assert original.dmx(before) == restored.dmx(after)
 
 
+@pytest.mark.parametrize("version", [3, 4])
+def test_older_saved_shows_without_zoom_keep_the_automatic_look(prepared, version):
+    song, analysis, rig, record = prepared
+    record["version"] = version
+    for key in ("generated", "source_generated"):
+        for decision in record[key]:
+            decision.pop("zoom")
+            if version < 4:
+                decision.pop("role_looks")
+    saved._validate(record)
+    assert all(decision.zoom == "auto" for decision in resolve_show(record, analysis, song, rig, "test-v1"))
+
+
+def test_saved_feedback_does_not_override_temporary_ambience(prepared):
+    song, analysis, rig, record = prepared
+    record["feedback"] = [{"phrase": 0, "values": {"head_light": "pulse"}}]
+    normal = resolve_show(record, analysis, song, rig, "test-v1")
+    assert normal[0].head_light == "pulse"
+    ambient = playback.resolve(record, analysis, song, rig, "test-v1", current_sections=record["sections"],
+                               settings={**record["settings"], "ambience": "on"})
+    assert ambient[0].ambience and ambient[0].head_light != "pulse"
+
+
 def test_shared_manual_choice_and_blank_are_distinct(prepared, monkeypatch):
     song, analysis, rig, record = prepared
     record["edits"] = [{"section": 0, "role": "shared", "values": {"head_light": "off"}}]
