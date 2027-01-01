@@ -445,7 +445,8 @@ def test_the_heads_sway_mirrored(show):
     j = 0
     k = int(np.argmin([abs(x - (2 * mid - xs[j])) for x in xs]))
     assert k != j
-    ts = np.linspace(10, 30, 50)
+    ts = np.linspace(10, 25, 50)
+    assert not any(w["t"] - 1 < ts[-1] and w["end"] + 1 > ts[0] for w in e.tc_waves)  # (a wave runs across the rig)
     a, b = e._cinematic_head_dirs(ts, j), e._cinematic_head_dirs(ts, k)
     # their sway moves together: the change in height over time is the same on both sides
     assert np.corrcoef(np.diff(a[:, 2]), np.diff(b[:, 2]))[0, 1] > 0.9
@@ -826,9 +827,15 @@ class _BareEngine:
     """Just enough of an engine for `_finish`: no heads to move, no smoke, no lasers."""
 
     program, traj, traj_n, wheel_as, lasers, dj_spots = "", {}, 2, {}, [], None
+    look_roles, room_ids = {}, ()
 
     def __init__(self, **k):
         self.__dict__.update(k)
 
     def _fog(self, states, t):
         pass
+
+    def decision_at(self, t):
+        from types import SimpleNamespace
+
+        return 0, SimpleNamespace(role_looks={})
