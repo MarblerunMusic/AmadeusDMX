@@ -113,8 +113,13 @@ prepared lighting, and check items only after implementation and verification.
 - [x] Test rendered output and retain all safety/blackout protections.
   Moments use a versioned SQLite store with optimistic revisions and the song's section-sharing scope.
   Dragging snaps to the displayed beatgrid or valid section boundaries. Overlaps compose deterministically
-  on seeks; hits change the color accent without raising the prepared brightness or strobe, pre-chorus drops
-  fade to black and hold until their independently positioned release, final hits fade to black, and hard
+  on seeks; hits have separate lead-up and hit markers, with a configurable dimming level (30% by default).
+  Existing hits keep their timing without an automatic lead-up. Hits, pre-chorus drops and final fades use a
+  single white flash on compatible show lights, including dark lights; drop fades hold until their independently
+  positioned release and final fades end at black. Room and DJ lights stay separate. Flash-free sets suppress
+  the flash; the opt-in flash limit suppresses additional moment flashes because other live effects have
+  independent flash timings. Mechanical color wheels, blinders, effect/laser fixtures and fixtures that are
+  already strobing do not receive the forced flash. Fixture brightness, movement and blackout protections remain in force. Hard
   transitions disable only the local section crossfade. Right-click the lane to place a moment.
   Timecode/written programs remain unchanged. Shared, moved and independently tagged/copied songs retain
   explicit isolation/recovery behavior. Saved moments load into both DJ playback and audio-file playback;

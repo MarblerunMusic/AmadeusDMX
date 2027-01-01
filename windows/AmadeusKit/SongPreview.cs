@@ -29,7 +29,9 @@ public sealed record SongSpecialMoment(
     [property: JsonPropertyName("kind")] string Kind,
     [property: JsonPropertyName("time")] double Time,
     [property: JsonPropertyName("duration")] double Duration,
-    [property: JsonPropertyName("release")] double? Release = null);
+    [property: JsonPropertyName("release")] double? Release = null,
+    [property: JsonPropertyName("lead_start")] double? LeadStart = null,
+    [property: JsonPropertyName("lead_level")] double? LeadLevel = null);
 
 public sealed record SongSavedEdits(
     [property: JsonPropertyName("duration")] double Duration,
@@ -173,6 +175,7 @@ public static class SongPreview
             || result.Moments.Any(moment => moment is null || !Guid.TryParse(moment.Id, out _)
                 || !SpecialMomentEditor.Kinds.Contains(moment.Kind) || !double.IsFinite(moment.Time)
                 || !double.IsFinite(moment.Duration) || moment.Time < 0 || moment.Duration < 0
+                || !ValidMomentLead(moment)
                 || moment.Kind == "prechorus_drop" && (moment.Release is not double release || !double.IsFinite(release)
                     || moment.Time + moment.Duration > release + 0.001 || release > snapshot.Duration)))
             throw new JsonException("Invalid special-moment response.");
@@ -228,6 +231,7 @@ public static class SongPreview
             || result.Moments.Any(moment => moment is null || !Guid.TryParse(moment.Id, out _)
                 || !SpecialMomentEditor.Kinds.Contains(moment.Kind) || !double.IsFinite(moment.Time)
                 || !double.IsFinite(moment.Duration) || moment.Time < 0 || moment.Duration < 0
+                || !ValidMomentLead(moment)
                 || moment.Kind == "prechorus_drop" && (moment.Release is not double release || !double.IsFinite(release)
                     || moment.Time + moment.Duration > release + 0.001 || release > snapshot.Duration)))
             throw new JsonException("Invalid section scope response.");
@@ -328,6 +332,7 @@ public static class SongPreview
                 || !Guid.TryParse(moment.Id, out _) || !SpecialMomentEditor.Kinds.Contains(moment.Kind)
                 || !double.IsFinite(moment.Time) || !double.IsFinite(moment.Duration)
                 || moment.Time < 0 || moment.Duration < 0
+                || !ValidMomentLead(moment)
                 || moment.Kind == "prechorus_drop" && (moment.Release is not double release || !double.IsFinite(release)
                     || moment.Time + moment.Duration > release + 0.001 || release > data.Duration))
             || data.MomentRevision is null
@@ -336,6 +341,12 @@ public static class SongPreview
             throw new JsonException("Invalid song preview data.");
         return data;
     }
+
+    static bool ValidMomentLead(SongSpecialMoment moment) =>
+        moment.Kind == "hit"
+            ? (moment.LeadStart is not double start || double.IsFinite(start) && start >= 0 && start <= moment.Time)
+                && (moment.LeadLevel is not double level || double.IsFinite(level) && level >= 0 && level <= 1)
+            : moment.LeadStart is null && moment.LeadLevel is null;
 
     static bool ValidSnapshot(SongEditSnapshot? snapshot)
     {

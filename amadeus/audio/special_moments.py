@@ -13,7 +13,7 @@ from pathlib import Path
 from amadeus import paths
 from amadeus.audio import edits
 
-VERSION = 2
+VERSION = 3
 DATABASE = paths.CONFIG / "special-moments.sqlite3"
 KINDS = frozenset({"hit", "prechorus_drop", "final_hit_fade", "hard_transition"})
 MAX_MOMENTS = 256
@@ -29,6 +29,8 @@ class SpecialMoment:
     time: float
     duration: float
     release: float | None = None
+    lead_start: float | None = None
+    lead_level: float | None = None
 
 
 def _number(value: object) -> bool:
@@ -54,7 +56,7 @@ def _database(path: Path, *, write: bool):
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("BEGIN IMMEDIATE")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, VERSION):
+        if version not in (0, 1, 2, VERSION):
             connection.rollback()
             connection.close()
             raise ValueError(f"Unsupported special-moment database version {version}.")
@@ -65,7 +67,7 @@ def _database(path: Path, *, write: bool):
             "PRIMARY KEY(content, location, scope))"
         )
         connection.execute(f"PRAGMA user_version = {VERSION}")
-    elif connection.execute("PRAGMA user_version").fetchone()[0] not in (1, VERSION):
+    elif connection.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, VERSION):
         connection.close()
         raise ValueError(f"Unsupported special-moment database: {path}")
     return connection
@@ -109,7 +111,7 @@ def validate(
             moment = item
         else:
             if not isinstance(item, dict) or not {"id", "kind", "time", "duration"} <= set(item) <= {
-                "id", "kind", "time", "duration", "release"
+                "id", "kind", "time", "duration", "release", "lead_start", "lead_level"
             }:
                 raise ValueError("Invalid special moment.")
             if item["kind"] == "prechorus_drop" and "release" not in item:
@@ -118,7 +120,8 @@ def validate(
                 moment = SpecialMoment(item["id"], item["kind"], item["time"] - item["duration"],
                                        item["duration"], item["time"])
             else:
-                moment = SpecialMoment(item["id"], item["kind"], item["time"], item["duration"], item.get("release"))
+                moment = SpecialMoment(item["id"], item["kind"], item["time"], item["duration"], item.get("release"),
+                                       item.get("lead_start"), item.get("lead_level"))
         if (not isinstance(moment.id, str) or len(moment.id) != 36 or
                 str(uuid.UUID(moment.id)) != moment.id or moment.id in seen):
             raise ValueError("Invalid or duplicate special-moment ID.")
@@ -141,6 +144,17 @@ def validate(
                 raise ValueError("The final hit and fade must finish at the end of the song.")
         elif moment.time + moment.duration > duration + _TOLERANCE:
             raise ValueError("A hit cannot continue past the end of the song.")
+        if moment.kind == "hit":
+            if moment.lead_start is not None and (
+                not _number(moment.lead_start) or not 0 <= moment.lead_start <= moment.time
+            ):
+                raise ValueError("The hit lead-up must start between the beginning of the song and the hit.")
+            if moment.lead_level is not None and (
+                not _number(moment.lead_level) or not 0 <= moment.lead_level <= 1
+            ):
+                raise ValueError("The hit lead-up level must be between 0 and 1.")
+        elif moment.lead_start is not None or moment.lead_level is not None:
+            raise ValueError("Only a hit can have a lead-up.")
         moments.append(moment)
     moments.sort(key=lambda moment: (moment.time, moment.kind, moment.id))
     return tuple(moments)
@@ -148,7 +162,8 @@ def validate(
 
 def as_data(values: tuple[SpecialMoment, ...] | list[SpecialMoment]) -> list[dict]:
     return [{"id": item.id, "kind": item.kind, "time": item.time, "duration": item.duration,
-             "release": item.release} for item in values]
+             "release": item.release, "lead_start": item.lead_start, "lead_level": item.lead_level}
+            for item in values]
 
 
 def load(

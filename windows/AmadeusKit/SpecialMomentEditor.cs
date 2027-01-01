@@ -15,14 +15,16 @@ public static class SpecialMomentEditor
     {
         if (moments.Count >= MaximumMoments) throw new InvalidOperationException(L("Too many special moments."));
         var next = moments.Append(new SongSpecialMoment(Guid.NewGuid().ToString(), kind, time, duration,
-                kind == "prechorus_drop" ? release ?? time + duration : null))
+                kind == "prechorus_drop" ? release ?? time + duration : null,
+                kind == "hit" ? Math.Max(0, time - 2) : null, kind == "hit" ? 0.3 : null))
             .OrderBy(moment => moment.Time).ToArray();
         Validate(next, sections, songDuration);
         return next;
     }
 
     public static SongSpecialMoment[] Update(IReadOnlyList<SongSpecialMoment> moments, string id, string kind,
-        double time, double duration, SongPreviewSection[] sections, double songDuration, double? release = null)
+        double time, double duration, SongPreviewSection[] sections, double songDuration, double? release = null,
+        double? leadStart = null, double? leadLevel = null)
     {
         if (!Guid.TryParse(id, out _)) throw new InvalidOperationException(L("Invalid special-moment ID."));
         var found = false;
@@ -31,7 +33,9 @@ public static class SpecialMomentEditor
             if (moment.Id != id) return moment;
             found = true;
             return moment with { Kind = kind, Time = time, Duration = duration,
-                Release = kind == "prechorus_drop" ? release ?? moment.Release ?? time + duration : null };
+                Release = kind == "prechorus_drop" ? release ?? moment.Release ?? time + duration : null,
+                LeadStart = kind == "hit" ? leadStart ?? (moment.Kind == "hit" ? moment.LeadStart : Math.Max(0, time - 2)) : null,
+                LeadLevel = kind == "hit" ? leadLevel ?? (moment.Kind == "hit" ? moment.LeadLevel : 0.3) : null };
         }).OrderBy(moment => moment.Time).ToArray();
         if (!found) throw new InvalidOperationException(L("The selected special moment changed."));
         Validate(next, sections, songDuration);
@@ -72,7 +76,14 @@ public static class SpecialMomentEditor
                 throw new InvalidOperationException(L("Special-moment duration is outside its allowed range."));
             time = Math.Clamp(time, Math.Max(sections[^1].Start, songDuration - 30), songDuration - 0.25);
         }
-        else if (item.Kind == "hit") time = Math.Min(time, songDuration - item.Duration);
+        else if (item.Kind == "hit")
+        {
+            if (handle == "lead")
+                return Update(moments, id, item.Kind, item.Time, item.Duration, sections, songDuration,
+                    leadStart: Math.Clamp(time, 0, item.Time), leadLevel: item.LeadLevel ?? 0.3);
+            if (handle != "start") throw new InvalidOperationException(L("Invalid special moment."));
+            time = Math.Clamp(time, item.LeadStart ?? 0, songDuration - item.Duration);
+        }
         var length = item.Kind == "final_hit_fade" ? songDuration - time : item.Duration;
         return Update(moments, id, item.Kind, time, length, sections, songDuration);
     }
@@ -118,6 +129,15 @@ public static class SpecialMomentEditor
                 throw new InvalidOperationException(L("The final hit and fade must finish at the end of the song."));
             if (moment.Kind == "hit" && moment.Time + moment.Duration > songDuration + 0.001)
                 throw new InvalidOperationException(L("A hit cannot continue past the end of the song."));
+            if (moment.Kind == "hit")
+            {
+                if (moment.LeadStart is double lead && (!double.IsFinite(lead) || lead < 0 || lead > moment.Time))
+                    throw new InvalidOperationException(L("The hit lead-up must start between the beginning of the song and the hit."));
+                if (moment.LeadLevel is double level && (!double.IsFinite(level) || level < 0 || level > 1))
+                    throw new InvalidOperationException(L("The hit lead-up level must be between 0 and 1."));
+            }
+            else if (moment.LeadStart is not null || moment.LeadLevel is not null)
+                throw new InvalidOperationException(L("Only a hit can have a lead-up."));
         }
     }
 

@@ -210,7 +210,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         var future = _lightingPanel.Build();
         _saveSongButton = new Button { Content = L("Save") };
         _saveSongButton.Click += (_, _) => _ = SaveWithDialog();
-        _momentStatus.Tooltip(L("Moments may overlap. Their fades combine, and special moments never raise a prepared look above its safety limits."));
+        _momentStatus.Tooltip(L("Moments may overlap. White flashes can light dark compatible show fixtures within safety limits. Strobe-free and the flash limit suppress these flashes."));
         var momentToolbar = UI.HStack(8, _momentStatus.Grow(), _saveSongButton);
         RefreshLightingPanel();
         _followButton = new ToggleButton { Content = L("Follow playhead"), IsChecked = true }
@@ -639,7 +639,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         {
             if (moment.Kind != "hard_transition")
             {
-                var start = moment.Time;
+                var start = moment.Kind == "hit" ? moment.LeadStart ?? moment.Time : moment.Time;
                 var end = moment.Kind == "prechorus_drop" ? moment.Release ?? moment.Time + moment.Duration
                     : moment.Time + moment.Duration;
                 var band = new Rectangle
@@ -655,7 +655,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             {
                 var marker = new BoundaryHandle
                 {
-                    Width = 14, Height = moment.Kind == "prechorus_drop" ? 14 : 26,
+                    Width = 14, Height = moment.Kind is "prechorus_drop" or "hit" ? 14 : 26,
                     IsTabStop = true,
                     Content = new Border
                     {
@@ -692,10 +692,13 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 };
                 Canvas.SetLeft(marker, position / data.Duration * width - marker.Width / 2);
                 Canvas.SetTop(marker, moment.Kind == "prechorus_drop"
-                    ? handle == "start" ? 190 : handle == "end" ? 205 : 220 : 198);
+                    ? handle == "start" ? 190 : handle == "end" ? 205 : 220
+                    : moment.Kind == "hit" ? handle == "lead" ? 194 : 213 : 198);
                 _timeline.Children.Add(marker);
             }
             AddMarker(moment.Time, "start", moment.Kind == "prechorus_drop" ? L("Fade start") : MomentName(moment.Kind));
+            if (moment.Kind == "hit")
+                AddMarker(moment.LeadStart ?? moment.Time, "lead", L("Hit lead-up start"));
             if (moment.Kind == "prechorus_drop")
             {
                 AddMarker(moment.Time + moment.Duration, "end", L("Fade end"));
@@ -913,14 +916,32 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             Minimum = 0, Maximum = data.Duration,
             SmallChange = 0.1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
         };
-        void ShowRelease() => release.Visibility = kind.SelectedIndex >= 0
-            && SpecialMomentEditor.Kinds[kind.SelectedIndex] == "prechorus_drop" ? Visibility.Visible : Visibility.Collapsed;
-        kind.SelectionChanged += (_, _) => ShowRelease();
-        ShowRelease();
+        var leadStart = new NumberBox
+        {
+            Header = L("Hit lead-up start (seconds)"),
+            Value = moment.Kind == "hit" ? moment.LeadStart ?? moment.Time : Math.Max(0, moment.Time - 2),
+            Minimum = 0, Maximum = data.Duration, SmallChange = 0.1,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+        };
+        var leadLevel = new NumberBox
+        {
+            Header = L("Hit lead-up minimum (%)"), Value = (moment.LeadLevel ?? 0.3) * 100,
+            Minimum = 0, Maximum = 100, SmallChange = 1,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+        };
+        void ShowFields()
+        {
+            var selected = kind.SelectedIndex >= 0 ? SpecialMomentEditor.Kinds[kind.SelectedIndex] : "";
+            release.Visibility = selected == "prechorus_drop" ? Visibility.Visible : Visibility.Collapsed;
+            leadStart.Visibility = leadLevel.Visibility = selected == "hit" ? Visibility.Visible : Visibility.Collapsed;
+        }
+        kind.SelectionChanged += (_, _) => ShowFields();
+        ShowFields();
         var dialog = new ContentDialog
         {
             XamlRoot = root, Title = L("Edit special moment"),
-            Content = UI.VStack(10, UI.Text(L("Type")), kind, time, length, release),
+            Content = new ScrollViewer { MaxHeight = 400, Content = UI.VStack(10,
+                UI.Text(L("Type")), kind, time, length, release, leadStart, leadLevel) },
             PrimaryButtonText = L("Save"), CloseButtonText = L("Cancel"), DefaultButton = ContentDialogButton.Primary,
         };
         if (await Dialogs.Show(dialog) != ContentDialogResult.Primary || _closed || _processing || _leaving
@@ -944,7 +965,9 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         try
         {
             SetMoments(SpecialMomentEditor.Update(_moments, id, selectedKind, selectedTime, length.Value,
-                state.Sections, data.Duration, selectedKind == "prechorus_drop" ? release.Value : null), record: true);
+                state.Sections, data.Duration, selectedKind == "prechorus_drop" ? release.Value : null,
+                selectedKind == "hit" ? leadStart.Value : null,
+                selectedKind == "hit" ? leadLevel.Value / 100 : null), record: true);
         }
         catch (InvalidOperationException e) { _momentStatus.Text = L("Could not edit the special moment: {0}", L(e.Message)); }
     }
@@ -2307,7 +2330,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         _dragMomentHandle = handle;
         var moment = _moments.First(moment => moment.Id == id);
         _momentDragStart = _momentDragPosition = handle == "end" ? moment.Time + moment.Duration
-            : handle == "release" ? moment.Release ?? moment.Time + moment.Duration : moment.Time;
+            : handle == "release" ? moment.Release ?? moment.Time + moment.Duration
+            : handle == "lead" ? moment.LeadStart ?? moment.Time : moment.Time;
         _momentDragMarker = new Rectangle { Width = 3, Height = 42, Fill = Tint.Brush(Tint.White), IsHitTestVisible = false };
         Canvas.SetTop(_momentDragMarker, 192);
         Canvas.SetLeft(_momentDragMarker, _momentDragPosition / data.Duration * _timeline.Width);

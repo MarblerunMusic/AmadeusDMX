@@ -250,6 +250,29 @@ public sealed class SongPreviewTests
     }
 
     [Fact]
+    public void HitLeadUpAndHitMoveIndependentlyAndRoundTrip()
+    {
+        SongPreviewSection[] sections = [new(0, 100, "intro", false)];
+        var moments = SpecialMomentEditor.Add([], "hit", 5, 0.2, sections, 100);
+        var id = moments[0].Id;
+        Assert.Equal(3, moments[0].LeadStart);
+        Assert.Equal(0.3, moments[0].LeadLevel);
+        moments = SpecialMomentEditor.Move(moments, id, 2.8, [2.5, 3.5], sections, 100, "lead");
+        Assert.Equal(2.5, moments[0].LeadStart);
+        Assert.Equal(5, moments[0].Time);
+        moments = SpecialMomentEditor.Move(moments, id, 6, [], sections, 100);
+        Assert.Equal(2.5, moments[0].LeadStart);
+        Assert.Equal(6, moments[0].Time);
+        moments = SpecialMomentEditor.Update(moments, id, "hit", 6, 0.2, sections, 100,
+            leadStart: 2.5, leadLevel: 0.4);
+        Assert.Equal(moments[0], JsonSerializer.Deserialize<SongSpecialMoment>(JsonSerializer.Serialize(moments[0])));
+        Assert.Throws<InvalidOperationException>(() => SpecialMomentEditor.Update(
+            moments, id, "hit", 6, 0.2, sections, 100, leadStart: 7, leadLevel: 0.4));
+        Assert.Throws<InvalidOperationException>(() => SpecialMomentEditor.Update(
+            moments, id, "hit", 6, 0.2, sections, 100, leadStart: 2.5, leadLevel: 1.1));
+    }
+
+    [Fact]
     public void MovingFinalFadeKeepsItsEndAtTheSongEnd()
     {
         SongPreviewSection[] sections = [new(0, 100, "outro", false)];
@@ -358,6 +381,9 @@ public sealed class SongPreviewTests
         var withMoments = valid.Replace("\"source\":", "\"moments\":["
             + JsonSerializer.Serialize(moment) + "],\"moment_revision\":\"revision\",\"source\":");
         Assert.Equal(moment, Assert.Single(SongPreview.Parse(withMoments).Moments!));
+        var invalidLead = moment with { LeadStart = 0.6, LeadLevel = 0.3 };
+        Assert.Throws<JsonException>(() => SongPreview.Parse(valid.Replace("\"source\":", "\"moments\":[" +
+            JsonSerializer.Serialize(invalidLead) + "],\"moment_revision\":\"revision\",\"source\":")));
         Assert.Equal("virtualdj_fluid", SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"virtualdj_fluid\",\"source\":")).GridStatus);
         Assert.Throws<JsonException>(() => SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"invalid-source\",\"source\":")));
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(0, [0.5f], [])));

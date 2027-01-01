@@ -330,6 +330,29 @@ class Engine(
         else:
             self.special_moments = ()
         self.special_moments_enabled = True
+        self._base_flash_t, self._base_flash_s = self.flash_t.copy(), self.flash_s.copy()
+        self._moment_flash_key = None
+        self._moment_flash_ids: set[str] = set()
+        self._moment_flashed_ids: set[str] = set()
+        self._moment_show_ids = {e["id"] for e in rig["elements"]
+                                 if e["kind"] in ("par", "head", "blinder", "strobe", "laser")}
+        self._moment_flash_ids_eligible = set()
+        self._moment_heads = {}
+        for element in rig["elements"]:
+            fixture = fixtures[element["fixture"]]
+            definition = defs[element["fixture"]]
+            attrs = {channel["attr"] for channel in fxlib.channels(definition, fixture["mode"])}
+            if element["kind"] == "head":
+                self._moment_heads[element["id"]] = (
+                    fixture, definition, geometry.position(rig, element, fixture)[2],
+                )
+            if (element["kind"] in ("par", "head", "strobe")
+                    and element["id"] not in self.wheels and element["id"] not in self.wheel_as
+                    and not fxlib.effect_light(definition) and not fxlib.inert(definition)
+                    and not any("laser" in attr for attr in attrs)
+                    and ("white" in attrs or {"red", "green", "blue"} <= attrs
+                         or {"cyan", "magenta", "yellow"} <= attrs)):
+                self._moment_flash_ids_eligible.add(element["id"])
         if self.program == AMBIENCE:
             self._init_ambience(rig)
         elif self.program:
@@ -378,52 +401,109 @@ class Engine(
     # ------------------------------------------------------------ public
 
     def render(self, t: float) -> tuple[int, dict[str, State]]:
+        self._sync_moment_flashes()
         i, states = self._look(t)
-        self._apply_special_moments(t, states)
         self._wheels_play(t, states)
+        self._apply_special_moments(t, states)
         return i, states
 
+    def _sync_moment_flashes(self) -> None:
+        from amadeus.dmx import flashlimit
+
+        # With the opt-in limit, other live effects can flash independently of this timeline.
+        # Do not add another flash whose combined rate cannot be guaranteed.
+        limited = flashlimit.limit(self.rig["safety"]) is not None
+        hz = strobe.flash_hz(self.rig["safety"])
+        key = (self.special_moments_enabled, self.special_moments, limited, hz, self.program)
+        if key == self._moment_flash_key:
+            return
+        self._moment_flash_key = key
+        self.flash_t, self.flash_s = self._base_flash_t, self._base_flash_s
+        self._moment_flash_ids = set()
+        if not self.special_moments_enabled or self.program or limited or hz <= 0:
+            return
+        gap = 1.0 / hz
+        selected = []
+        for moment in self.special_moments:
+            if moment.kind not in ("hit", "prechorus_drop", "final_hit_fade"):
+                continue
+            if not selected or moment.time - selected[-1] >= gap - 1e-9:
+                selected.append(moment.time)
+                self._moment_flash_ids.add(moment.id)
+            elif abs(moment.time - selected[-1]) < 1e-9:
+                self._moment_flash_ids.add(moment.id)
+        kept = [(float(t), float(s)) for t, s in zip(self._base_flash_t, self._base_flash_s)
+                if all(abs(float(t) - moment_time) >= gap - 1e-9 for moment_time in selected)]
+        if kept:
+            self.flash_t = np.array([t for t, _ in kept])
+            self.flash_s = np.array([s for _, s in kept])
+        else:
+            self.flash_t, self.flash_s = np.zeros(0), np.zeros(0)
+
     def _hard_transition_at(self, time: float) -> bool:
-        return self.special_moments_enabled and any(
+        return self.special_moments_enabled and not self.program and any(
             moment.kind == "hard_transition" and abs(moment.time - time) <= 1e-3
             for moment in self.special_moments
         )
 
     def _apply_special_moments(self, t: float, states: dict[str, State]) -> None:
+        self._moment_flashed_ids.clear()
         if not self.special_moments_enabled or not self.special_moments or self.program:
             return
-        hit = 0.0
+        self._sync_moment_flashes()
+        flash = 0.0
         dimmer_scale = 1.0
-        white_scale = 1.0
+        fade_scale = 1.0
         for moment in self.special_moments:
             if moment.kind == "hit":
+                lead = moment.lead_start if moment.lead_start is not None else moment.time
+                level = moment.lead_level if moment.lead_level is not None else 0.3
+                if lead < moment.time and lead <= t < moment.time:
+                    dimmer_scale = min(dimmer_scale, 1.0 - (1.0 - level) * (t - lead) / (moment.time - lead))
                 phase = (t - moment.time) / moment.duration
                 if 0 <= phase < 1:
-                    hit = max(hit, min(1.0, phase / 0.15, (1.0 - phase) / 0.35))
+                    if lead < moment.time:
+                        dimmer_scale = min(dimmer_scale, level + (1.0 - level) * phase)
+                    if moment.id in self._moment_flash_ids:
+                        flash = max(flash, 1.0 - phase)
             elif moment.kind == "prechorus_drop":
                 end = moment.time + moment.duration
                 if moment.time <= t < end:
                     scale = 1.0 - (t - moment.time) / moment.duration
-                    dimmer_scale = min(dimmer_scale, scale)
-                    white_scale = min(white_scale, scale)
+                    fade_scale = min(fade_scale, scale)
+                    if moment.id in self._moment_flash_ids:
+                        flash = max(flash, scale)
                 elif end <= t < moment.release:
-                    dimmer_scale = white_scale = 0.0
-                elif moment.release <= t < moment.release + 0.15:
-                    hit = max(hit, 1.0 - (t - moment.release) / 0.15)
+                    fade_scale = 0.0
             elif moment.kind == "final_hit_fade" and moment.time <= t <= moment.time + moment.duration:
                 phase = (t - moment.time) / moment.duration
-                dimmer_scale = min(dimmer_scale, 1.0 - phase)
-                white_scale = min(white_scale, 1.0 - phase)
-                if phase < 0.15:
-                    hit = max(hit, 1.0 - phase / 0.15)
-        for state in states.values():
+                fade_scale = min(fade_scale, 1.0 - phase)
+                if moment.id in self._moment_flash_ids:
+                    flash = max(flash, 1.0 - phase)
+        dimmer_scale = min(dimmer_scale, fade_scale)
+        for eid in self._moment_show_ids & states.keys():
+            state = states[eid]
             state.dimmer *= dimmer_scale
-            state.white *= white_scale
-            if (hit > 0 and state.strobe_hz <= 0 and state.gate >= 0.999
-                    and (state.dimmer > 0 or state.white > 0)):
-                state.r += (1.0 - state.r) * hit * 0.7
-                state.g += (1.0 - state.g) * hit * 0.7
-                state.b += (1.0 - state.b) * hit * 0.7
+            state.white *= dimmer_scale
+        if flash <= 0:
+            return
+        safe = self.rig["safety"]["master"]
+        for eid in self._moment_flash_ids_eligible & states.keys():
+            state = states[eid]
+            if state.strobe_hz > 0 or state.gate < 0.999 or eid in self.spotlights.invalid:
+                continue
+            if eid in self._moment_heads:
+                fx, definition, height = self._moment_heads[eid]
+                if geometry.in_eye_band(geometry.fk(fx, definition, state.pan, state.tilt), height, self.stage):
+                    continue
+            ceiling = safe
+            if eid in self.spotlights.looks:
+                ceiling *= self.spotlights.looks[eid][2]
+            state.dimmer = max(state.dimmer, ceiling * min(flash, fade_scale))
+            state.r = state.g = state.b = 1.0
+            state.white = 0.0
+            self._moment_flashed_ids.add(eid)
+        self._caps(states)
 
     def _xfade_held(self, i: int, d: Decision) -> dict[str, tuple[float, float]]:
         """The light of phrase i's look before it as phrase i starts (dimmer, white), per fixture: where the old look

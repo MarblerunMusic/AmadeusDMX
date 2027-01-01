@@ -711,7 +711,10 @@ async def run(
                     arc.haze(states, engine, t, period)  # the operator's haze push, with or without music
                     arc.joe(states)  # Uncle Joe: the uplighting stays lit, whatever plays (or nothing)
                     if engine is not None:
-                        engine.spotlights.limit(states, engine.rig["safety"]["master"], engine.decision_at(t)[1])
+                        engine.spotlights.limit(
+                            states, engine.rig["safety"]["master"], engine.decision_at(t)[1],
+                            preserve_color=engine._moment_flashed_ids,
+                        )
                         engine._caps(states)  # (again: nothing the night adds may lift a group past its ceiling)
                     arc.blackout(states)
                     room.light(states, now)

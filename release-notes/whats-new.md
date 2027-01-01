@@ -13,6 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** **Special moments** now flash white into drop and final fades. Hits have an adjustable dimming lead-up with separately draggable start and hit markers.
 - **Windows:** turn **Special moments** on or off for every song during performance; your choice stays on or off until you change it.
 - **Windows:** fixed dragging **Special moments** markers on the song timeline.
 - **Windows:** **DMX** stays active for your selected Set and Rig outside performance, including fixture testing and **Room lights**. Starting or stopping a show hands over the same output; testing and editing another venue cannot take over a running performance.
@@ -170,6 +171,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** **Momentos especiales** ahora comienza las bajadas y los desvanecimientos finales con un destello blanco. Los golpes tienen una preparación de atenuación ajustable con marcadores independientes para el inicio y el golpe.
 - **Windows:** activa o desactiva los **Momentos especiales** para todas las canciones durante la presentación; tu elección se conserva hasta que la cambies.
 - **Windows:** se corrigió el arrastre de marcadores de **Momentos especiales** en la línea de tiempo de la canción.
 - **Windows:** **DMX** sigue activo para tu Set y Rig seleccionados fuera de la presentación, incluidas las pruebas de fixtures y las **Luces de Sala**. Iniciar o detener un show transfiere el mismo control de salida; las pruebas y la edición de otro lugar no pueden tomar el control de una presentación en curso.
