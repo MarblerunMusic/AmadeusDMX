@@ -32,6 +32,7 @@ from amadeus.engine.djspot import DjSpots, without
 from amadeus.engine.fog import FogMixin
 from amadeus.engine.growl import GrowlMixin
 from amadeus.engine.interleave import InterleaveMixin
+from amadeus.engine.landings import LandingsMixin
 from amadeus.engine.lasers import LasersMixin
 from amadeus.engine.lead import LeadMixin
 from amadeus.engine.looks import DROP_DARK_FROM, TERTIARY_WASH_LEVEL, XFADE, LooksMixin
@@ -80,6 +81,7 @@ class Engine(
     MotionMixin,
     RingsMixin,
     InterleaveMixin,
+    LandingsMixin,
     LasersMixin,
     PartyLasersMixin,
     TimecodeMixin,
@@ -357,6 +359,7 @@ class Engine(
             self._init_ambience(rig)
         elif self.program:
             self._init_cinematic(rig)
+        self._init_landings()  # how each drop lands (landings.py); a written show knows its own drops
         self.traj = self._cached_trajectories()
         self._share_motors()
         if self.program == AMBIENCE:
@@ -662,8 +665,7 @@ class Engine(
             gp, gt = self.goals[eid]  # where we tell it to go, a little early
             s.dmx_pan = float(gp[g0] + (gp[g0 + 1] - gp[g0]) * gk)
             s.dmx_tilt = float(gt[g0] + (gt[g0 + 1] - gt[g0]) * gk)
-            # Targets are eye-safe, but the path between them may cross the audience's eye band
-            # (e.g. sky → crowd). Like "blackout by movement" on real heads: dark while crossing.
+            # Safe targets can still have a path through the eye band; keep the beam dark while crossing.
             fx, defn = self.head_fx[j]
             if geometry.in_eye_band(geometry.fk(fx, defn, s.pan, s.tilt), self.head_pos[j][2], self.stage):
                 s.dimmer, s.white = 0.0, 0.0

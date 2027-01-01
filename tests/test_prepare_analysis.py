@@ -56,7 +56,7 @@ def test_cache_only_is_preserved_when_half_time_is_selected(tmp_path, monkeypatc
     song.write_bytes(b"audio")
     for tempo in ("full", "half"):
         (tmp_path / f"{tempo}.npz").touch()
-        (tmp_path / f"{tempo}.json").touch()
+        (tmp_path / f"{tempo}.json").write_text(f'{{"grid": {analysis.GRID}}}')
     monkeypatch.setattr(analysis, "readable_audio", lambda path, cache: song)
     monkeypatch.setattr(analysis, "cache_paths", lambda path, cache, tempo=None:
                         (tmp_path / f"{tempo or 'full'}.npz", tmp_path / f"{tempo or 'full'}.json"))
@@ -65,6 +65,33 @@ def test_cache_only_is_preserved_when_half_time_is_selected(tmp_path, monkeypatc
     monkeypatch.setattr(analysis, "_finish", lambda *args: pytest.fail("offline analysis must not finish genre"))
     result = analysis.analyze(song, cache_dir=tmp_path, verbose=False, cache_only=True)
     assert result.bpm == 70
+
+
+def test_off_tempo_refresh_keeps_cache_and_offline_options(tmp_path, monkeypatch):
+    from tests.synthetic import synthetic_analysis
+
+    original = tmp_path / "song.m4a"
+    decoded = tmp_path / "decoded.wav"
+    npz, metadata = tmp_path / "saved.npz", tmp_path / "saved.json"
+    npz.write_bytes(b"old audio analysis")
+    metadata.write_text("old metadata")
+    monkeypatch.setattr(analysis, "readable_audio", lambda path, cache: decoded)
+    monkeypatch.setattr(analysis, "cache_paths", lambda *args: (npz, metadata))
+    monkeypatch.setattr(analysis, "_load", lambda *args: synthetic_analysis())
+    monkeypatch.setattr(analysis, "_off_tempo", lambda *args: True)
+    progress = lambda *args: None  # noqa: E731
+    real_analyze = analysis.analyze
+
+    def refresh(path, cache, verbose, tempo, **kwargs):
+        assert path == original and cache == tmp_path and not verbose and tempo is None
+        assert kwargs == {"_refresh": True, "cache_only": True, "progress": progress}
+        assert npz.read_bytes() == b"old audio analysis" and metadata.read_text() == "old metadata"
+        raise RuntimeError("refresh failed")
+
+    monkeypatch.setattr(analysis, "analyze", refresh)
+    with pytest.raises(RuntimeError, match="refresh failed"):
+        real_analyze(original, tmp_path, verbose=False, cache_only=True, progress=progress)
+    assert npz.exists() and metadata.exists()
 
 
 @pytest.mark.parametrize("interrupted", [False, True])

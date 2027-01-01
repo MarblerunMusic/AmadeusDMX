@@ -45,6 +45,7 @@ class Deck:
     upcoming: str = ""  # the part it says comes next
     bar_beat: float | None = None  # beats into the bar (0..4) at `received`, by the DJ software's beat grid
     load_generation: str = ""  # unique to this observed deck load, stable across position updates
+    level: tuple[float, float] | None = None  # (position, the deck's sound level there in dB), when it is sent (djay)
 
     def now(self, t: float) -> float:
         """Track position right now: last reported position + time since, at the current playback speed."""

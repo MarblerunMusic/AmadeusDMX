@@ -273,7 +273,6 @@ LOW_CEILING_SWING_DEG = 12.0  # an upward aim under a low ceiling: this much swi
 
 LOW_AIMS = {
     "crowd": {"el": 14, "el_amp": 15, "plane": (3.0, 1.5, 1.9)},  # focus points float above the crowd
-    "stage": {"el": 30, "el_amp": 15, "plane": (-2.5, 1.0, 2.5)},  # up the back wall
 }
 
 
@@ -369,8 +368,8 @@ class MotionMixin:
         ]
 
     def _aim_name(self, name: str, j: int) -> str:
-        """The director's aim for head j, turned by its truss's aim. A head on the floor can't play up the back wall
-        while beams may not point back (the back guard would bend them down into the floor next to it): it plays up.
+        """The director's aim for head j, turned by its truss's aim. A head on the floor never plays up the back
+        wall, with or without the back guard (there it lights nothing but the wall): it plays up.
         Nor does a head standing beside or behind the DJ (totems flanking the booth): aimed back it lights only the
         wall behind the booth, which nobody watches; its beams go up behind the DJ, framing them. A head hung over
         the stage still aims back: from up there it lights the stage floor round the DJ."""
@@ -379,7 +378,7 @@ class MotionMixin:
         if name != "stage":
             return name
         low = geometry.over_ground(self.head_pos[j], self.stage) < LOW_HEAD_M
-        if low and self.stage.get("back_guard", True):
+        if low:
             return "sky"
         dj = getattr(self, "dj_head", None)
         if dj is None:
@@ -388,6 +387,11 @@ class MotionMixin:
         if not hung and float(self.head_pos[j][1]) < float(dj[1]) + STAGE_FRONT_M:
             return "sky"
         return name
+
+    def _plays_back(self, j: int) -> bool:
+        """Whether head j may play back at the stage at all (_aim_name): from the floor, or from beside or behind the
+        DJ, it lights only the wall behind them, also on a rig without the back guard."""
+        return self._aim_name("stage", j) == "stage"
 
     def _fit_aim(self, name: str, head_pos) -> dict:
         """An aim for this head: floor heads aim up over the crowd; outdoors the sky aim reaches higher; an aim up
@@ -633,9 +637,8 @@ class MotionMixin:
                 az += side * 30
                 if (cp := self._cell_place(j)) is not None:
                     el += CURVE_DEG * (2 * cp * cp - 1)
-            out = geometry.direction(az, el)
+            out = self._straight_v(geometry.direction(az, el)[None], j)[0]
 
-        # (the twister turns round the lens by itself; the bed is one sheet: pulled to the lens it would be a cone)
         if j in self.camera_heads and d.movement not in ("twister", "bed"):
             out = towards_camera(head_pos, out, self.camera)
         if d.dynamics == "rise":  # swing up towards the drop
@@ -774,7 +777,8 @@ class MotionMixin:
         """Index of the drop phrase if one starts within the next beat (for moving in black)."""
         if i + 1 in self.drop_idx:
             _, _, period = self.beat_info(t)
-            if 0 < self.plan[i + 1].start - t <= period * PREDROP_BEATS:
+            drop = self.plan[i + 1].start
+            if 0 < drop - t <= period * self.land_lead_beats(drop, PREDROP_BEATS):
                 return i + 1
         return None
 
@@ -845,6 +849,7 @@ class MotionMixin:
                     self.dj_head.tolist(),  # (it also follows the LED wall)
                     self.program,  # a program's head pictures depend on its hits
                     self._program_key(),
+                    self.landings,  # (a sweep into a drop moves the heads)
                     [(p.pickup_kind, round(p.pickup_start, 3)) for p in self.a.phrases if p.pickup_beats],
                     IK_VERSION,
                     [(g["g"], g["k"], g["m"], g["kind"], round(g["gside"], 3)) for g in self.hgroup],  # the sections
@@ -1203,11 +1208,8 @@ class MotionMixin:
                     el = el + CURVE_DEG * (2 * cp * cp - 1)
             elif f == "wave" and role["vside"]:
                 el = el + role["vside"] * 6
-            out = self._direction_v(az, el)
-        # (the twister turns round the lens by itself; the bed is one sheet: pulled to the lens it would be a cone)
-        if row is not None:  # (a row of bars plays as one: no bar leaves its figure for the camera)
-            pass
-        elif j in self.camera_heads and movement not in ("twister", "bed", "interleave"):
+            out = self._straight_v(self._direction_v(az, el), j)
+        if row is None and j in self.camera_heads and movement not in ("twister", "bed", "interleave"):
             out = towards_camera(head_pos, out, self.camera)
         if d.dynamics == "rise":
             progress = np.clip((ts - d.start) / max(d.end - d.start, 1e-6), 0, 1)[:, None]
@@ -1245,6 +1247,13 @@ class MotionMixin:
         low = geometry.over_ground(head_pos, self.stage) < LOW_HEAD_M
         return geometry.throw_v(out, head_pos, self.stage, floor=not low)
 
+    def _straight_v(self, out: np.ndarray, j: int) -> np.ndarray:
+        """Head j's beams mostly straight ahead in a narrow hall, not leaning across it (geometry.straight_v). Not for
+        the figures that cross on purpose (focus, cross, the twister), nor a truss that plays down onto the crowd."""
+        if getattr(self, "truss_aim", None) and self.truss_aim[j] == "down":
+            return out
+        return geometry.straight_v(out, self.head_pos[j], self.stage)
+
     def _into_rig(self, dirs: np.ndarray, j: int) -> int:
         """How many of head j's beams (rows of `dirs`) pass close by another head."""
         v = np.delete(np.asarray(self.head_pos, dtype=float), j, axis=0) - self.head_pos[j]  # (N-1, 3)
@@ -1260,9 +1269,9 @@ class MotionMixin:
             out = geometry.room_safe_v(out, self.head_pos[j], self.stage)
             return self._eye_safe_v(out, self.head_pos[j][2])
         if self.program == AMBIENCE:
-            return self._ambience_head_dirs(ts, j)
+            return self._eye_safe_v(self._ambience_head_dirs(ts, j), self.head_pos[j][2])
         if self.program:  # cinematic, lightshow
-            return self._cinematic_head_dirs(ts, j)
+            return self._eye_safe_v(self._cinematic_head_dirs(ts, j), self.head_pos[j][2])
         out = np.empty((len(ts), 3))
         idx = np.maximum(0, np.searchsorted(self.starts, ts, side="right") - 1)
         _, _, period = self._beat_info_v(ts)
@@ -1294,7 +1303,9 @@ class MotionMixin:
                 if ahead.any():
                     res[ahead] = self._head_dir_v(self.plan[i + 1], t_i[ahead], j)
             out[sel] = res
-        return out
+        starts = {self.plan[i].start: self.plan[i] for i in self.drop_idx}
+        out = self._land_dirs(ts, out, j, lambda t: self._head_dir_v(starts[t], np.array([t]), j))
+        return self._eye_safe_v(out, self.head_pos[j][2])
 
     def _trajectories_fast(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
         dt = 1 / MOTION_FPS

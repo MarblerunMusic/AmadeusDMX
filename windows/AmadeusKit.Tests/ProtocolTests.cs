@@ -149,6 +149,17 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void CameraSettingsRoundTrip()
+    {
+        var stage = new Stage { CameraXM = 3, CameraYM = 8, CameraZM = 1.6, CameraShare = 0.7 };
+        var saved = J.DecodeOrThrow(stage.ToJSON().ToJson(), Stage.From);
+        Assert.Equal(stage.CameraXM, saved.CameraXM);
+        Assert.Equal(stage.CameraYM, saved.CameraYM);
+        Assert.Equal(stage.CameraZM, saved.CameraZM);
+        Assert.Equal(stage.CameraShare, saved.CameraShare);
+    }
+
+    [Fact]
     public void ARaisedStageRoundTripsAndBeamsLandOnIt()
     {
         var st = Stage.From(JSONValue.Parse("""{"width_m": 12, "deck_m": 1.5}""").ToJson().Let(b => J.ParseElement(b)));

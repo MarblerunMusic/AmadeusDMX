@@ -312,45 +312,37 @@ private struct MultiFixtureInspector: View {
 struct HeadGroupSection: View {
     let editor: RigEditorModel
     let ids: Set<String>
-    @State private var draft = ""
-    @State private var draftFor: Set<String> = []  // the heads the name being typed is for
+    @Environment(AppModel.self) private var model
     @FocusState private var typing: Bool
 
-    /// The group these heads share ("" automatic), nil when they differ.
-    private func shared(_ ids: Set<String>) -> String? {
-        let names = Set(ids.map { editor.doc.group($0) ?? "" })
-        return names.count == 1 ? names.first! : nil
+    /// What the empty field says: the automatic group the heads play in goes by its name in the brightness panel.
+    private func prompt(_ current: String?) -> String {
+        guard current != nil else { return "Mixed" }
+        return LightGroup.automatic(ids, in: editor.lightGroups).map { "Automatic (\($0))" } ?? "Automatic"
     }
 
-    /// What was typed, into the heads it was typed for: on Return, and also when the field is left or another
-    /// fixture is picked (a name typed without Return was lost before). A blank over mixed groups changes nothing.
-    private func commit() {
-        let typed = draft.trimmingCharacters(in: .whitespaces)
-        let now = shared(draftFor)
-        guard !draftFor.isEmpty, typed != (now ?? ""), !(now == nil && typed.isEmpty) else { return }
-        editor.setGroup(draftFor, typed)
-    }
-
-    private func load() {
-        draftFor = ids
-        draft = shared(ids) ?? ""
+    /// A group picked from the menu, over whatever was being typed.
+    private func pick(_ name: String?) {
+        editor.setGroup(ids, name)
+        editor.groupDraft.load(ids, group: name)
     }
 
     var body: some View {
-        let current = shared(ids)
+        @Bindable var editor = editor
+        let current = editor.sharedGroup(ids)
         SwiftUI.Section {
             LabeledContent("Group") {
                 HStack(spacing: 4) {
-                    TextField("Group", text: $draft, prompt: Text(current == nil ? "Mixed" : "Automatic"))
+                    TextField("Group", text: $editor.groupDraft.text, prompt: Text(prompt(current)))
                         .labelsHidden()
                         .multilineTextAlignment(.trailing)
                         .focused($typing)
-                        .onSubmit { commit() }
+                        .onSubmit { editor.keepTypedGroup() }
                     Menu {
-                        Button("Automatic") { editor.setGroup(ids, nil) }
+                        Button("Automatic") { pick(nil) }
                         let groups = editor.doc.groupNames
                         if !groups.isEmpty { Divider() }
-                        ForEach(groups, id: \.self) { g in Button(g) { editor.setGroup(ids, g) } }
+                        ForEach(groups, id: \.self) { g in Button(g) { pick(g) } }
                     } label: {
                         Image(systemName: "chevron.up.chevron.down")
                     }
@@ -360,11 +352,17 @@ struct HeadGroupSection: View {
                     .help("Put them in a group already on this rig, or back to Automatic")
                 }
             }
-            .onAppear { load() }
-            .onDisappear { commit() }
-            .onChange(of: typing) { was, now in if was && !now { commit() } }
-            .onChange(of: current) { _, v in if !typing { draft = v ?? "" } }
-            .onChange(of: ids) { commit(); load() }
+            // a name typed without Return is kept when the field is left, another fixture is picked or the rig is saved
+            .onAppear { editor.fillGroup(ids) }
+            .onDisappear { editor.keepTypedGroup() }
+            .onChange(of: typing) { was, now in if was && !now { editor.keepTypedGroup() } }
+            .onChange(of: current) { _, v in editor.groupDraft.follow(ids, group: v) }
+            .onChange(of: ids) { editor.fillGroup(ids) }
+            .task(id: editor.doc) {  // the automatic groups' names, again after every change (a moment after the last one)
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+                await editor.loadGroups(model)
+            }
             if let current, !current.isEmpty {
                 let count = editor.doc.fixtures.filter { !$0.waiting && editor.doc.group($0.id) == current }.count
                 LabeledContent("Heads in it", value: "\(count)")
