@@ -13,6 +13,15 @@ prepared lighting, and check items only after implementation and verification.
 
 ## Checklist
 
+### DJ library integrations
+
+- [x] Browse a local Mixxx library, playlists and crates in the Windows song browser, including preparation and lighting generation for available tracks.
+- [x] Import Mixxx beatgrids without replacing manual song edits or guessing unsupported formats. Mixxx does not identify downbeats, so bar positions are estimated from the first saved beat.
+- [x] Browse local tracks in the djay Pro media library in Windows, and prepare or generate lighting for available files.
+- [x] Browse djay Pro playlists read-only, preserving track order and identifying streamed songs that cannot be prepared.
+- [x] Offer djay Pro as a beatgrid source using Amadeus analysis; djay's beatgrids are not imported.
+- [ ] Port and verify these song-editing features on macOS after the Windows workflow is accepted.
+
 ### 1. Regular and timecode generation
 
 - [x] Replace the timecode checkbox with **Regular show**, **Timecode show**, and **Both regular and timecode shows**.
@@ -113,10 +122,17 @@ prepared lighting, and check items only after implementation and verification.
 - [x] Test rendered output and retain all safety/blackout protections.
   Moments use a versioned SQLite store with optimistic revisions and the song's section-sharing scope.
   Dragging snaps to the displayed beatgrid or valid section boundaries. Overlaps compose deterministically
-  on seeks; hits have separate lead-up and hit markers, with a configurable dimming level (30% by default).
-  Existing hits keep their timing without an automatic lead-up. Hits, pre-chorus drops and final fades use a
+  on seeks; new hits default to a two-beat lead-up (one second if no beatgrid is available), with separate
+  lead-up, hit and flash-end markers and a configurable dimming level (30% by default). Existing hit timings
+  are unchanged. Select moments with click, Shift-click or Ctrl-click; copy or delete the selection, and
+  right-click the lane to paste with relative timing preserved. Hard transitions snap to a section boundary;
+  final fades stay in the last section and end with the song. Invalid pastes leave the timeline unchanged.
+  Hits, pre-chorus drops and final fades use a
   single white flash on compatible show lights, including dark lights; drop fades hold until their independently
-  positioned release and final fades end at black. Room and DJ lights stay separate. Flash-free sets suppress
+  positioned release. Final fades blend from white back to each fixture's show colour in the first 20%,
+  then continue fading to black. The performance timeline marks the displayed song's moments, dimmed when
+  the performance-wide switch is off.
+  Room and DJ lights stay separate. Flash-free sets suppress
   the flash; the opt-in flash limit suppresses additional moment flashes because other live effects have
   independent flash timings. Mechanical color wheels, blinders, effect/laser fixtures and fixtures that are
   already strobing do not receive the forced flash. Fixture brightness, movement and blackout protections remain in force. Hard

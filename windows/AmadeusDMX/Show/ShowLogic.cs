@@ -412,6 +412,11 @@ public static class Timeline
 
     public static IEnumerable<Decision> Drops(Hello h) => h.Phrases.Where(d => d.DropScore >= DropScore);
 
+    public static IEnumerable<(TimelineMoment Moment, double X)> Moments(Hello h, double width) =>
+        h.SpecialMoments.Where(m => double.IsFinite(h.Duration) && h.Duration > 0
+                                    && double.IsFinite(m.Time) && m.Time >= 0 && m.Time <= h.Duration)
+            .Select(m => (m, m.Time / h.Duration * width));
+
     /// What the header says for the phrase under the pointer.
     public static string Describe(Decision d) => d.Source == "astra" ? $"{Formatting.TimeString(d.Start)} · {d["role"]} · {d["heard"]}" :
         L("{0} · {1}{2} · pars {3} + {4} · heads {5} / {6} · {7}", Formatting.TimeString(d.Start), d.Section, d.DropScore >= DropScore ? " ⚡" : "",

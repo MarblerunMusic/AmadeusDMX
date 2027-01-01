@@ -41,12 +41,28 @@ public class WorkspaceTests
         using var t = new TempWorkspace();
         var ws = t.Ws;
         Assert.True(ws.UseVirtualDJBeatgrid());
+        Assert.Equal("virtualdj", ws.BeatgridSource());
         ws.SetVirtualDJBeatgrid(false);
         Assert.False(t.Ws.UseVirtualDJBeatgrid());
         ws.SetVirtualDJBeatgrid(true);
         Assert.True(t.Ws.UseVirtualDJBeatgrid());
+        ws.SetBeatgridSettings(true, "mixxx");
+        Assert.Equal("mixxx", t.Ws.BeatgridSource());
+        ws.SetVirtualDJBeatgrid(false);
+        Assert.False(t.Ws.UseVirtualDJBeatgrid());
+        Assert.Equal("mixxx", t.Ws.BeatgridSource());
+        ws.SetBeatgridSettings(true, "djay");
+        Assert.Equal("djay", t.Ws.BeatgridSource());
+        ws.SetBeatgridSettings(ws.UseVirtualDJBeatgrid(), "mixxx");
+        Assert.True(t.Ws.UseVirtualDJBeatgrid());
+        ws.SetBeatgridSettings(true, "djay");
+        ws.SetVirtualDJBeatgrid(false);
+        Assert.Equal("djay", t.Ws.BeatgridSource());
+        Assert.False(t.Ws.UseVirtualDJBeatgrid());
         t.Write(Path.Combine("config", "beatgrid.json"), """{"lighting":"invalid"}""");
         Assert.Throws<System.Text.Json.JsonException>(() => ws.UseVirtualDJBeatgrid());
+        t.Write(Path.Combine("config", "beatgrid.json"), """{"lighting":"virtualdj","source":"invalid"}""");
+        Assert.Throws<System.Text.Json.JsonException>(() => ws.BeatgridSource());
     }
 
     [Fact]

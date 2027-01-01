@@ -116,7 +116,7 @@ public static class VirtualDJLibrary
                         break;
                     }
             }
-            tracks.Add(Track(reference, DisplayTitle(artist, title), list, relativePlaylist: false));
+            tracks.Add(ResolveTrack(reference, DisplayTitle(artist, title), list.DriveRoot));
         }
         return new VirtualDJContents(tracks);
     }
@@ -139,7 +139,7 @@ public static class VirtualDJLibrary
                 title = DisplayTitle(Field(line, "artist"), Field(line, "title")) ?? title;
             else if (!line.StartsWith('#'))
             {
-                tracks.Add(Track(line, title, list, relativePlaylist: true));
+                tracks.Add(ResolveTrack(line, title, list.DriveRoot, System.IO.Path.GetDirectoryName(list.Path)));
                 title = null;
             }
         }
@@ -180,7 +180,7 @@ public static class VirtualDJLibrary
         return string.IsNullOrEmpty(artist) ? title : $"{artist} - {title}";
     }
 
-    static VirtualDJTrack Track(string reference, string? title, VirtualDJList list, bool relativePlaylist)
+    internal static VirtualDJTrack ResolveTrack(string reference, string? title, string? driveRoot = null, string? playlistDirectory = null)
     {
         reference = reference.Trim();
         var name = string.IsNullOrWhiteSpace(title) ? reference : title;
@@ -193,10 +193,10 @@ public static class VirtualDJLibrary
             string path;
             if (System.IO.Path.IsPathFullyQualified(reference))
                 path = System.IO.Path.GetFullPath(reference);
-            else if (list.DriveRoot is not null && reference.StartsWith('\\') && !reference.StartsWith("\\\\"))
-                path = System.IO.Path.GetFullPath(reference.TrimStart('\\'), list.DriveRoot);
-            else if (relativePlaylist && !System.IO.Path.IsPathRooted(reference))
-                path = System.IO.Path.GetFullPath(reference, System.IO.Path.GetDirectoryName(list.Path)!);
+            else if (driveRoot is not null && reference.StartsWith('\\') && !reference.StartsWith("\\\\"))
+                path = System.IO.Path.GetFullPath(reference.TrimStart('\\'), driveRoot);
+            else if (playlistDirectory is not null && !System.IO.Path.IsPathRooted(reference))
+                path = System.IO.Path.GetFullPath(reference, playlistDirectory);
             else
                 return new VirtualDJTrack(name, reference, null, VirtualDJTrackState.Unresolved);
             if (string.IsNullOrWhiteSpace(title)) name = System.IO.Path.GetFileName(path);

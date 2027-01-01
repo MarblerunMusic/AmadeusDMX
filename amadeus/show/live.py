@@ -660,7 +660,8 @@ async def run(
                     )
                     read = engine.tc_read
                     live_token = shows.settings_token(deck.file)
-                    key = (deck.deck, deck.file, used, id(plan), read is not None, live_token)
+                    moments = getattr(engine, "special_moments", ())
+                    key = (deck.deck, deck.file, used, id(plan), read is not None, live_token, moments)
                     if key != showing:
                         showing = key
                         title = feedlib.track_title(deck.file, deck.deck)
@@ -674,7 +675,7 @@ async def run(
                         engine.surprise = cd  # the night's surprise: the wall uplighters lean in (engine/uplights.py)
                         feed.set_hello(
                             feedlib.hello(a, plan, rig, real, title=title, director=used, countdown=cd, read=read,
-                                          live_token=live_token)
+                                          live_token=live_token, special_moments=moments)
                         )
                         listening.playing(a, None if used == STANDIN else plan)
                         name = Path(deck.file).name or f"{deck.artist} – {deck.title}".strip(" –")

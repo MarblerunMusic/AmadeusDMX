@@ -14,7 +14,7 @@ import numpy as np
 import soundfile as sf
 
 from amadeus import paths, system
-from amadeus.audio import analysis, edits, halftime, special_moments, vdj_grid
+from amadeus.audio import analysis, beatgrid_source, edits, halftime, special_moments
 from amadeus.director.rules import phrase_section
 
 MAX_PEAKS = 16384
@@ -131,7 +131,7 @@ def preview(path: str | Path, cache_dir: Path = paths.CACHE) -> dict:
     before = original.stat()
     source = analysis.readable_audio(original, cache_dir)
     duration, peaks = waveform(source)
-    imported = vdj_grid.find(original, duration)
+    imported = beatgrid_source.find(original, duration)
     sections, automatic, beats, bars = [], [], [], []
     state, error, snapshot = "missing", None, None
     moments, moment_revision, moment_error = [], "", None

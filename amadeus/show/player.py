@@ -85,7 +85,8 @@ async def play(
     engine.surprise = countdown_drop(a, plan)  # the wall uplighters lean in where the wall counts (engine/uplights.py)
     feed.set_hello(
         feedlib.hello(
-            a, plan, rig, real, title=title, director=director, countdown=engine.surprise, read=engine.tc_read
+            a, plan, rig, real, title=title, director=director, countdown=engine.surprise, read=engine.tc_read,
+            special_moments=getattr(engine, "special_moments", ()),
         )
     )
     listening = astra.Listener()  # GPT-6.3 Astra beside our analysis, when switched on: only shown

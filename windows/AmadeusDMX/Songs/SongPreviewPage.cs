@@ -49,6 +49,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     readonly Canvas _gridlines = new() { Height = 230, IsHitTestVisible = false };
     readonly ScrollViewer _scroll = new()
     {
+        IsTabStop = true,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
         VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
         HorizontalScrollMode = ScrollMode.Enabled,
@@ -58,13 +59,18 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     readonly Rectangle _playhead = new() { Width = 2, Height = 216, Fill = Tint.Brush(Tint.Orange), IsHitTestVisible = false };
     readonly TextBlock _momentStatus = UI.Text(L("Special moments are saved with this song."), Font.Caption).Secondary().Wrap();
-    Button? _saveSongButton;
+    Button? _saveSongButton, _copyMomentsButton, _deleteMomentsButton;
     SongPreviewData? _data;
     SongFormState? _state, _confirmed;
     SongSpecialMoment[] _moments = [], _confirmedMoments = [];
     SongEditSnapshot? _snapshot;
     readonly HashSet<int> _selected = [];
     int _anchor = -1;
+    readonly HashSet<string> _selectedMoments = [];
+    readonly List<(string Id, Border Border, Windows.UI.Color Color, bool Marker)> _momentVisuals = [];
+    readonly List<BoundaryHandle> _momentHandles = [];
+    SongSpecialMoment[] _momentClipboard = [];
+    string? _momentAnchor, _hoveredMoment;
     sealed record UndoEntry(SongFormState? Form, SongSpecialMoment[]? Moments);
     readonly Stack<UndoEntry> _undo = [], _redo = [];
     bool _processing, _analysing, _generating, _leaving, _seeking, _saveFailed, _drawing, _drawQueued, _genreLoading;
@@ -210,8 +216,14 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         var future = _lightingPanel.Build();
         _saveSongButton = new Button { Content = L("Save") };
         _saveSongButton.Click += (_, _) => _ = SaveWithDialog();
-        _momentStatus.Tooltip(L("Moments may overlap. White flashes can light dark compatible show fixtures within safety limits. Strobe-free and the flash limit suppress these flashes."));
-        var momentToolbar = UI.HStack(8, _momentStatus.Grow(), _saveSongButton);
+        _copyMomentsButton = UI.Button(L("Copy"), CopyMoments);
+        _copyMomentsButton.Tooltip(L("Copy selected moments (Ctrl+C)"));
+        _deleteMomentsButton = UI.Button(L("Delete"), DeleteSelectedMoments);
+        _deleteMomentsButton.Tooltip(L("Delete selected moments (Delete)"));
+        _momentStatus.Tooltip(L("Moments may overlap. White flashes can light dark compatible show fixtures within safety limits. Strobe-free and the flash limit suppress these flashes.")
+            + " " + L("Click to select moments; Shift-click selects a range and Ctrl-click selects individual moments."));
+        var momentToolbar = UI.HStack(8, _momentStatus.Grow(), _copyMomentsButton, _deleteMomentsButton, _saveSongButton);
+        UpdateMomentControls();
         RefreshLightingPanel();
         _followButton = new ToggleButton { Content = L("Follow playhead"), IsChecked = true }
             .Tooltip(L("Follow the playhead while the song plays. Scrolling or dragging a section boundary pauses following."));
@@ -266,6 +278,21 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         UIElement? keyboardRoot = null;
         KeyEventHandler previewKeyDown = (_, e) =>
         {
+            if (_selectedMoments.Count > 0 && MomentShortcutAvailable())
+            {
+                if (e.OriginalKey == VirtualKey.Delete && !EditorKeys.ControlDown && !EditorKeys.AltDown)
+                {
+                    e.Handled = true;
+                    if (!e.KeyStatus.WasKeyDown) DeleteSelectedMoments();
+                    return;
+                }
+                if (e.OriginalKey == VirtualKey.C && EditorKeys.ControlDown && !EditorKeys.AltDown && !EditorKeys.ShiftDown)
+                {
+                    e.Handled = true;
+                    if (!e.KeyStatus.WasKeyDown) CopyMoments();
+                    return;
+                }
+            }
             if (e.OriginalKey != VirtualKey.Space || EditorKeys.ControlDown || EditorKeys.AltDown || !PlaybackShortcutAvailable()) return;
             e.Handled = true;
             if (e.KeyStatus.WasKeyDown) return;
@@ -474,6 +501,14 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 "virtualdj" => L("Waveform beatgrid: VirtualDJ."),
                 "missing" => L("Waveform beatgrid: Amadeus analysis (no VirtualDJ grid found)."),
                 "virtualdj_fluid" => L("Waveform beatgrid: VirtualDJ (variable tempo)."),
+                "mixxx" => L("Waveform beatgrid: Mixxx. Bar positions are estimated from its first saved beat."),
+                "djay" => L("Waveform beats: Amadeus analysis (djay Pro)."),
+                "mixxx_missing" => L("Waveform beatgrid: Amadeus analysis (no Mixxx grid found)."),
+                "mixxx_unsupported" => L("Waveform beatgrid: Amadeus analysis (this Mixxx grid is not supported yet)."),
+                "mixxx_stale" => L("Waveform beatgrid: Amadeus analysis (the Mixxx file details do not match)."),
+                "mixxx_ambiguous" => L("Waveform beatgrid: Amadeus analysis (multiple Mixxx entries match)."),
+                "mixxx_invalid" => L("Waveform beatgrid: Amadeus analysis (the Mixxx grid is invalid)."),
+                "mixxx_error" => L("Waveform beatgrid: Amadeus analysis (the Mixxx database could not be read)."),
                 "unsupported" => L("Waveform beatgrid: Amadeus analysis (this VirtualDJ grid is not supported yet)."),
                 "stale" => L("Waveform beatgrid: Amadeus analysis (the VirtualDJ file details do not match)."),
                 "ambiguous" => L("Waveform beatgrid: Amadeus analysis (multiple VirtualDJ entries match)."),
@@ -522,8 +557,14 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         if (_timeline.XamlRoot is { } root && FocusManager.GetFocusedElement(root) is { } focused
             && _sectionButtons.Any(section => ReferenceEquals(section.Button, focused)))
             _back?.Focus(FocusState.Programmatic);
+        else if (_timeline.XamlRoot is { } momentRoot && FocusManager.GetFocusedElement(momentRoot) is { } momentFocus
+                 && _momentHandles.Any(handle => ReferenceEquals(handle, momentFocus)))
+            _scroll.Focus(FocusState.Programmatic);
         _timeline.Children.Clear();
         _sectionButtons.Clear();
+        _momentVisuals.Clear();
+        _momentHandles.Clear();
+        _hoveredMoment = null;
         if (_data is not { } data || _scroll.ActualWidth <= 0) return;
         var width = Math.Max(1, _scroll.ActualWidth * _zoom);
         _timeline.Width = width;
@@ -639,37 +680,58 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         {
             if (moment.Kind != "hard_transition")
             {
-                var start = moment.Kind == "hit" ? moment.LeadStart ?? moment.Time : moment.Time;
-                var end = moment.Kind == "prechorus_drop" ? moment.Release ?? moment.Time + moment.Duration
-                    : moment.Time + moment.Duration;
-                var band = new Rectangle
+                var (start, end) = SpecialMomentEditor.Bounds(moment);
+                var band = new Border
                 {
-                    Width = Math.Max(2, (end - start) / data.Duration * width), Height = 22,
-                    Fill = Tint.Brush(MomentTint(moment.Kind), 0.22), IsHitTestVisible = false,
+                    Width = (end - start) / data.Duration * width, Height = 22,
+                    Background = Tint.Brush(MomentTint(moment.Kind), 0.22),
+                };
+                TrackMomentVisual(moment.Id, band, MomentTint(moment.Kind), false);
+                band.PointerPressed += (_, e) =>
+                {
+                    if (!CanEditMoments() || !e.GetCurrentPoint(band).Properties.IsLeftButtonPressed) return;
+                    SelectMoment(moment.Id, EditorKeys.ShiftDown, EditorKeys.ControlDown);
+                    _scroll.Focus(FocusState.Programmatic);
+                    e.Handled = true;
+                };
+                band.ContextRequested += (_, e) =>
+                {
+                    if (!CanEditMoments()) return;
+                    var position = e.TryGetPosition(_timeline, out var where)
+                        ? Math.Clamp(where.X / width * data.Duration, 0, data.Duration) : start;
+                    ShowMomentMenu(band, e.TryGetPosition(band, out var local) ? local : default, position, moment.Id);
+                    e.Handled = true;
                 };
                 Canvas.SetLeft(band, start / data.Duration * width);
                 Canvas.SetTop(band, 195);
                 _timeline.Children.Add(band);
             }
+        }
+        foreach (var moment in _moments)
+        {
             void AddMarker(double position, string handle, string title)
             {
+                var face = new Border
+                {
+                    Background = Tint.Brush(MomentTint(moment.Kind)),
+                    Child = new TextBlock
+                    {
+                        Text = moment.Kind == "hard_transition" ? "│" : handle == "end" && moment.Kind == "hit" ? "■" : "●",
+                        FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
+                    },
+                };
                 var marker = new BoundaryHandle
                 {
                     Width = 14, Height = moment.Kind is "prechorus_drop" or "hit" ? 14 : 26,
-                    IsTabStop = true,
-                    Content = new Border
-                    {
-                        Background = Tint.Brush(MomentTint(moment.Kind)),
-                        Child = new TextBlock
-                        {
-                            Text = moment.Kind == "hard_transition" ? "│" : "●",
-                            FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center,
-                            VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
-                        },
-                    },
+                    IsTabStop = true, Content = face,
                 };
+                _momentHandles.Add(marker);
+                TrackMomentVisual(moment.Id, face, MomentTint(moment.Kind), true);
                 var label = L("{0} at {1}", title, TimeSpan.FromSeconds(position).ToString(@"m\:ss\.f"));
-                marker.Tooltip(L("{0}. Drag to move; beat-aligned moments snap to the displayed beatgrid, and section transitions snap to section boundaries. Right-click to edit or delete.", label));
+                marker.Tooltip(moment.Kind == "hit" && handle == "end"
+                    ? L("{0}. Drag to adjust the hit's fade end. Right-click to edit or delete.", label)
+                    : L("{0}. Drag to move; beat-aligned moments snap to the displayed beatgrid, and section transitions snap to section boundaries. Right-click to edit or delete.", label));
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(marker,
                     L("{0}. {1}. Drag to move; right-click to edit or delete.", L("Special moment"), label));
                 marker.PointerPressed += (_, e) => BeginMomentDrag(moment.Id, handle, marker, e);
@@ -682,29 +744,31 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
                 marker.Tapped += (_, e) => e.Handled = true;
                 marker.ContextRequested += (_, e) =>
                 {
-                    var menu = UI.Menu(
-                        UI.Item(L("Edit moment…"), () => EditMoment(moment.Id)),
-                        UI.Item(L("Delete moment"), () => DeleteMoment(moment.Id)));
-                    TrackMomentMenu(menu);
-                    if (e.TryGetPosition(marker, out var where)) menu.ShowAt(marker, where);
-                    else menu.ShowAt(marker);
+                    if (!CanEditMoments()) return;
+                    var at = e.TryGetPosition(_timeline, out var where)
+                        ? Math.Clamp(where.X / width * data.Duration, 0, data.Duration) : position;
+                    ShowMomentMenu(marker, e.TryGetPosition(marker, out var local) ? local : default, at, moment.Id);
                     e.Handled = true;
                 };
                 Canvas.SetLeft(marker, position / data.Duration * width - marker.Width / 2);
                 Canvas.SetTop(marker, moment.Kind == "prechorus_drop"
                     ? handle == "start" ? 190 : handle == "end" ? 205 : 220
-                    : moment.Kind == "hit" ? handle == "lead" ? 194 : 213 : 198);
+                    : moment.Kind == "hit" ? handle == "lead" ? 190 : handle == "start" ? 205 : 220 : 198);
                 _timeline.Children.Add(marker);
             }
             AddMarker(moment.Time, "start", moment.Kind == "prechorus_drop" ? L("Fade start") : MomentName(moment.Kind));
             if (moment.Kind == "hit")
+            {
                 AddMarker(moment.LeadStart ?? moment.Time, "lead", L("Hit lead-up start"));
+                AddMarker(moment.Time + moment.Duration, "end", L("Hit fade end"));
+            }
             if (moment.Kind == "prechorus_drop")
             {
                 AddMarker(moment.Time + moment.Duration, "end", L("Fade end"));
                 AddMarker(moment.Release ?? moment.Time + moment.Duration, "release", L("Release"));
             }
         }
+        RefreshMomentVisuals();
         Canvas.SetTop(_playhead, 20);
         _timeline.Children.Add(_playhead);
         MovePlayhead();
@@ -713,6 +777,10 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     void SelectSection(int index, bool shift)
     {
         if (_analysing || _processing || _leaving || _snapshot is null || _state is null) return;
+        _selectedMoments.Clear();
+        _momentAnchor = null;
+        RefreshMomentVisuals();
+        UpdateMomentControls();
         if (!shift || _anchor < 0)
         {
             _selected.Clear();
@@ -782,14 +850,60 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             data.Beats, [index], time));
     }
 
-    void ShowMomentMenu(FrameworkElement target, Windows.Foundation.Point where, double position)
+    void TrackMomentVisual(string id, Border visual, Windows.UI.Color color, bool marker)
+    {
+        _momentVisuals.Add((id, visual, color, marker));
+        visual.PointerEntered += (_, _) => { _hoveredMoment = id; RefreshMomentVisuals(); };
+        visual.PointerExited += (_, _) =>
+        {
+            if (_hoveredMoment == id) { _hoveredMoment = null; RefreshMomentVisuals(); }
+        };
+    }
+
+    void RefreshMomentVisuals()
+    {
+        foreach (var (id, visual, color, marker) in _momentVisuals)
+        {
+            var selected = _selectedMoments.Contains(id);
+            var hover = _hoveredMoment == id;
+            var mix = hover ? 0.45 : 0;
+            var mixed = selected ? Windows.UI.Color.FromArgb(255, 150, 200, 255) : Windows.UI.Color.FromArgb(255,
+                (byte)(color.R + (255 - color.R) * mix),
+                (byte)(color.G + (255 - color.G) * mix),
+                (byte)(color.B + (255 - color.B) * mix));
+            visual.Background = Tint.Brush(mixed, marker ? 1 : selected ? 0.8 : hover ? 0.65 : 0.22);
+        }
+    }
+
+    void SelectMoment(string id, bool shift, bool control)
+    {
+        if (!CanEditMoments() || _moments.All(moment => moment.Id != id)) return;
+        _momentAnchor = SpecialMomentEditor.Select(_moments, _selectedMoments, _momentAnchor, id, shift, control);
+        RefreshMomentVisuals();
+        UpdateMomentControls();
+    }
+
+    void ShowMomentMenu(FrameworkElement target, Windows.Foundation.Point where, double position, string? id = null)
     {
         if (!CanEditMoments()) return;
+        if (id is not null && !_selectedMoments.Contains(id)) SelectMoment(id, false, false);
+        var paste = UI.Item(L("Paste moments"), () => PasteMoments(position));
+        paste.IsEnabled = _momentClipboard.Length > 0;
         var menu = UI.Menu(
+            paste,
+            new MenuFlyoutSeparator(),
             UI.Item(MomentName("hit"), () => AddMoment("hit", position)),
             UI.Item(MomentName("prechorus_drop"), () => AddMoment("prechorus_drop", position)),
             UI.Item(MomentName("final_hit_fade"), () => AddMoment("final_hit_fade", position)),
             UI.Item(MomentName("hard_transition"), () => AddMoment("hard_transition", position)));
+        if (id is not null)
+        {
+            menu.Items.Insert(0, UI.Item(L("Edit moment…"), () => EditMoment(id)));
+            menu.Items.Insert(1, UI.Item(L("Copy selected moments"), CopyMoments));
+            menu.Items.Insert(2, UI.Item(_selectedMoments.Count == 1 ? L("Delete moment") : L("Delete selected moments"),
+                DeleteSelectedMoments));
+            menu.Items.Insert(3, new MenuFlyoutSeparator());
+        }
         TrackMomentMenu(menu);
         menu.ShowAt(target, where);
     }
@@ -852,7 +966,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         try
         {
             var next = SpecialMomentEditor.Add(_moments, kind, time, duration, state.Sections, data.Duration,
-                kind == "prechorus_drop" ? Math.Min(data.Duration, time + duration + 1) : null);
+                kind == "prechorus_drop" ? Math.Min(data.Duration, time + duration + 1) : null, data.Beats);
             SetMoments(next, record: true);
         }
         catch (InvalidOperationException e) { _momentStatus.Text = L("Could not add the special moment: {0}", L(e.Message)); }
@@ -919,7 +1033,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         var leadStart = new NumberBox
         {
             Header = L("Hit lead-up start (seconds)"),
-            Value = moment.Kind == "hit" ? moment.LeadStart ?? moment.Time : Math.Max(0, moment.Time - 2),
+            Value = moment.Kind == "hit" ? moment.LeadStart ?? moment.Time : SpecialMomentEditor.HitLeadStart(moment.Time, data.Beats),
             Minimum = 0, Maximum = data.Duration, SmallChange = 0.1,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
         };
@@ -972,15 +1086,46 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         catch (InvalidOperationException e) { _momentStatus.Text = L("Could not edit the special moment: {0}", L(e.Message)); }
     }
 
-    void DeleteMoment(string id)
+    void CopyMoments()
     {
-        if (!CanEditMoments()) return;
-        try { SetMoments(SpecialMomentEditor.Delete(_moments, id), record: true); }
+        if (!CanEditMoments() || _selectedMoments.Count == 0) return;
+        _momentClipboard = _moments.Where(moment => _selectedMoments.Contains(moment.Id)).ToArray();
+        _momentStatus.Text = L("{0} moments copied. Right-click the timeline to paste.", _momentClipboard.Length);
+    }
+
+    void PasteMoments(double position)
+    {
+        if (!CanEditMoments() || _data is not { } data || _state is not { } state) return;
+        try
+        {
+            var (next, added) = SpecialMomentEditor.Paste(_moments, _momentClipboard, position, state.Sections, data.Duration);
+            SetMoments(next, record: true);
+            _selectedMoments.Clear();
+            _selectedMoments.UnionWith(added);
+            _momentAnchor = added[0];
+            RefreshMomentVisuals();
+            UpdateMomentControls();
+            var actual = next.Where(moment => added.Contains(moment.Id))
+                .Min(moment => SpecialMomentEditor.Bounds(moment).Start);
+            if (Math.Abs(actual - position) > 0.001)
+                _momentStatus.Text = L("Pasted at the nearest section boundary. Save your changes.");
+        }
+        catch (InvalidOperationException e) { _momentStatus.Text = L("Could not paste moments: {0}", L(e.Message)); }
+    }
+
+    void DeleteSelectedMoments()
+    {
+        if (!CanEditMoments() || _selectedMoments.Count == 0) return;
+        try { SetMoments(SpecialMomentEditor.Delete(_moments, _selectedMoments), record: true); }
         catch (InvalidOperationException e) { _momentStatus.Text = L("Could not delete the special moment: {0}", L(e.Message)); }
     }
 
     void UpdateMomentControls()
     {
+        _selectedMoments.IntersectWith(_moments.Select(moment => moment.Id));
+        if (_momentAnchor is not null && _moments.All(moment => moment.Id != _momentAnchor)) _momentAnchor = null;
+        if (_copyMomentsButton is not null) _copyMomentsButton.IsEnabled = CanEditMoments() && _selectedMoments.Count > 0;
+        if (_deleteMomentsButton is not null) _deleteMomentsButton.IsEnabled = CanEditMoments() && _selectedMoments.Count > 0;
         if (_saveSongButton is not null) _saveSongButton.IsEnabled = _snapshot is not null
             && !_processing && !_analysing && !_leaving && RequiresDirtyPrompt();
         if (_data?.MomentError is not null) return;
@@ -2326,6 +2471,8 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             return;
         SetFollow(false);
         if (!marker.CapturePointer(e.Pointer)) return;
+        SelectMoment(id, EditorKeys.ShiftDown, EditorKeys.ControlDown);
+        marker.Focus(FocusState.Pointer);
         _dragMomentId = id;
         _dragMomentHandle = handle;
         var moment = _moments.First(moment => moment.Id == id);
@@ -2512,6 +2659,16 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             if (focused is TextBox or RichEditBox or PasswordBox or NumberBox or AutoSuggestBox or ContentDialog
                 or MenuFlyoutPresenter or FlyoutPresenter or ComboBoxItem or ComboBox { IsDropDownOpen: true }) return false;
         return true;
+    }
+
+    bool MomentShortcutAvailable()
+    {
+        if (!CanEditMoments() || !PlaybackShortcutAvailable() || _timeline.XamlRoot is not { } root) return false;
+        for (var focused = FocusManager.GetFocusedElement(root) as DependencyObject;
+             focused is not null; focused = VisualTreeHelper.GetParent(focused))
+            if (ReferenceEquals(focused, _scroll) || ReferenceEquals(focused, _copyMomentsButton)
+                || ReferenceEquals(focused, _deleteMomentsButton)) return true;
+        return false;
     }
 
     void PlaybackWithoutFocus(KeyboardAcceleratorInvokedEventArgs e, bool start)

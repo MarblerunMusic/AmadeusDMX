@@ -134,19 +134,19 @@ def _parts(a, d, partly):
 
 def _configure_analysis(wav: Path, director: str, a, style_genre=None):
     """Apply the lighting grid and style without reading or generating a plan."""
-    from amadeus.audio import vdj_grid
+    from amadeus.audio import beatgrid_source, vdj_grid
 
     a = vdj_grid.detected(a)
     if vdj_grid.lighting_enabled():
-        imported = vdj_grid.find(Path(wav), a.duration)
+        imported = beatgrid_source.find(Path(wav), a.duration)
         if imported.grid is not None:
             try:
                 a = vdj_grid.for_lighting(a, imported.grid)
-                print("  Lighting beatgrid: VirtualDJ", flush=True)
+                print(f"  Lighting beatgrid: {'Mixxx' if imported.status == 'mixxx' else 'VirtualDJ'}", flush=True)
             except ValueError as exc:
-                print(f"  VirtualDJ beatgrid unavailable: {exc}; using Amadeus analysis", flush=True)
-        elif imported.status != "missing":
-            print(f"  VirtualDJ beatgrid unavailable ({imported.status}); using Amadeus analysis", flush=True)
+                print(f"  DJ beatgrid unavailable: {exc}; using Amadeus analysis", flush=True)
+        elif imported.status not in ("missing", "mixxx_missing", "djay"):
+            print(f"  DJ beatgrid unavailable ({imported.status}); using Amadeus analysis", flush=True)
     if director in (LIGHTSHOW, TIMECODE):
         if a.hits is None:
             from amadeus.audio import hits

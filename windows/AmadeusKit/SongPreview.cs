@@ -325,7 +325,8 @@ public static class SongPreview
             || data.Bars.Any(b => b < 0 || b >= data.Beats.Length)
             || data.Bars.Zip(data.Bars.Skip(1), (a, b) => a >= b).Any(invalid => invalid)
             || data.Form is not ("missing" or "ready" or "error")
-            || data.GridStatus is not ("virtualdj" or "virtualdj_fluid" or "missing" or "unsupported" or "stale" or "invalid" or "ambiguous" or "error")
+            || data.GridStatus is not ("virtualdj" or "virtualdj_fluid" or "missing" or "unsupported" or "stale" or "invalid" or "ambiguous" or "error"
+                or "mixxx" or "mixxx_missing" or "mixxx_unsupported" or "mixxx_stale" or "mixxx_invalid" or "mixxx_ambiguous" or "mixxx_error" or "djay")
             || data.Form == "ready" && !ValidSnapshot(data.Snapshot)
             || data.Moments is { Length: > SpecialMomentEditor.MaximumMoments }
             || data.Moments is not null && data.Moments.Any(moment => moment is null

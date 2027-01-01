@@ -255,7 +255,7 @@ public sealed class SongPreviewTests
         SongPreviewSection[] sections = [new(0, 100, "intro", false)];
         var moments = SpecialMomentEditor.Add([], "hit", 5, 0.2, sections, 100);
         var id = moments[0].Id;
-        Assert.Equal(3, moments[0].LeadStart);
+        Assert.Equal(4, moments[0].LeadStart);
         Assert.Equal(0.3, moments[0].LeadLevel);
         moments = SpecialMomentEditor.Move(moments, id, 2.8, [2.5, 3.5], sections, 100, "lead");
         Assert.Equal(2.5, moments[0].LeadStart);
@@ -270,6 +270,90 @@ public sealed class SongPreviewTests
             moments, id, "hit", 6, 0.2, sections, 100, leadStart: 7, leadLevel: 0.4));
         Assert.Throws<InvalidOperationException>(() => SpecialMomentEditor.Update(
             moments, id, "hit", 6, 0.2, sections, 100, leadStart: 2.5, leadLevel: 1.1));
+    }
+
+    [Fact]
+    public void NewHitLeadUpUsesTwoBeatsIncludingVariableTempoAndGridEdges()
+    {
+        SongPreviewSection[] sections = [new(0, 100, "intro", false)];
+        var hit = SpecialMomentEditor.Add([], "hit", 2.2, 0.2, sections, 100,
+            beats: [0, 0.5, 1.1, 1.8, 2.6])[0];
+        Assert.Equal(0.8, hit.LeadStart!.Value, 6);
+        Assert.Equal(8, SpecialMomentEditor.HitLeadStart(9, [10, 10.5, 11]), 6);
+        Assert.Equal(11, SpecialMomentEditor.HitLeadStart(12, [10, 10.5, 11]), 6);
+        Assert.Equal(0, SpecialMomentEditor.HitLeadStart(0.3, [0, 0.5, 1]), 6);
+        Assert.Equal(4, SpecialMomentEditor.HitLeadStart(5, []), 6);
+    }
+
+    [Fact]
+    public void MomentSelectionSupportsRangesAndIndividualToggles()
+    {
+        var moments = Enumerable.Range(1, 4)
+            .Select(time => new SongSpecialMoment(Guid.NewGuid().ToString(), "hit", time, 0.2)).ToArray();
+        HashSet<string> selected = [];
+        var anchor = SpecialMomentEditor.Select(moments, selected, null, moments[0].Id, false, false);
+        anchor = SpecialMomentEditor.Select(moments, selected, anchor, moments[2].Id, true, false);
+        Assert.True(selected.SetEquals(moments.Take(3).Select(moment => moment.Id)));
+        anchor = SpecialMomentEditor.Select(moments, selected, anchor, moments[1].Id, false, true);
+        Assert.True(selected.SetEquals([moments[0].Id, moments[2].Id]));
+        SpecialMomentEditor.Select(moments, selected, anchor, moments[3].Id, true, true);
+        Assert.True(selected.SetEquals(moments.Select(moment => moment.Id)));
+        Assert.Throws<InvalidOperationException>(() =>
+            SpecialMomentEditor.Select(moments, selected, anchor, Guid.NewGuid().ToString(), false, false));
+    }
+
+    [Fact]
+    public void HitEndMarkerTracksTheActualFlashEnd()
+    {
+        SongPreviewSection[] sections = [new(0, 100, "intro", false)];
+        var hit = new SongSpecialMoment(Guid.NewGuid().ToString(), "hit", 5, 0.2, LeadStart: 4, LeadLevel: 0.3);
+        Assert.Equal((4.0, 5.2), SpecialMomentEditor.Bounds(hit));
+        var moved = SpecialMomentEditor.Move([hit], hit.Id, 5.8, [], sections, 100, "end")[0];
+        Assert.Equal(5, moved.Time);
+        Assert.Equal(4, moved.LeadStart);
+        Assert.Equal(5.8, SpecialMomentEditor.Bounds(moved).End, 6);
+        Assert.Equal(0.2, SpecialMomentEditor.Move([hit], hit.Id, 5.2, [5, 5.5], sections, 100, "end")[0].Duration, 6);
+        Assert.Equal(0.05, SpecialMomentEditor.Move([hit], hit.Id, 5, [], sections, 100, "end")[0].Duration, 6);
+        Assert.Equal(2, SpecialMomentEditor.Move([hit], hit.Id, 30, [], sections, 100, "end")[0].Duration, 6);
+    }
+
+    [Fact]
+    public void CopyAndPastePreservesRelativeTimingAndUsesNewIds()
+    {
+        SongPreviewSection[] sections = [new(0, 100, "intro", false)];
+        var hit = new SongSpecialMoment(Guid.NewGuid().ToString(), "hit", 10, 0.2, LeadStart: 9, LeadLevel: 0.4);
+        var drop = new SongSpecialMoment(Guid.NewGuid().ToString(), "prechorus_drop", 12, 2, Release: 15);
+        var (pasted, ids) = SpecialMomentEditor.Paste([hit, drop], [hit, drop], 20, sections, 100);
+        Assert.Equal(4, pasted.Length);
+        Assert.Equal(2, ids.Distinct().Count());
+        var copyHit = Assert.Single(pasted, moment => moment.Id == ids[0]);
+        var copyDrop = Assert.Single(pasted, moment => moment.Id == ids[1]);
+        Assert.Equal((20.0, 21.2), SpecialMomentEditor.Bounds(copyHit));
+        Assert.Equal(21, copyHit.Time);
+        Assert.Equal(0.4, copyHit.LeadLevel);
+        Assert.Equal(23, copyDrop.Time);
+        Assert.Equal(26, copyDrop.Release);
+        Assert.DoesNotContain(ids, id => id == hit.Id || id == drop.Id);
+        var remaining = SpecialMomentEditor.Delete(pasted, ids.ToHashSet());
+        Assert.Equal(new[] { hit, drop }, remaining);
+        Assert.Throws<InvalidOperationException>(() =>
+            SpecialMomentEditor.Paste([hit, drop], [hit, drop], 99, sections, 100));
+        Assert.Throws<InvalidOperationException>(() => SpecialMomentEditor.Delete([hit], ids.ToHashSet()));
+    }
+
+    [Fact]
+    public void PastedTransitionsSnapAndFinalFadesRemainInTheLastSection()
+    {
+        SongPreviewSection[] sections = [new(0, 80, "verse", false), new(80, 100, "chorus", false)];
+        var hard = new SongSpecialMoment(Guid.NewGuid().ToString(), "hard_transition", 80, 0);
+        var (pastedHard, hardIds) = SpecialMomentEditor.Paste([hard], [hard], 79.9, sections, 100);
+        Assert.Equal(80, pastedHard.Single(moment => moment.Id == hardIds[0]).Time);
+        var fade = new SongSpecialMoment(Guid.NewGuid().ToString(), "final_hit_fade", 95, 5);
+        var (pastedFade, fadeIds) = SpecialMomentEditor.Paste([fade], [fade], 90, sections, 100);
+        var copy = pastedFade.Single(moment => moment.Id == fadeIds[0]);
+        Assert.Equal(90, copy.Time);
+        Assert.Equal(10, copy.Duration);
+        Assert.Throws<InvalidOperationException>(() => SpecialMomentEditor.Paste([fade], [fade], 70, sections, 100));
     }
 
     [Fact]
@@ -385,6 +469,8 @@ public sealed class SongPreviewTests
         Assert.Throws<JsonException>(() => SongPreview.Parse(valid.Replace("\"source\":", "\"moments\":[" +
             JsonSerializer.Serialize(invalidLead) + "],\"moment_revision\":\"revision\",\"source\":")));
         Assert.Equal("virtualdj_fluid", SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"virtualdj_fluid\",\"source\":")).GridStatus);
+        Assert.Equal("mixxx", SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"mixxx\",\"source\":")).GridStatus);
+        Assert.Equal("djay", SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"djay\",\"source\":")).GridStatus);
         Assert.Throws<JsonException>(() => SongPreview.Parse(valid.Replace("\"source\":", "\"grid_status\":\"invalid-source\",\"source\":")));
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(0, [0.5f], [])));
         Assert.Throws<JsonException>(() => SongPreview.Parse(Preview(2, [1.5f], [])));

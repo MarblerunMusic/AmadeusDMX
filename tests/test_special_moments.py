@@ -396,6 +396,88 @@ def test_final_fade_stays_within_master_and_reaches_black(rendered_show):
                for state in faded.render(analysis.duration - 1e-6)[1].values())
 
 
+def test_final_fade_returns_to_each_fixtures_show_colour_in_dmx(rendered_show):
+    from amadeus.library import fixtures
+
+    analysis, rig, plan, sections = rendered_show
+    start = analysis.duration - 2
+    engine = Engine(analysis, plan, rig, special_moments=[_moment("final_hit_fade", start, 2)],
+                    special_moment_sections=sections)
+    fixture = next(f for f in rig["fixtures"] if f["id"] == "compar1")
+    ids = [e["id"] for e in rig["elements"] if e["fixture"] == fixture["id"]]
+    assert set(ids) <= engine._moment_flash_ids_eligible
+    colours = [(1.0, 1.0, 0.0), (0.5, 0.0, 1.0)]
+
+    def output(time):
+        states = {eid: State(dimmer=0.3, r=colours[i % 2][0], g=colours[i % 2][1], b=colours[i % 2][2])
+                  for i, eid in enumerate(ids)}
+        engine._apply_special_moments(time, states)
+        buf = bytearray(512)
+        fixtures.patch(buf, fixture, states, limit=1)
+        return states, list(buf[fixture["address"] - 1:fixture["address"] + 11])
+
+    peak, peak_dmx = output(start)
+    early, _ = output(start + 0.2)
+    coloured, _ = output(start + 0.4)
+    middle, middle_dmx = output(start + 1)
+    end, end_dmx = output(analysis.duration)
+    assert all((state.r, state.g, state.b) == (1, 1, 1) for state in peak.values())
+    assert peak_dmx == [128] * 12
+    assert (early[ids[0]].r, early[ids[0]].g, early[ids[0]].b) == pytest.approx((1, 1, 0.5))
+    assert (early[ids[1]].r, early[ids[1]].g, early[ids[1]].b) == pytest.approx((0.75, 0.5, 1))
+    for i, eid in enumerate(ids):
+        assert (coloured[eid].r, coloured[eid].g, coloured[eid].b) == pytest.approx(colours[i % 2])
+    assert [(middle[eid].r, middle[eid].g, middle[eid].b) for eid in ids] == [colours[i % 2] for i in range(len(ids))]
+    assert middle_dmx == [64, 64, 0, 32, 0, 64] * 2
+    assert [(end[eid].r, end[eid].g, end[eid].b) for eid in ids] == [colours[i % 2] for i in range(len(ids))]
+    assert end_dmx == [0] * 12
+
+
+@pytest.mark.parametrize("safety", [{"strobe_free": True}, {"limit_flashes": True, "max_flash_hz": 4}])
+def test_final_fade_does_not_change_colour_when_flashes_are_suppressed(rendered_show, safety):
+    analysis, rig, plan, sections = rendered_show
+    rig["safety"].update(safety)
+    start = analysis.duration - 2
+    engine = Engine(analysis, plan, rig, special_moments=[_moment("final_hit_fade", start, 2)],
+                    special_moment_sections=sections)
+    eid = next(iter(engine._moment_flash_ids_eligible))
+    states = {eid: State(dimmer=0.4, r=0.8, g=0.2, b=0.6)}
+    engine._apply_special_moments(start + 1, states)
+    assert (states[eid].r, states[eid].g, states[eid].b) == (0.8, 0.2, 0.6)
+    assert states[eid].dimmer == pytest.approx(0.2)
+
+
+def test_overlapping_hit_stays_white_until_its_flash_ends(rendered_show):
+    analysis, rig, plan, sections = rendered_show
+    start = analysis.duration - 2
+    final = _moment("final_hit_fade", start, 2)
+    hit = {**_moment("hit", start, 1), "id": "7c1996e8-968c-4b6e-a113-c35188476cba"}
+    engine = Engine(analysis, plan, rig, special_moments=[final, hit], special_moment_sections=sections)
+    eid = next(iter(engine._moment_flash_ids_eligible))
+    states = {eid: State(dimmer=0.4, r=1, g=0, b=0)}
+    engine._apply_special_moments(start + 0.5, states)
+    assert (states[eid].r, states[eid].g, states[eid].b) == (1, 1, 1)
+    states = {eid: State(dimmer=0.4, r=1, g=0, b=0)}
+    engine._apply_special_moments(start + 1.5, states)
+    assert (states[eid].r, states[eid].g, states[eid].b) == (1, 0, 0)
+
+
+def test_feed_announces_playing_moments_even_when_their_switch_is_off(rendered_show):
+    from amadeus.show import feed
+
+    analysis, rig, plan, sections = rendered_show
+    hit = _moment("hit", 5, 0.2)
+    final = {**_moment("final_hit_fade", analysis.duration - 2, 2),
+             "id": "7c1996e8-968c-4b6e-a113-c35188476cba"}
+    engine = Engine(analysis, plan, rig, special_moments=[hit, final], special_moment_sections=sections)
+    engine.special_moments_enabled = False
+    message = json.loads(feed.hello(analysis, plan, rig, None, title="song", director="rules",
+                                    special_moments=engine.special_moments))
+    assert message["special_moments"] == [{"kind": "hit", "time": 5},
+                                           {"kind": "final_hit_fade", "time": analysis.duration - 2}]
+    assert json.loads(feed.hello(analysis, plan, rig, None, title="song", director="rules"))["special_moments"] == []
+
+
 def test_final_fade_uses_song_sections_not_the_last_director_phrase(rendered_show):
     analysis, rig, plan, _ = rendered_show
     length = min(20, analysis.duration)

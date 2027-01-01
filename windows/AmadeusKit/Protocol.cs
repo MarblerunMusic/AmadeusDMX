@@ -433,6 +433,11 @@ public sealed class Decision
     public string this[string key] => Fields.GetValueOrDefault(key)?.Text ?? "–";
 }
 
+public sealed record TimelineMoment(string Kind, double Time)
+{
+    public static TimelineMoment From(JsonElement c) => new(J.Req(c, "kind", J.String), J.Req(c, "time", J.Double));
+}
+
 public sealed partial class Hello
 {
     public string Track { get; init; } = "";
@@ -467,6 +472,7 @@ public sealed partial class Hello
     public string Style { get; init; } = "";
     public IReadOnlyList<string> Genres { get; init; } = [];
     public IReadOnlyList<SongLightingField> LightingFields { get; init; } = [];
+    public IReadOnlyList<TimelineMoment> SpecialMoments { get; init; } = [];
     public string LiveToken { get; init; } = "";
     /// The pictures on the heads' gobo wheels; a frame's `gobo` points into this list.
     public IReadOnlyList<GoboPicture> Gobos { get; init; } = [];
@@ -493,6 +499,7 @@ public sealed partial class Hello
         Genres = J.Ref(c, "genres", J.ArrayOf(J.String)) ?? [],
         LightingFields = J.Ref(c, "lighting_fields", J.ArrayOf(e =>
             new SongLightingField(J.Req(e, "name", J.String), J.Req(e, "choices", J.ArrayOf(J.String))))) ?? [],
+        SpecialMoments = J.Try(() => J.Ref(c, "special_moments", J.ArrayOf(TimelineMoment.From))) ?? [],
         Program = J.Try(() => J.Ref(c, "program", J.String)) ?? "",
         Style = J.Try(() => J.Ref(c, "style", J.String)) ?? "",
         Zones = J.Try(() => J.Ref(c, "zones", J.ArrayOf(Zone.From))) ?? [],

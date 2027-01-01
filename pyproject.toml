@@ -17,6 +17,7 @@ dependencies = [
     "sounddevice>=0.5",
     "websockets>=14",
     "pypdf>=6",  # venue PDFs for the import (amadeus/rig/importer/pdf.py)
+    "protobuf>=4.25",  # Mixxx's serialized beatgrids
 ]
 
 [project.optional-dependencies]

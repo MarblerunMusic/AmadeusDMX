@@ -13,6 +13,12 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** choose djay Pro as your beatgrid source to use Amadeus-detected beats for the editor and lighting.
+- **Windows:** browse local djay Pro tracks and playlists in **Songs**, and prepare or generate lighting for available files.
+- **Windows:** choose Mixxx as your DJ beatgrid source for the song editor and lighting. Beat positions come from Mixxx; bar positions are estimated.
+- **Windows:** browse your local Mixxx library, playlists and crates in **Songs**, and prepare or generate lighting for their available songs.
+- **Windows:** the final hit in **Special moments** quickly returns from white to the show's colours as it fades out. The performance timeline now marks each moment, dimming the markers when moments are off.
+- **Windows:** select, copy, paste and delete **Special moments**, including multiple moments. New hits start their lead-up two beats before the hit, and hits show a draggable fade-end marker.
 - **Windows:** **Special moments** now flash white into drop and final fades. Hits have an adjustable dimming lead-up with separately draggable start and hit markers.
 - **Windows:** turn **Special moments** on or off for every song during performance; your choice stays on or off until you change it.
 - **Windows:** fixed dragging **Special moments** markers on the song timeline.
@@ -171,6 +177,12 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** elige djay Pro como origen de la cuadrícula para usar los pulsos detectados por Amadeus en el editor y la iluminación.
+- **Windows:** explora las canciones locales y las listas de reproducción de djay Pro en **Canciones**, y prepara o genera iluminación para los archivos disponibles.
+- **Windows:** elige Mixxx como origen de la cuadrícula de pulsos del DJ para el editor y la iluminación. Los pulsos vienen de Mixxx; los compases son aproximados.
+- **Windows:** explora tu biblioteca local, listas de reproducción y cajas de Mixxx en **Canciones**, y prepara o genera iluminación para sus canciones disponibles.
+- **Windows:** el golpe final de **Momentos especiales** ahora vuelve rápidamente del blanco a los colores del show mientras se desvanece. La línea de tiempo de la presentación muestra los momentos y atenúa sus marcadores cuando están desactivados.
+- **Windows:** selecciona, copia, pega y elimina **Momentos especiales**, incluso varios a la vez. Los golpes nuevos empiezan su preparación dos tiempos antes, y los golpes muestran un marcador para ajustar el fin del desvanecimiento.
 - **Windows:** **Momentos especiales** ahora comienza las bajadas y los desvanecimientos finales con un destello blanco. Los golpes tienen una preparación de atenuación ajustable con marcadores independientes para el inicio y el golpe.
 - **Windows:** activa o desactiva los **Momentos especiales** para todas las canciones durante la presentación; tu elección se conserva hasta que la cambies.
 - **Windows:** se corrigió el arrastre de marcadores de **Momentos especiales** en la línea de tiempo de la canción.

@@ -452,6 +452,7 @@ class Engine(
             return
         self._sync_moment_flashes()
         flash = 0.0
+        white_mix = 0.0
         dimmer_scale = 1.0
         fade_scale = 1.0
         for moment in self.special_moments:
@@ -466,6 +467,7 @@ class Engine(
                         dimmer_scale = min(dimmer_scale, level + (1.0 - level) * phase)
                     if moment.id in self._moment_flash_ids:
                         flash = max(flash, 1.0 - phase)
+                        white_mix = 1.0
             elif moment.kind == "prechorus_drop":
                 end = moment.time + moment.duration
                 if moment.time <= t < end:
@@ -473,6 +475,7 @@ class Engine(
                     fade_scale = min(fade_scale, scale)
                     if moment.id in self._moment_flash_ids:
                         flash = max(flash, scale)
+                        white_mix = 1.0
                 elif end <= t < moment.release:
                     fade_scale = 0.0
             elif moment.kind == "final_hit_fade" and moment.time <= t <= moment.time + moment.duration:
@@ -480,6 +483,7 @@ class Engine(
                 fade_scale = min(fade_scale, 1.0 - phase)
                 if moment.id in self._moment_flash_ids:
                     flash = max(flash, 1.0 - phase)
+                    white_mix = max(white_mix, max(0.0, 1.0 - phase / 0.2))
         dimmer_scale = min(dimmer_scale, fade_scale)
         for eid in self._moment_show_ids & states.keys():
             state = states[eid]
@@ -500,8 +504,10 @@ class Engine(
             if eid in self.spotlights.looks:
                 ceiling *= self.spotlights.looks[eid][2]
             state.dimmer = max(state.dimmer, ceiling * min(flash, fade_scale))
-            state.r = state.g = state.b = 1.0
-            state.white = 0.0
+            state.r += (1.0 - state.r) * white_mix
+            state.g += (1.0 - state.g) * white_mix
+            state.b += (1.0 - state.b) * white_mix
+            state.white *= 1.0 - white_mix
             self._moment_flashed_ids.add(eid)
         self._caps(states)
 

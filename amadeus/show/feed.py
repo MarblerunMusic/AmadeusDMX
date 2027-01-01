@@ -106,6 +106,7 @@ def hello(
     countdown: int | None = None,
     read: dict | None = None,
     live_token: str = "",
+    special_moments=(),
 ) -> str:
     """The rig and the track: sent once to every client, and again when the track changes. `countdown`: the
     phrase of the drop the LED wall counts into (3-2-1 DROP!), a rare moment (show/arc.py); None: none. `read`: the
@@ -140,6 +141,7 @@ def hello(
             "genre_source": getattr(a, "genre_source", ""),
             "genres": list(genre.GENRES),
             "lighting_fields": live_fields(rig, plan) if regular else [],
+            "special_moments": [{"kind": moment.kind, "time": moment.time} for moment in special_moments],
             "style": getattr(a, "style", ""),  # the genre whose house style the plan follows
             "program": program_of(a, plan) if a is not None else "",
             # the pictures on the heads' gobo wheels (base64 PNG, JPEG for glass): frames point into this list

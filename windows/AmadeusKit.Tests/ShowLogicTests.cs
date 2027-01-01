@@ -362,6 +362,17 @@ public class ShowLogicTests
     }
 
     [Fact]
+    public void TimelinePlacesThePlayingSongsSpecialMoments()
+    {
+        var hello = new Hello { Duration = 100, SpecialMoments = [
+            new("hit", 0), new("prechorus_drop", 25), new("final_hit_fade", 90), new("hit", 101)] };
+        var markers = Timeline.Moments(hello, 200).ToArray();
+        Assert.Equal(["hit", "prechorus_drop", "final_hit_fade"], markers.Select(m => m.Moment.Kind));
+        Assert.Equal([0, 50, 180], markers.Select(m => m.X));
+        Assert.Empty(Timeline.Moments(new Hello { SpecialMoments = hello.SpecialMoments }, 200));
+    }
+
+    [Fact]
     public void NowPlayingWords()
     {
         var h = Track();

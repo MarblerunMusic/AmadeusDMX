@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from amadeus import system
+from amadeus import paths, system
 from amadeus.audio import analysis, edits, form, genre, halftime, instruments, song_preview, song_section_edit
 from amadeus.director import RuleDirector, direct
 from tests.synthetic import synthetic_analysis
@@ -50,6 +50,8 @@ def test_prepared_track_uses_offline_form_and_saved_sections(tmp_path, monkeypat
     t = np.arange(sr * 20) / sr
     sf.write(song, 0.5 * np.sin(2 * np.pi * 100 * t) * np.exp(-((t % 0.5) / 0.08)), sr)
     cache = tmp_path / "cache"
+    monkeypatch.setattr(paths, "CONFIG", tmp_path)
+    (tmp_path / "beatgrid.json").write_text('{"lighting":"virtualdj","source":"djay"}', encoding="utf-8")
     monkeypatch.setattr(edits, "DIR", tmp_path / "saved")
     monkeypatch.setattr(instruments, "MODELS", tmp_path / "no-models")
     monkeypatch.setattr(instruments, "OLD_MODELS", tmp_path / "no-old-models")
@@ -71,6 +73,8 @@ def test_prepared_track_uses_offline_form_and_saved_sections(tmp_path, monkeypat
     result = song_preview.preview(song, cache)
     assert calls == [False, False]
     assert result["form"] == "ready"
+    assert result["grid_status"] == "djay"
+    assert result["beats"] == pytest.approx(song_preview.beatgrid(automatic)[0])
     assert any(section["name"] == "verse" and section["manual"] for section in result["sections"])
     assert edits.load_file(song).edits == saved
     selected = next(section for section in result["sections"] if section["manual"])
