@@ -240,6 +240,16 @@ public sealed class SongPreviewTests
     }
 
     [Fact]
+    public void MovingHitToSongEndKeepsItsEntireDurationInsideTheSong()
+    {
+        SongPreviewSection[] sections = [new(0, 100, "intro", false)];
+        var hit = new SongSpecialMoment(Guid.NewGuid().ToString(), "hit", 5, 0.2);
+        var moved = SpecialMomentEditor.Move([hit], hit.Id, 100, [99.9], sections, 100);
+        Assert.Equal(99.8, moved[0].Time, 6);
+        Assert.Equal(0.2, moved[0].Duration);
+    }
+
+    [Fact]
     public void MovingFinalFadeKeepsItsEndAtTheSongEnd()
     {
         SongPreviewSection[] sections = [new(0, 100, "outro", false)];

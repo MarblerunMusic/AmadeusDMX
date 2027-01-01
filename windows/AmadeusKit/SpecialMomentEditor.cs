@@ -72,6 +72,7 @@ public static class SpecialMomentEditor
                 throw new InvalidOperationException(L("Special-moment duration is outside its allowed range."));
             time = Math.Clamp(time, Math.Max(sections[^1].Start, songDuration - 30), songDuration - 0.25);
         }
+        else if (item.Kind == "hit") time = Math.Min(time, songDuration - item.Duration);
         var length = item.Kind == "final_hit_fade" ? songDuration - time : item.Duration;
         return Update(moments, id, item.Kind, time, length, sections, songDuration);
     }

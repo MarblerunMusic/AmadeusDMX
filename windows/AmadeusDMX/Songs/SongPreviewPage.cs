@@ -77,7 +77,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
     Rectangle? _dragMarker;
     string? _dragMomentId;
     string _dragMomentHandle = "start";
-    double _momentDragPosition;
+    double _momentDragPosition, _momentDragStart;
     Rectangle? _momentDragMarker;
     Workspace? _workspace;
     double _zoom = 1;
@@ -653,12 +653,20 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
             }
             void AddMarker(double position, string handle, string title)
             {
-                var marker = new Button
+                var marker = new BoundaryHandle
                 {
                     Width = 14, Height = moment.Kind == "prechorus_drop" ? 14 : 26,
-                    MinWidth = 14, MinHeight = moment.Kind == "prechorus_drop" ? 14 : 26, Padding = new Thickness(0),
-                    Background = Tint.Brush(MomentTint(moment.Kind)),
-                    Content = moment.Kind == "hard_transition" ? "│" : "●",
+                    IsTabStop = true,
+                    Content = new Border
+                    {
+                        Background = Tint.Brush(MomentTint(moment.Kind)),
+                        Child = new TextBlock
+                        {
+                            Text = moment.Kind == "hard_transition" ? "│" : "●",
+                            FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
+                        },
+                    },
                 };
                 var label = L("{0} at {1}", title, TimeSpan.FromSeconds(position).ToString(@"m\:ss\.f"));
                 marker.Tooltip(L("{0}. Drag to move; beat-aligned moments snap to the displayed beatgrid, and section transitions snap to section boundaries. Right-click to edit or delete.", label));
@@ -2289,7 +2297,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         _ => Tint.Gray,
     };
 
-    void BeginMomentDrag(string id, string handle, Button marker, PointerRoutedEventArgs e)
+    void BeginMomentDrag(string id, string handle, BoundaryHandle marker, PointerRoutedEventArgs e)
     {
         if (!CanEditMoments() || _data is not { } data || !e.GetCurrentPoint(marker).Properties.IsLeftButtonPressed)
             return;
@@ -2298,7 +2306,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         _dragMomentId = id;
         _dragMomentHandle = handle;
         var moment = _moments.First(moment => moment.Id == id);
-        _momentDragPosition = handle == "end" ? moment.Time + moment.Duration
+        _momentDragStart = _momentDragPosition = handle == "end" ? moment.Time + moment.Duration
             : handle == "release" ? moment.Release ?? moment.Time + moment.Duration : moment.Time;
         _momentDragMarker = new Rectangle { Width = 3, Height = 42, Fill = Tint.Brush(Tint.White), IsHitTestVisible = false };
         Canvas.SetTop(_momentDragMarker, 192);
@@ -2307,7 +2315,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         e.Handled = true;
     }
 
-    void DragMoment(Button marker, PointerRoutedEventArgs e)
+    void DragMoment(BoundaryHandle marker, PointerRoutedEventArgs e)
     {
         if (_dragMomentId is null || _data is not { } data || _momentDragMarker is null
             || !double.IsFinite(_timeline.Width) || _timeline.Width <= 0) return;
@@ -2317,7 +2325,7 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         e.Handled = true;
     }
 
-    void EndMomentDrag(Button marker, PointerRoutedEventArgs e)
+    void EndMomentDrag(BoundaryHandle marker, PointerRoutedEventArgs e)
     {
         if (_dragMomentId is not { } id || _data is not { } data || _state is not { } state) return;
         var time = _momentDragPosition;
@@ -2326,8 +2334,15 @@ public sealed class SongPreviewPage(AppModel model, string path, Action back)
         marker.ReleasePointerCapture(e.Pointer);
         try
         {
-            SetMoments(SpecialMomentEditor.Move(_moments, id, time, data.Beats, state.Sections, data.Duration,
-                _dragMomentHandle), record: true);
+            if (Math.Abs(time - _momentDragStart) * _timeline.Width / data.Duration < 3)
+                Draw();
+            else
+            {
+                var next = SpecialMomentEditor.Move(_moments, id, time, data.Beats, state.Sections, data.Duration,
+                    _dragMomentHandle);
+                if (SpecialMomentEditor.Same(_moments, next)) Draw();
+                else SetMoments(next, record: true);
+            }
         }
         catch (InvalidOperationException ex)
         {

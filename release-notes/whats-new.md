@@ -13,6 +13,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ## Unreleased
 
+- **Windows:** fixed dragging **Special moments** markers on the song timeline.
 - **Windows:** **DMX** stays active for your selected Set and Rig outside performance, including fixture testing and **Room lights**. Starting or stopping a show hands over the same output; testing and editing another venue cannot take over a running performance.
 - **Windows:** **Special moments** adds a waveform lane for hits, pre-chorus drops, final hits with fades, and hard section transitions. Move, edit, undo and save moments without changing your sections or saved base lighting; they apply to regular playback on the next song load.
 - **Windows:** **Director** accepts whole-song **AI feedback** for supported OpenAI/Ollama regular shows. Revised lighting is prepared while music keeps playing, applies temporarily, and can be restored without overwriting your saved show.
@@ -168,6 +169,7 @@ puts its version's part at the top of the GitHub release (tools/release_notes.py
 
 ### Español
 
+- **Windows:** se corrigió el arrastre de marcadores de **Momentos especiales** en la línea de tiempo de la canción.
 - **Windows:** **DMX** sigue activo para tu Set y Rig seleccionados fuera de la presentación, incluidas las pruebas de fixtures y las **Luces de Sala**. Iniciar o detener un show transfiere el mismo control de salida; las pruebas y la edición de otro lugar no pueden tomar el control de una presentación en curso.
 - **Windows:** **Momentos especiales** agrega una fila a la forma de onda para golpes, bajadas antes del coro, golpes finales con desvanecimiento y transiciones bruscas entre secciones. Mueve, edita, deshaz y guarda momentos sin cambiar tus secciones ni la iluminación base guardada; se aplican a la reproducción regular la próxima vez que cargues la canción.
 - **Windows:** **Director** acepta **Comentarios para la IA** sobre toda la canción en shows regulares compatibles con OpenAI u Ollama. La iluminación modificada se prepara mientras sigue la música, se aplica temporalmente y puede restaurarse sin sobrescribir tu show guardado.
